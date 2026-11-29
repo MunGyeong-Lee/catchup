@@ -19,7 +19,7 @@ import lombok.Getter;
  */
 @Getter
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY,
-        property = "sourceType", visible = true, defaultImpl = SourceRegisterRequest.class)
+        property = "source_type", visible = true, defaultImpl = SourceRegisterRequest.class)
 @JsonSubTypes({
         @JsonSubTypes.Type(value = CareerHistoryRegisterRequest.class, name = "CAREER_HISTORY"),
         @JsonSubTypes.Type(value = ExperienceRegisterRequest.class, name = "EXPERIENCE"),
@@ -28,7 +28,7 @@ import lombok.Getter;
         @JsonSubTypes.Type(value = WritingStyleRegisterRequest.class, name = "WRITING_STYLE"),
         @JsonSubTypes.Type(value = OtherTextRegisterRequest.class, name = "OTHER_TEXT")
 })
-@Schema(description = "소스 유형별 등록 요청", discriminatorProperty = "sourceType",
+@Schema(description = "소스 유형별 등록 요청", discriminatorProperty = "source_type",
         oneOf = {CareerHistoryRegisterRequest.class, ExperienceRegisterRequest.class, CertificationRegisterRequest.class,
                 TargetCompanyRegisterRequest.class, WritingStyleRegisterRequest.class, OtherTextRegisterRequest.class},
         discriminatorMapping = {
@@ -43,7 +43,7 @@ public sealed class SourceRegisterRequest
         permits CareerHistoryRegisterRequest, ExperienceRegisterRequest, CertificationRegisterRequest,
                 TargetCompanyRegisterRequest, WritingStyleRegisterRequest, OtherTextRegisterRequest {
     /** 소스 유형 */
-    @JsonProperty
+    @JsonProperty("source_type")
     @Schema(description = "소스 유형", requiredMode = Schema.RequiredMode.REQUIRED,
             allowableValues = {"CAREER_HISTORY", "EXPERIENCE", "CERTIFICATION",
                     "TARGET_COMPANY", "WRITING_STYLE", "OTHER_TEXT"})

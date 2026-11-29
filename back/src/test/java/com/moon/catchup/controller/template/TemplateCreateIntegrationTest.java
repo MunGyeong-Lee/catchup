@@ -29,23 +29,27 @@ public class TemplateCreateIntegrationTest {
     private static final String TITLE_PREFIX = "template-create-http-test-";
     private static final String GRID_REQUEST = """
             {
-              "documentType": "RESUME",
+              "document_type": "RESUME",
               "title": "template-create-http-test-grid",
               "structure": {"pages": [{"blocks": [
-                {"id": 1, "type": "TEXT", "placement": {"row": 1, "column": 1, "columnSpan": 6, "rowSpan": 3}},
-                {"id": 2, "type": "IMAGE_PLACEHOLDER", "placement": {"row": 1, "column": 7, "columnSpan": 6}}
+                {"id": 1, "type": "TEXT", "placement": {"row": 1, "column": 1, "column_span": 6, "row_span": 3}},
+                {"id": 2, "type": "IMAGE_PLACEHOLDER", "placement": {"row": 1, "column": 7, "column_span": 6}}
               ]}]}
             }
             """;
     private static final String PARAGRAPH_REQUEST = """
             {
-              "documentType": "COVER_LETTER",
+              "document_type": "COVER_LETTER",
               "title": "template-create-http-test-paragraph",
               "structure": {"pages": [
-                {"headingId": 1, "paragraphIds": [1, 2, 3]},
-                {"headingId": 2, "paragraphIds": [1]}
+                {"heading_id": 1, "paragraph_ids": [1, 2, 3]},
+                {"heading_id": 2, "paragraph_ids": [1]}
               ]}
             }
+            """;
+
+    private static final String STORED_PARAGRAPH_STRUCTURE = """
+            {"pages":[{"headingId":1,"paragraphIds":[1,2,3]},{"headingId":2,"paragraphIds":[1]}]}
             """;
 
     @LocalServerPort private int port;
@@ -84,7 +88,7 @@ public class TemplateCreateIntegrationTest {
         assertThat(this.jdbcTemplate.queryForObject(
                 "SELECT document_type FROM templates WHERE template_id = ?", String.class, templateId))
                 .isEqualTo("COVER_LETTER");
-        assertThat(readStoredStructure(templateId)).isEqualTo(this.jsonMapper.readTree(PARAGRAPH_REQUEST).path("structure"));
+        assertThat(readStoredStructure(templateId)).isEqualTo(this.jsonMapper.readTree(STORED_PARAGRAPH_STRUCTURE));
     }
 
     /** 기본 JSON 바인딩으로 변환된 문서 유형과 제목을 저장한다. */
@@ -114,7 +118,7 @@ public class TemplateCreateIntegrationTest {
     @ValueSource(strings = {"3", "\"3\""})
     public void bindsParagraphStructureFromNumericDocumentType(String documentType) throws Exception {
         long templateId = create(PARAGRAPH_REQUEST.replace("\"COVER_LETTER\"", documentType));
-        assertThat(readStoredStructure(templateId)).isEqualTo(this.jsonMapper.readTree(PARAGRAPH_REQUEST).path("structure"));
+        assertThat(readStoredStructure(templateId)).isEqualTo(this.jsonMapper.readTree(STORED_PARAGRAPH_STRUCTURE));
     }
 
     /** 구조가 문서 유형보다 먼저 와도 같은 구조로 저장한다. */
@@ -124,7 +128,7 @@ public class TemplateCreateIntegrationTest {
         ObjectNode reordered = this.jsonMapper.createObjectNode();
         reordered.set("structure", original.path("structure"));
         reordered.set("title", original.path("title"));
-        reordered.set("documentType", original.path("documentType"));
+        reordered.set("document_type", original.path("document_type"));
         long templateId = create(this.jsonMapper.writeValueAsString(reordered));
 
         assertThat(readStoredStructure(templateId).path("pages").get(0).path("blocks").get(0)
@@ -135,13 +139,24 @@ public class TemplateCreateIntegrationTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "{", "[]", "null",
-            "{\"documentType\":\"UNKNOWN\"}", "{\"documentType\":99}", "{\"documentType\":\"resume\"}",
-            "{\"documentType\":\"RESUME\",\"title\":{}}",
-            "{\"documentType\":\"RESUME\",\"title\":\"템플릿\",\"structure\":\"{}\"}"
+            "{\"document_type\":\"UNKNOWN\"}", "{\"document_type\":99}", "{\"document_type\":\"resume\"}",
+            "{\"document_type\":\"RESUME\",\"title\":{}}",
+            "{\"document_type\":\"RESUME\",\"title\":\"템플릿\",\"structure\":\"{}\"}"
     })
     public void returnsInvalidRequestForMalformedInput(String request) throws Exception {
         JsonNode error = readError(request, "INVALID_REQUEST");
         assertThat(error.has("field_errors")).isFalse();
+    }
+
+    /** 이전 JSON 키는 최상위와 중첩 DTO에서 모두 거절한다. */
+    @Test
+    public void rejectsLegacyRequestKeys() throws Exception {
+        assertThat(readError(GRID_REQUEST.replace("\"document_type\"", "\"documentType\""), "INVALID_REQUEST")
+                .has("field_errors")).isFalse();
+        assertThat(readError(GRID_REQUEST.replace("\"column_span\"", "\"columnSpan\""), "INVALID_REQUEST")
+                .has("field_errors")).isFalse();
+        assertThat(readError(PARAGRAPH_REQUEST.replace("\"heading_id\"", "\"headingId\""), "INVALID_REQUEST")
+                .has("field_errors")).isFalse();
     }
 
     /** 정의되지 않은 페이지 방향과 블록 유형을 거부한다. */
@@ -168,7 +183,7 @@ public class TemplateCreateIntegrationTest {
     /** 그리드 정수 필드는 소수 부분을 제거한 값으로 저장한다. */
     @Test
     public void storesTruncatedGridDimensions() throws Exception {
-        long templateId = create(GRID_REQUEST.replace("\"columnSpan\": 6", "\"columnSpan\": 6.5"));
+        long templateId = create(GRID_REQUEST.replace("\"column_span\": 6", "\"column_span\": 6.5"));
         JsonNode placement = readStoredStructure(templateId).path("pages").get(0).path("blocks").get(0).path("placement");
 
         assertThat(placement.path("columnSpan").intValue()).isEqualTo(6);
@@ -177,7 +192,7 @@ public class TemplateCreateIntegrationTest {
     /** 정수로 변환된 값에도 그리드 범위 검증을 적용한다. */
     @Test
     public void rejectsTruncatedWidthOutsideGridRange() throws Exception {
-        JsonNode error = readError(GRID_REQUEST.replace("\"columnSpan\": 6", "\"columnSpan\": 0.5"),
+        JsonNode error = readError(GRID_REQUEST.replace("\"column_span\": 6", "\"column_span\": 0.5"),
                 "VALIDATION_FAILED");
         assertThat(error.path("field_errors").has("placement")).isTrue();
     }
@@ -186,12 +201,12 @@ public class TemplateCreateIntegrationTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             "{}|documentType",
-            "{\"documentType\":null}|documentType",
-            "{\"documentType\":\"RESUME\",\"structure\":{}}|title",
-            "{\"documentType\":\"RESUME\",\"title\":\"  \",\"structure\":{}}|title",
-            "{\"documentType\":\"RESUME\",\"title\":\"템플릿\"}|structure",
-            "{\"documentType\":\"RESUME\",\"title\":\"템플릿\",\"structure\":null}|structure",
-            "{\"documentType\":\"RESUME\",\"title\":\"템플릿\",\"structure\":{}}|pages"
+            "{\"document_type\":null}|documentType",
+            "{\"document_type\":\"RESUME\",\"structure\":{}}|title",
+            "{\"document_type\":\"RESUME\",\"title\":\"  \",\"structure\":{}}|title",
+            "{\"document_type\":\"RESUME\",\"title\":\"템플릿\"}|structure",
+            "{\"document_type\":\"RESUME\",\"title\":\"템플릿\",\"structure\":null}|structure",
+            "{\"document_type\":\"RESUME\",\"title\":\"템플릿\",\"structure\":{}}|pages"
     })
     public void returnsFieldErrorForOmittedInput(String request, String field) throws Exception {
         assertThat(readError(request, "VALIDATION_FAILED").path("field_errors").has(field)).isTrue();
@@ -200,9 +215,9 @@ public class TemplateCreateIntegrationTest {
     /** 필수 필드가 있어도 다른 배치 방식의 필드가 섞인 페이지는 거부한다. */
     @Test
     public void rejectsMixedLayoutFieldsDuringBinding() throws Exception {
-        assertThat(readError(GRID_REQUEST.replace("\"blocks\":", "\"headingId\":1,\"blocks\":"), "INVALID_REQUEST")
+        assertThat(readError(GRID_REQUEST.replace("\"blocks\":", "\"heading_id\":1,\"blocks\":"), "INVALID_REQUEST")
                 .has("field_errors")).isFalse();
-        assertThat(readError(PARAGRAPH_REQUEST.replace("\"headingId\": 1", "\"orientation\":null,\"headingId\": 1"),
+        assertThat(readError(PARAGRAPH_REQUEST.replace("\"heading_id\": 1", "\"orientation\":null,\"heading_id\": 1"),
                 "INVALID_REQUEST").has("field_errors")).isFalse();
         assertThat(this.jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM templates WHERE title LIKE ?", Long.class, TITLE_PREFIX + "%")).isZero();
@@ -231,13 +246,13 @@ public class TemplateCreateIntegrationTest {
         assertThat(operation.path("responses").has("201")).isTrue();
         JsonNode schemas = this.jsonMapper.readTree(response.body()).path("components").path("schemas");
         JsonNode requestSchema = schemas.path("TemplateCreateRequest");
-        assertThat(requestSchema.path("discriminator").path("propertyName").asString()).isEqualTo("documentType");
+        assertThat(requestSchema.path("discriminator").path("propertyName").asString()).isEqualTo("document_type");
         JsonNode placementSchema = schemas.path("GridTemplateBlockPlacementRequest");
-        assertThat(placementSchema.path("properties").path("rowSpan").path("default").asInt()).isEqualTo(1);
+        assertThat(placementSchema.path("properties").path("row_span").path("default").asInt()).isEqualTo(1);
         assertThat(placementSchema.path("required").valueStream().map(JsonNode::asString))
-                .contains("columnSpan").doesNotContain("rowSpan");
+                .contains("column_span").doesNotContain("row_span");
         assertThat(schemas.path("ParagraphTemplatePageRequest").path("required").valueStream().map(JsonNode::asString))
-                .contains("headingId", "paragraphIds");
+                .contains("heading_id", "paragraph_ids");
         assertThat(operation.path("responses").path("400").path("description").asString())
                 .contains("INVALID_REQUEST", "VALIDATION_FAILED");
         JsonNode examples = operation.path("requestBody").path("content").path("application/json").path("examples");

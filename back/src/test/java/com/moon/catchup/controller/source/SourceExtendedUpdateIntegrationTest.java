@@ -41,6 +41,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.util.NamingStrategyImpls;
 import tools.jackson.databind.node.ObjectNode;
 
 /** 실제 HTTP와 PostgreSQL에서 신규 유형의 수정 및 첨부 변경 계약을 확인한다. */
@@ -108,7 +109,7 @@ public class SourceExtendedUpdateIntegrationTest {
         assertAttachmentPresent(this.retainedId, stored);
 
         ObjectNode replacement = updateBody(sourceType, field, "Replacement value");
-        replacement.putArray("removeAttachmentIds").add(this.removedId.toString());
+        replacement.putArray("remove_attachment_ids").add(this.removedId.toString());
         assertUpdated(sendMultipart(replacement, UUID.randomUUID()));
         JsonNode replaced = readDetail();
         assertDetail(replaced, sourceType, field, "Replacement value");
@@ -129,7 +130,7 @@ public class SourceExtendedUpdateIntegrationTest {
     public void rejectsInvalidInputAndKeepsOriginals(String sourceType, String field) throws Exception {
         JsonNode before = readDetail();
         ObjectNode invalid = updateBody(sourceType, field, " ");
-        invalid.putArray("removeAttachmentIds").add(this.removedId.toString());
+        invalid.putArray("remove_attachment_ids").add(this.removedId.toString());
         for (HttpResponse<byte[]> response : List.of(sendJson(invalid), sendMultipart(invalid, UUID.randomUUID()))) {
             assertEquals(400, response.statusCode());
             JsonNode error = read(response);
@@ -150,7 +151,7 @@ public class SourceExtendedUpdateIntegrationTest {
         try {
             ObjectNode update = updateBody("TARGET_COMPANY", "companyName", "Rejected value");
             update.put("name", "Rejected extended update");
-            update.putArray("removeAttachmentIds").add(this.removedId.toString());
+            update.putArray("remove_attachment_ids").add(this.removedId.toString());
             HttpResponse<byte[]> response = sendMultipart(update, UUID.randomUUID());
             assertEquals(500, response.statusCode());
             assertEquals("INTERNAL_ERROR", read(response).path("error").asText());
@@ -168,7 +169,7 @@ public class SourceExtendedUpdateIntegrationTest {
             throw new IllegalStateException("Injected object deletion failure");
         }).when(this.sourceAttachmentStorage).delete(this.removedKey);
         ObjectNode update = updateBody("OTHER_TEXT", "content", "Committed value");
-        update.putArray("removeAttachmentIds").add(this.removedId.toString());
+        update.putArray("remove_attachment_ids").add(this.removedId.toString());
 
         assertUpdated(sendMultipart(update, UUID.randomUUID()));
         assertTrue(this.removedObjectDeletion.await(5, TimeUnit.SECONDS));
@@ -191,7 +192,7 @@ public class SourceExtendedUpdateIntegrationTest {
             throw new IOException("Injected object upload failure");
         }).when(this.sourceAttachmentStorage).put(anyString(), anyString(), anyLong(), any());
         ObjectNode update = updateBody("WRITING_STYLE", "content", "Uncommitted value");
-        update.putArray("removeAttachmentIds").add(this.removedId.toString());
+        update.putArray("remove_attachment_ids").add(this.removedId.toString());
 
         HttpResponse<byte[]> response = sendMultipart(update, UUID.randomUUID());
         assertEquals(503, response.statusCode());
@@ -210,11 +211,21 @@ public class SourceExtendedUpdateIntegrationTest {
         JsonNode operation = docs.path("paths").path(SOURCE_PATH + "/{sourceId}").path("put");
         JsonNode content = operation.path("requestBody").path("content");
         String jsonSchema = "#/components/schemas/SourceUpdateBody";
-        assertEquals(jsonSchema, content.path("application/json").path("schema").path("$ref").asText());
+        JsonNode json = content.path("application/json");
+        assertEquals(jsonSchema, json.path("schema").path("$ref").asText());
+        JsonNode example = json.path("examples").path("EXPERIENCE").path("value");
+        assertEquals("EXPERIENCE", example.path("source_type").asText());
+        assertTrue(example.has("remove_attachment_ids"));
+        assertEquals("2026-01", example.path("details").path("start_month").asText());
         JsonNode multipart = content.path("multipart/form-data");
         assertEquals("#/components/schemas/SourceUpdateMultipartBody", multipart.path("schema").path("$ref").asText());
         assertEquals("application/json", multipart.path("encoding").path("source").path("contentType").asText());
         JsonNode schemas = docs.path("components").path("schemas");
+        JsonNode updateFields = schemas.path("SourceUpdateBody").path("properties");
+        assertTrue(updateFields.has("source_type"));
+        assertTrue(updateFields.has("remove_attachment_ids"));
+        assertFalse(updateFields.has("sourceType"));
+        assertFalse(updateFields.has("removeAttachmentIds"));
         JsonNode formFields = schemas.path("SourceUpdateMultipartBody").path("properties");
         assertEquals(jsonSchema, formFields.path("source").path("$ref").asText());
         assertEquals("uuid", formFields.path("requestId").path("format").asText());
@@ -232,8 +243,8 @@ public class SourceExtendedUpdateIntegrationTest {
     }
 
     private ObjectNode updateBody(String sourceType, String field, String value) {
-        ObjectNode update = this.objectMapper.createObjectNode().put("sourceType", sourceType).put("name", "Updated name");
-        update.putObject("details").put(field, value);
+        ObjectNode update = this.objectMapper.createObjectNode().put("source_type", sourceType).put("name", "Updated name");
+        update.putObject("details").put(NamingStrategyImpls.SNAKE_CASE.translate(field), value);
         return update;
     }
 

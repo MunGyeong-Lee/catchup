@@ -96,21 +96,21 @@ public class SourceValidationTest {
     private static Stream<Arguments> invalidRegistrationRequests() {
         return Stream.of(
                 Arguments.of("""
-                        {"sourceType":"UNKNOWN","name":"소스"}
+                        {"source_type":"UNKNOWN","name":"소스"}
                         """, "sourceType", "소스 유형을 선택해 주세요."),
                 Arguments.of("""
                         {"name":"소스"}
                         """, "sourceType", "소스 유형을 선택해 주세요."),
                 Arguments.of("""
-                        {"sourceType":"CERTIFICATION","name":"소스","issuedOn":"2025-06-13"}
+                        {"source_type":"CERTIFICATION","name":"소스","issued_on":"2025-06-13"}
                         """, "certificateName", "필수 입력 항목입니다."),
                 Arguments.of("""
-                        {"sourceType":"CERTIFICATION","name":"소스","certificateName":"자격증",
-                         "issuedOn":"2026-01-02","expiresOn":"2026-01-01"}
+                        {"source_type":"CERTIFICATION","name":"소스","certificate_name":"자격증",
+                         "issued_on":"2026-01-02","expires_on":"2026-01-01"}
                         """, "expiresOn", "시작 연월 또는 취득일과 같거나 이후여야 합니다."),
                 Arguments.of("""
-                        {"sourceType":"EXPERIENCE","name":"소스","title":"경험","contribution":"기여",
-                         "startMonth":"2026-12","endMonth":"2026-01"}
+                        {"source_type":"EXPERIENCE","name":"소스","title":"경험","contribution":"기여",
+                         "start_month":"2026-12","end_month":"2026-01"}
                         """, "endMonth", "시작 연월 또는 취득일과 같거나 이후여야 합니다."));
     }
 
@@ -150,7 +150,7 @@ public class SourceValidationTest {
                         this.sourceService, attachmentRegistrationService, mock(SourceManagementService.class)))
                 .setControllerAdvice(new ApiExceptionHandler()).build();
         String body = """
-                {"sourceType":"EXPERIENCE","title":"경험","contribution":"기여"}
+                {"source_type":"EXPERIENCE","title":"경험","contribution":"기여"}
                 """;
         String expected = """
                 {
@@ -178,10 +178,10 @@ public class SourceValidationTest {
     @ParameterizedTest
     @ValueSource(strings = {
             """
-            {"sourceType":"EXPERIENCE","name":"소스 이름","title":7,"contribution":false,"startMonth":"2026-01"}
+            {"source_type":"EXPERIENCE","name":"소스 이름","title":7,"contribution":false,"start_month":"2026-01"}
             """,
             """
-            {"startMonth":"2026-01","contribution":false,"title":7,"sourceType":"EXPERIENCE","name":"소스 이름"}
+            {"start_month":"2026-01","contribution":false,"title":7,"source_type":"EXPERIENCE","name":"소스 이름"}
             """
     })
     public void returnsSameHttpErrorForReorderedFields(String requestBody) throws Exception {

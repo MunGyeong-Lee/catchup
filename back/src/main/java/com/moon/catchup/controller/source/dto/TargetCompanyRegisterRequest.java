@@ -11,12 +11,12 @@ import lombok.Getter;
 @Schema(description = "지원회사 소스 등록 요청")
 public final class TargetCompanyRegisterRequest extends SourceRegisterRequest {
     /** 회사명 */
-    @JsonProperty
+    @JsonProperty("company_name")
     @Schema(description = "회사명", type = "string", requiredMode = Schema.RequiredMode.REQUIRED)
     private Object companyName;
 
     /** 지원 직무 */
-    @JsonProperty
+    @JsonProperty("job_title")
     @Schema(description = "지원 직무", type = "string")
     private Object jobTitle;
 
@@ -26,12 +26,12 @@ public final class TargetCompanyRegisterRequest extends SourceRegisterRequest {
     private Object content;
 
     /** 인재상 */
-    @JsonProperty
+    @JsonProperty("ideal_candidate_profile")
     @Schema(description = "인재상", type = "string")
     private Object idealCandidateProfile;
 
     /** 직무 기술서 */
-    @JsonProperty
+    @JsonProperty("job_description")
     @Schema(description = "직무 기술서", type = "string")
     private Object jobDescription;
 

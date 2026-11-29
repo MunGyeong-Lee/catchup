@@ -24,13 +24,13 @@ public final class ExperienceRegisterRequest extends SourceRegisterRequest {
     private Object contribution;
 
     /** 시작 연월 (YYYY-MM, 시간대 없음) */
-    @JsonProperty
+    @JsonProperty("start_month")
     @JsonFormat(pattern = "uuuu-MM", lenient = OptBoolean.FALSE)
     @Schema(description = "시작 연월 (YYYY-MM, 시간대 없음)", type = "string")
     private YearMonth startMonth;
 
     /** 종료 연월 (YYYY-MM, 시간대 없음) */
-    @JsonProperty
+    @JsonProperty("end_month")
     @JsonFormat(pattern = "uuuu-MM", lenient = OptBoolean.FALSE)
     @Schema(description = "종료 연월 (YYYY-MM, 시간대 없음)", type = "string")
     private YearMonth endMonth;
@@ -51,7 +51,7 @@ public final class ExperienceRegisterRequest extends SourceRegisterRequest {
     private Object technologies;
 
     /** 관련 링크 */
-    @JsonProperty
+    @JsonProperty("related_link")
     @Schema(description = "관련 링크", type = "string")
     private Object relatedLink;
 
