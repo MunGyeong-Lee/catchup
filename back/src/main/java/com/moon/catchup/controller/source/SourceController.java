@@ -1,12 +1,9 @@
 package com.moon.catchup.controller.source;
 
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
-import java.util.function.LongSupplier;
 
 import com.moon.catchup.common.http.ApiException;
-import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.controller.source.dto.SourceResponse;
 import com.moon.catchup.controller.source.dto.SourceUpdateRequest;
 import com.moon.catchup.controller.source.dto.SourceListResponse;
@@ -19,7 +16,6 @@ import com.moon.catchup.service.source.SourceManagementService;
 import com.moon.catchup.common.http.PageResponse;
 import com.moon.catchup.common.http.ResponseVo;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -77,7 +73,8 @@ public class SourceController implements SourceDocs {
     @PostMapping(path = "/api/sources", consumes = MediaType.APPLICATION_JSON_VALUE)
     @Override
     public ResponseVo register(@RequestBody SourceRegisterRequest req) {
-        return registerSource(() -> this.sourceService.register(req.getSourceType(), req.getName(), req.toDetails()));
+        long sourceId = this.sourceService.register(req.getSourceType(), req.getName(), req.toDetails());
+        return ResponseVo.buildResponse(new SourceRegisterResponse(sourceId));
     }
 
     /**
@@ -94,29 +91,9 @@ public class SourceController implements SourceDocs {
     public ResponseVo registerAttachments(@RequestPart("source") SourceRegisterRequest req,
                                           @RequestParam("requestId") UUID requestId,
                                           @RequestPart("files") List<MultipartFile> files) {
-
-        return registerSource(() -> this.attachmentRegistrationService.registerUpload(
-                requestId, req.getSourceType(), req.getName(), req.toDetails(), files));
-    }
-
-    /**
-     * 등록 결과를 응답으로 변환하고 자격증 이름의 검증 오류를 최상위 요청 필드에 연결한다.
-     *
-     * @param registration 등록을 실행해 생성한 소스 식별자를 반환하는 작업
-     * @return 생성한 소스 식별자를 담은 공통 응답
-     * @throws ApiException 입력 검증이나 소스 저장에 실패한 경우
-     */
-    private static ResponseVo registerSource(LongSupplier registration) {
-        try {
-            return ResponseVo.buildResponse(new SourceRegisterResponse(registration.getAsLong()));
-        } catch (ApiException exception) {
-            String certificateError = exception.getFieldErrors().get("details.name");
-            if (certificateError != null) {
-                Map<String, String> fieldErrors = Map.of("certificateName", certificateError);
-                throw new ApiException(ErrorCode.VALIDATION_FAILED, fieldErrors, HttpHeaders.EMPTY, null);
-            }
-            throw exception;
-        }
+        long sourceId = this.attachmentRegistrationService.registerUpload(
+                requestId, req.getSourceType(), req.getName(), req.toDetails(), files);
+        return ResponseVo.buildResponse(new SourceRegisterResponse(sourceId));
     }
 
     /** 소스 상세 조회 */
@@ -130,9 +107,9 @@ public class SourceController implements SourceDocs {
     @PutMapping(path = "/api/sources/{sourceId}", consumes = MediaType.APPLICATION_JSON_VALUE)
     @Override
     public ResponseVo update(@PathVariable long sourceId, @RequestBody SourceUpdateRequest req) {
-        long id = this.sourceManagementService.update(sourceId, req.getSourceType(), req.getName(), req.toDetails(),
-                List.copyOf(req.getRemoveAttachmentIds()));
-        return ResponseVo.buildResponse(new SourceRegisterResponse(id));
+        long updatedSourceId = this.sourceManagementService.update(
+                sourceId, req.getSourceType(), req.getName(), req.toDetails(), List.copyOf(req.getRemoveAttachmentIds()));
+        return ResponseVo.buildResponse(new SourceRegisterResponse(updatedSourceId));
     }
 
     /** 소스 수정 (새 첨부 파일 포함) */
@@ -140,9 +117,10 @@ public class SourceController implements SourceDocs {
     @Override
     public ResponseVo updateAttachments(@PathVariable long sourceId, @RequestPart("source") SourceUpdateRequest req,
                                         @RequestParam("requestId") UUID requestId, @RequestPart("files") List<MultipartFile> files) {
-        long id = this.sourceManagementService.updateWithFiles(sourceId, req.getSourceType(), req.getName(), req.toDetails(),
+        long updatedSourceId = this.sourceManagementService.updateWithFiles(
+                sourceId, req.getSourceType(), req.getName(), req.toDetails(),
                 List.copyOf(req.getRemoveAttachmentIds()), requestId, files);
-        return ResponseVo.buildResponse(new SourceRegisterResponse(id));
+        return ResponseVo.buildResponse(new SourceRegisterResponse(updatedSourceId));
     }
 
     /** 소스 및 첨부 파일 삭제 */

@@ -135,7 +135,7 @@ public class SourceValidationTest {
         assertThatThrownBy(() -> this.sourceService.validate(
                 "CERTIFICATION", "소스 이름", Map.of("issuedOn", "2026-01-01")))
                 .isInstanceOfSatisfying(ApiException.class, exception ->
-                        assertThat(exception.getFieldErrors()).isEqualTo(Map.of("details.name", "필수 입력 항목입니다.")));
+                        assertThat(exception.getFieldErrors()).isEqualTo(Map.of("certificateName", "필수 입력 항목입니다.")));
     }
 
     /** JSON과 multipart 등록 모두 공통 이름이 누락되면 저장 전에 거부한다. */

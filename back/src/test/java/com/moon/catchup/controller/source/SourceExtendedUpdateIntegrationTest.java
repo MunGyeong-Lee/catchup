@@ -210,22 +210,36 @@ public class SourceExtendedUpdateIntegrationTest {
         JsonNode docs = read(response);
         JsonNode operation = docs.path("paths").path(SOURCE_PATH + "/{sourceId}").path("put");
         JsonNode content = operation.path("requestBody").path("content");
-        String jsonSchema = "#/components/schemas/SourceUpdateBody";
+        String jsonSchema = "#/components/schemas/SourceUpdateRequest";
         JsonNode json = content.path("application/json");
         assertEquals(jsonSchema, json.path("schema").path("$ref").asText());
         JsonNode example = json.path("examples").path("EXPERIENCE").path("value");
         assertEquals("EXPERIENCE", example.path("source_type").asText());
         assertTrue(example.has("remove_attachment_ids"));
-        assertEquals("2026-01", example.path("details").path("start_month").asText());
+        assertFalse(example.has("details"));
+        assertEquals("2026-01", example.path("start_month").asText());
         JsonNode multipart = content.path("multipart/form-data");
         assertEquals("#/components/schemas/SourceUpdateMultipartBody", multipart.path("schema").path("$ref").asText());
         assertEquals("application/json", multipart.path("encoding").path("source").path("contentType").asText());
         JsonNode schemas = docs.path("components").path("schemas");
-        JsonNode updateFields = schemas.path("SourceUpdateBody").path("properties");
+        JsonNode updateSchema = schemas.path("SourceUpdateRequest");
+        assertEquals("source_type", updateSchema.path("discriminator").path("propertyName").asText());
+        JsonNode mappings = updateSchema.path("discriminator").path("mapping");
+        assertEquals(6, mappings.size());
+        assertEquals("#/components/schemas/CertificationUpdateRequest", mappings.path("CERTIFICATION").asText());
+        assertEquals("#/components/schemas/ExperienceUpdateRequest", mappings.path("EXPERIENCE").asText());
+        JsonNode updateFields = updateSchema.path("properties");
         assertTrue(updateFields.has("source_type"));
         assertTrue(updateFields.has("remove_attachment_ids"));
+        assertFalse(updateFields.has("details"));
         assertFalse(updateFields.has("sourceType"));
         assertFalse(updateFields.has("removeAttachmentIds"));
+        JsonNode certificationFields = schemas.path("CertificationUpdateRequest").path("allOf").valueStream()
+                .filter(schema -> schema.has("properties"))
+                .findFirst().orElse(schemas.path("CertificationUpdateRequest")).path("properties");
+        assertTrue(certificationFields.has("certificate_name"));
+        assertTrue(certificationFields.has("issued_on"));
+        assertFalse(certificationFields.has("details"));
         JsonNode formFields = schemas.path("SourceUpdateMultipartBody").path("properties");
         assertEquals(jsonSchema, formFields.path("source").path("$ref").asText());
         assertEquals("uuid", formFields.path("requestId").path("format").asText());
@@ -244,7 +258,7 @@ public class SourceExtendedUpdateIntegrationTest {
 
     private ObjectNode updateBody(String sourceType, String field, String value) {
         ObjectNode update = this.objectMapper.createObjectNode().put("source_type", sourceType).put("name", "Updated name");
-        update.putObject("details").put(NamingStrategyImpls.SNAKE_CASE.translate(field), value);
+        update.put(NamingStrategyImpls.SNAKE_CASE.translate(field), value);
         return update;
     }
 
