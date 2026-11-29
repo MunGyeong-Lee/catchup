@@ -393,14 +393,17 @@ public class SourceAttachmentIntegrationTest {
         JsonNode originalUpdatedAt = successBody(send(request(path))).path("updatedAt");
         String removed = successBody(send(request(path + "/attachments"))).get(0).get("attachmentId").asText();
         String body = """
-                {"source_type":"CERTIFICATION","name":"소스 이름","details":{},"remove_attachment_ids":["%s"]}
+                {"source_type":"CERTIFICATION","name":"소스 이름","remove_attachment_ids":["%s"]}
                 """.formatted(removed);
         HttpResponse<byte[]> invalid = send(request(path).header("Content-Type", "application/json")
                 .PUT(HttpRequest.BodyPublishers.ofString(body)));
         assertEquals(400, invalid.statusCode());
         JsonNode invalidBody = mapper.readTree(invalid.body());
         assertEquals("VALIDATION_FAILED", invalidBody.path("error").asText());
-        assertTrue(invalidBody.path("field_errors").has("details.name"));
+        assertTrue(invalidBody.path("field_errors").has("certificateName"));
+        HttpResponse<byte[]> invalidMultipart = multipart(path, "PUT", UUID.randomUUID().toString(), body, PDF);
+        assertEquals(400, invalidMultipart.statusCode());
+        assertEquals(invalidBody, this.mapper.readTree(invalidMultipart.body()));
         assertEquals("Before edit", successBody(send(request(path))).get("title").asText());
         assertEquals(originalUpdatedAt, successBody(send(request(path))).path("updatedAt"));
         assertEquals(200, send(request(path + "/attachments/" + removed + "/view")).statusCode());
@@ -462,7 +465,7 @@ public class SourceAttachmentIntegrationTest {
                 """);
         try {
             String body = """
-                    {"source_type":"EXPERIENCE","name":"Rejected name","details":{"title":"Rejected update","contribution":"Sample"},
+                    {"source_type":"EXPERIENCE","name":"Rejected name","title":"Rejected update","contribution":"Sample",
                      "remove_attachment_ids":["%s"]}
                     """.formatted(removed);
             assertError(send(request(path).header("Content-Type", "application/json")
@@ -499,7 +502,7 @@ public class SourceAttachmentIntegrationTest {
         String removed = successBody(send(request(path + "/attachments"))).get(0).get("attachmentId").asText();
         String update = """
                 {"source_type":"CERTIFICATION","name":"  Updated name  ",
-                 "details":{"name":"Updated item","issued_on":"2024-02-29","expires_on":"2025-01-01"},
+                 "certificate_name":"Updated item","issued_on":"2024-02-29","expires_on":"2025-01-01",
                  "remove_attachment_ids":["%s"]}
                 """.formatted(removed);
         String requestId = UUID.randomUUID().toString();
@@ -529,8 +532,8 @@ public class SourceAttachmentIntegrationTest {
         assertEquals(original.path("createdAt"), original.path("updatedAt"));
         String body = """
                 {"source_type":"EXPERIENCE","name":"  Updated name  ",
-                 "details":{"title":"Experience title","contribution":"Example contribution",
-                            "start_month":"2026-01","end_month":"2026-12"}}
+                 "title":"Experience title","contribution":"Example contribution",
+                 "start_month":"2026-01","end_month":"2026-12"}
                 """;
         assertEquals(200, send(request(path).header("Content-Type", "application/json")
                 .PUT(HttpRequest.BodyPublishers.ofString(body))).statusCode());
@@ -557,7 +560,7 @@ public class SourceAttachmentIntegrationTest {
         JsonNode original = successBody(send(request(path)));
         String body = """
                 {"source_type":"EXPERIENCE","name":"소스 Timestamp sample",
-                 "details":{"title":"Timestamp sample","contribution":"Example contribution"}}
+                 "title":"Timestamp sample","contribution":"Example contribution"}
                 """;
         String requestId = UUID.randomUUID().toString();
         assertEquals(200, multipart(path, "PUT", requestId, body, PDF).statusCode());
@@ -938,31 +941,60 @@ public class SourceAttachmentIntegrationTest {
         assertInvalidBinding(json, multipart);
     }
 
-    /** 수정 details의 이전 날짜 키는 두 요청 형식에서 검증 오류로 거절한다. */
+    /** 수정 요청의 이전 구조와 타입에 맞지 않는 입력을 두 요청 형식에서 거절한다. */
     @Test
-    public void rejectsLegacyUpdateDetailKeys() throws Exception {
-        String path = createdWithAttachment("이전 수정 요청 키");
-        String body = """
-                {"source_type":"EXPERIENCE","name":"이전 수정 요청 키",
-                 "details":{"title":"제목","contribution":"기여","startMonth":"2026-01"}}
-                """;
-        HttpResponse<byte[]> json = send(request(path).header("Content-Type", "application/json")
-                .PUT(HttpRequest.BodyPublishers.ofString(body)));
-        HttpResponse<byte[]> multipart = multipart(path, "PUT", UUID.randomUUID().toString(), body, PDF);
-        assertEquals(400, json.statusCode());
-        assertEquals(400, multipart.statusCode());
-        JsonNode error = this.mapper.readTree(json.body());
-        assertEquals("VALIDATION_FAILED", error.path("error").asText());
-        assertEquals(this.mapper.createObjectNode().put("details", "선택한 소스 유형에 해당하는 항목만 입력해 주세요."),
-                error.path("field_errors"));
-        assertEquals(error, this.mapper.readTree(multipart.body()));
+    public void rejectsInvalidTypedUpdateRequests() throws Exception {
+        String path = createdWithAttachment("수정 바인딩 오류 검증");
+        JsonNode before = successBody(send(request(path)));
+        List<String> bodyList = List.of(
+                """
+                {"source_type":"EXPERIENCE","name":"소스","details":{"title":"제목","contribution":"기여"}}
+                """,
+                """
+                {"source_type":"EXPERIENCE","name":"소스","title":"제목","contribution":"기여","certificate_name":"자격증"}
+                """,
+                """
+                {"source_type":"EXPERIENCE","name":"소스","title":"제목","contribution":"기여","start_month":"2026-13"}
+                """,
+                """
+                {"source_type":"CERTIFICATION","name":"소스","certificate_name":"자격증","issued_on":123}
+                """,
+                """
+                {"sourceType":"EXPERIENCE","name":"소스","title":"제목","contribution":"기여"}
+                """);
+        for (String body : bodyList) {
+            HttpResponse<byte[]> json = send(request(path).header("Content-Type", "application/json")
+                    .PUT(HttpRequest.BodyPublishers.ofString(body)));
+            HttpResponse<byte[]> multipart = multipart(path, "PUT", UUID.randomUUID().toString(), body, PDF);
+            assertInvalidBinding(json, multipart);
+        }
+        assertEquals(before, successBody(send(request(path))));
+    }
 
-        String legacyBody = body.replace("\"source_type\"", "\"sourceType\"");
-        HttpResponse<byte[]> legacyJson = send(request(path).header("Content-Type", "application/json")
-                .PUT(HttpRequest.BodyPublishers.ofString(legacyBody)));
-        HttpResponse<byte[]> legacyMultipart = multipart(
-                path, "PUT", UUID.randomUUID().toString(), legacyBody, PDF);
-        assertInvalidBinding(legacyJson, legacyMultipart);
+    /** 이력·경험·자격증의 타입과 배열 날짜를 두 수정 요청 형식에서 바인딩한다. */
+    @Test
+    public void updatesTypedDateFieldsAcrossRequestFormats() throws Exception {
+        String path = createdWithAttachment("유형별 수정 날짜");
+        Map<String, String> bodyByResponseField = Map.of(
+                "issuedOn", """
+                        {"certificate_name":"자격증","issued_on":[2026,11,1],"source_type":"CERTIFICATION","name":"자격증 자료"}
+                        """,
+                "startMonth", """
+                        {"source_type":"CAREER_HISTORY","name":"이력 자료","organization":"소속","history_type":"WORK","start_month":[2026,11]}
+                        """,
+                "endMonth", """
+                        {"source_type":"EXPERIENCE","name":"경험 자료","title":"제목","contribution":"기여","end_month":[2026,11]}
+                        """);
+        for (Map.Entry<String, String> request : bodyByResponseField.entrySet()) {
+            for (HttpResponse<byte[]> response : List.of(
+                    send(request(path).header("Content-Type", "application/json")
+                            .PUT(HttpRequest.BodyPublishers.ofString(request.getValue()))),
+                    multipart(path, "PUT", UUID.randomUUID().toString(), request.getValue(), PDF))) {
+                assertEquals(200, response.statusCode(), new String(response.body(), StandardCharsets.UTF_8));
+                String date = "issuedOn".equals(request.getKey()) ? "2026-11-01" : "2026-11";
+                assertEquals(date, successBody(send(request(path))).path(request.getKey()).asText());
+            }
+        }
     }
 
     /** 잘못된 날짜 문자열과 숫자 날짜는 두 등록 형식에서 바인딩 오류가 된다. */
@@ -1013,7 +1045,7 @@ public class SourceAttachmentIntegrationTest {
                 ",\"remove_attachment_ids\":[null]", ",\"unexpected\":true")) {
             String body = """
                     {"source_type":"EXPERIENCE","name":"수정 요청 바인딩",
-                     "details":{"title":"제목","contribution":"기여"}%s}
+                     "title":"제목","contribution":"기여"%s}
                     """.formatted(fields);
             HttpResponse<byte[]> json = send(request(path).header("Content-Type", "application/json")
                     .PUT(HttpRequest.BodyPublishers.ofString(body)));

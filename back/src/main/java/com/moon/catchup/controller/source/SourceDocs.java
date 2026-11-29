@@ -4,7 +4,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import com.fasterxml.jackson.annotation.JsonProperty;
 import com.moon.catchup.controller.source.dto.SourceRegisterRequest;
 import com.moon.catchup.controller.source.dto.SourceResponse;
 import com.moon.catchup.controller.source.dto.SourceUpdateRequest;
@@ -34,17 +33,17 @@ public interface SourceDocs {
 
     /** JSON 본문과 multipart의 source 파트에 공통으로 표시하는 수정 예시다. */
     public static final String SOURCE_UPDATE_EXAMPLE = """
-            {"source_type":"EXPERIENCE","name":"프로젝트",
-             "details":{"title":"서비스 개발","contribution":"API 구현","start_month":"2026-01"},
-             "remove_attachment_ids":[]}
+            {"source_type":"EXPERIENCE","name":"프로젝트","title":"서비스 개발",
+             "contribution":"API 구현","start_month":"2026-01","remove_attachment_ids":[]}
             """;
 
     /** JSON 본문과 multipart의 source 파트에 공통으로 적용하는 수정 계약이다. */
     public static final String SOURCE_UPDATE_INPUT =
-            "source_type, 공통 이름 name, 유형별 입력 전체를 담은 details를 보냅니다. 유형을 변경할 수 있습니다. "
-                    + "지원회사(TARGET_COMPANY)는 details.company_name이 필수이며 job_title, content, "
+            "source_type, 공통 이름 name, 유형별 입력 전체를 JSON 최상위에 보냅니다. 유형을 변경할 수 있습니다. "
+                    + "자격증 이름은 certificate_name으로 보냅니다. 연월과 날짜는 등록 요청과 같은 형식을 사용합니다. "
+                    + "지원회사(TARGET_COMPANY)는 company_name이 필수이며 job_title, content, "
                     + "ideal_candidate_profile, job_description은 선택 문자열입니다. "
-                    + "문체 및 어투(WRITING_STYLE)와 기타(OTHER_TEXT)는 details.content가 필수 문자열입니다. "
+                    + "문체 및 어투(WRITING_STYLE)와 기타(OTHER_TEXT)는 content가 필수 문자열입니다. "
                     + "remove_attachment_ids에 지정한 기존 첨부만 제거하며 생략하면 모두 유지합니다. "
                     + "소스 식별자와 최초 등록 시각은 유지됩니다. "
                     + "새 첨부를 추가하려면 multipart/form-data의 source 파트에 같은 JSON을 보내고 "
@@ -216,14 +215,14 @@ public interface SourceDocs {
     @Operation(summary = "소스 수정 (JSON 요청)",
             description = SOURCE_UPDATE_INPUT,
             requestBody = @RequestBody(required = true, content = @Content(mediaType = "application/json",
-                    schema = @Schema(implementation = SourceUpdateBody.class),
+                    schema = @Schema(implementation = SourceUpdateRequest.class),
                     examples = @ExampleObject(name = "EXPERIENCE", value = SOURCE_UPDATE_EXAMPLE))))
     @ApiResponse(responseCode = "200", description = "수정한 소스 식별자")
     @ApiResponse(responseCode = "400", description = "요청 형식, 입력 또는 제거 대상 첨부 오류. "
-            + "DTO에 정의되지 않은 JSON 키는 INVALID_REQUEST, details 키와 값의 검증 실패는 VALIDATION_FAILED와 field_errors를 반환합니다.")
+            + "정의되지 않은 키나 변환할 수 없는 값은 INVALID_REQUEST, 필수 입력과 업무 규칙 위반은 VALIDATION_FAILED와 field_errors를 반환합니다.")
     @ApiResponse(responseCode = "404", description = "소스가 존재하지 않음")
     public ResponseVo update(long sourceId,
-                             @Parameter(schema = @Schema(implementation = SourceUpdateBody.class)) SourceUpdateRequest req);
+                             @Parameter(schema = @Schema(implementation = SourceUpdateRequest.class)) SourceUpdateRequest req);
 
     /**
      * 새 첨부를 추가하는 소스 수정을 문서화한다.
@@ -237,7 +236,7 @@ public interface SourceDocs {
     @Operation(summary = "소스 수정 (새 첨부파일 포함)",
             description = SOURCE_UPDATE_INPUT,
             requestBody = @RequestBody(required = true, content = {
-                    @Content(mediaType = "application/json", schema = @Schema(implementation = SourceUpdateBody.class),
+                    @Content(mediaType = "application/json", schema = @Schema(implementation = SourceUpdateRequest.class),
                             examples = @ExampleObject(name = "EXPERIENCE", value = SOURCE_UPDATE_EXAMPLE)),
                     @Content(mediaType = "multipart/form-data",
                             schema = @Schema(implementation = SourceUpdateMultipartBody.class),
@@ -245,7 +244,7 @@ public interface SourceDocs {
             }))
     @ApiResponse(responseCode = "200", description = "수정한 소스 식별자")
     @ApiResponse(responseCode = "400", description = "요청 형식, 소스 입력 또는 첨부 파일 오류. "
-            + "DTO에 정의되지 않은 JSON 키는 INVALID_REQUEST, details 키와 값의 검증 실패는 VALIDATION_FAILED와 field_errors를 반환합니다.")
+            + "정의되지 않은 키나 변환할 수 없는 값은 INVALID_REQUEST, 필수 입력과 업무 규칙 위반은 VALIDATION_FAILED와 field_errors를 반환합니다.")
     @ApiResponse(responseCode = "404", description = "소스가 존재하지 않음")
     @ApiResponse(responseCode = "413", description = "첨부 파일 크기 제한 초과")
     @ApiResponse(responseCode = "503", description = "첨부 원본 저장소 오류")
@@ -283,27 +282,11 @@ public interface SourceDocs {
         private List<MultipartFile> files;
     }
 
-    /** OpenAPI에서 JSON 수정 본문과 multipart의 source 파트에 사용하는 스키마다. */
-    @Getter
-    public static final class SourceUpdateBody {
-        @JsonProperty("source_type")
-        @Schema(implementation = SourceType.class, requiredMode = Schema.RequiredMode.REQUIRED)
-        private String sourceType;
-        @Schema(description = "공통 소스 이름", requiredMode = Schema.RequiredMode.REQUIRED)
-        private String name;
-        @Schema(description = "저장할 유형별 입력 전체. 키는 snake_case이며 연월은 YYYY-MM, 날짜는 YYYY-MM-DD 문자열입니다.",
-                requiredMode = Schema.RequiredMode.REQUIRED)
-        private Map<String, Object> details;
-        @JsonProperty("remove_attachment_ids")
-        @Schema(description = "제거할 기존 첨부 식별자")
-        private List<UUID> removeAttachmentIds;
-    }
-
     /** OpenAPI에서 새 첨부와 함께 보낼 수정 폼을 설명한다. */
     @Getter
     public static final class SourceUpdateMultipartBody {
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED)
-        private SourceUpdateBody source;
+        private SourceUpdateRequest source;
         @Schema(description = "동일한 수정 요청을 재시도할 때 재사용하는 식별자",
                 requiredMode = Schema.RequiredMode.REQUIRED)
         private UUID requestId;

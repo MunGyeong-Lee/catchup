@@ -147,13 +147,13 @@ public class SourceServiceImpl implements SourceService {
     }
 
     /**
-     * 자격증 이름의 오류는 공통 소스 이름의 오류와 구분한다.
+     * 내부 상세 입력의 이름을 등록·수정 응답에 사용하는 오류 키로 변환한다.
      *
      * @param field 상세 입력의 필드 이름
      * @return HTTP 필드 오류에 사용할 키
      */
     private static String detailErrorField(String field) {
-        return field.equals("name") ? "details.name" : field;
+        return field.equals("name") ? "certificateName" : field;
     }
 
     /**
