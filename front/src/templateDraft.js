@@ -36,12 +36,16 @@ function gridPagePayload(page, fieldErrors) {
     }
     placementList.push(placement)
   }
-  return { orientation: page.orientation, blocks: page.blocks }
+  const blocks = page.blocks.map(({ id, type, title, placement }) => {
+    const { row, column, columnSpan, rowSpan } = placement
+    return { id, type, title, placement: { row, column, column_span: columnSpan, row_span: rowSpan } }
+  })
+  return { orientation: page.orientation, blocks }
 }
 
 function paragraphPagePayload(page, fieldErrors) {
   if (!page.paragraphs.length) fieldErrors.paragraphIds = '문항마다 문단을 한 개 이상 추가해 주세요.'
-  return { headingId: page.id, paragraphIds: page.paragraphs.map((_, index) => index + 1) }
+  return { heading_id: page.id, paragraph_ids: page.paragraphs.map((_, index) => index + 1) }
 }
 
 /** 현재 화면의 배치와 순서를 등록 API의 구조로 변환한다. */
@@ -53,5 +57,5 @@ export function buildTemplateRequest(documentType, title, pages) {
 
   const toPagePayload = isParagraphTemplate(documentType) ? paragraphPagePayload : gridPagePayload
   const structure = { pages: pages.map(page => toPagePayload(page, fieldErrors)) }
-  return { payload: { documentType, title, structure }, fieldErrors }
+  return { payload: { document_type: documentType, title, structure }, fieldErrors }
 }
