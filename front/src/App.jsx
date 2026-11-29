@@ -256,13 +256,14 @@ function SourceForm({ edit, onList, onSaved, notify }) {
       notify('error', message)
       return
     }
-    const source = { sourceType, name: sourceName }
-    const registrationFields = Object.fromEntries(Object.entries(details).map(([name, value]) => [
-      name === 'name' ? 'certificateName' : name, value,
+    const source = { source_type: sourceType, name: sourceName }
+    const detailPayload = Object.fromEntries(Object.entries(details).map(([fieldName, value]) => [
+      !edit && fieldName === 'name' ? 'certificate_name' : fieldName.replace(/[A-Z]/g, letter => '_' + letter.toLowerCase()),
+      value,
     ]))
     const json = JSON.stringify(edit
-      ? { ...source, details, removeAttachmentIds: removedIds }
-      : { ...source, ...registrationFields })
+      ? { ...source, details: detailPayload, remove_attachment_ids: removedIds }
+      : { ...source, ...detailPayload })
     let body = json
     if (files.length) {
       const uploadId = requestId ?? crypto.randomUUID()

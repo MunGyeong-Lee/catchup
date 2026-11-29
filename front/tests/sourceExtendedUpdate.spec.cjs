@@ -28,7 +28,7 @@ test('edits the three extended source types and preserves a failed multipart dra
   try {
     const multipart = new FormData()
     multipart.append('source', new Blob([JSON.stringify({
-      sourceType: 'TARGET_COMPANY', name: fixtureName, companyName: 'Stored company', jobTitle: 'Stored role',
+      source_type: 'TARGET_COMPANY', name: fixtureName, company_name: 'Stored company', job_title: 'Stored role',
     })], { type: 'application/json' }), 'source.json')
     multipart.append('requestId', randomUUID())
     for (const filename of ['remove.pdf', 'retain.pdf']) {
@@ -39,13 +39,17 @@ test('edits the three extended source types and preserves a failed multipart dra
     const sourceId = (await seed.json()).response.sourceId
     fixtureIds.push(sourceId)
     const detailUrl = sources + '/' + sourceId
+    const original = (await (await page.request.get(detailUrl)).json()).response
+    const removedId = original.attachments.find(attachment => attachment.name === 'remove.pdf').attachmentId
 
     await page.addInitScript(() => {
       const originalFetch = window.fetch
       window.updateRequestIds = []
+      window.updateSourceBodies = []
       window.fetch = (url, options) => {
         if (options?.method === 'PUT' && options.body instanceof FormData) {
           window.updateRequestIds.push(options.body.get('requestId'))
+          window.updateSourceBodies.push(options.body.get('source').text().then(JSON.parse))
         }
         return originalFetch(url, options)
       }
@@ -84,6 +88,13 @@ test('edits the three extended source types and preserves a failed multipart dra
     await page.getByText('replacement.pdf', { exact: true }).waitFor()
     assert.equal(await page.getByText('remove.pdf', { exact: true }).count(), 0)
     const requestIdList = await page.evaluate(() => window.updateRequestIds)
+    const sourceBodyList = await page.evaluate(() => Promise.all(window.updateSourceBodies))
+    assert.deepEqual(sourceBodyList, Array.from({ length: 2 }, () => ({
+      source_type: 'TARGET_COMPANY',
+      name: fixtureName,
+      details: { company_name: 'Updated company', job_title: 'Stored role' },
+      remove_attachment_ids: [removedId],
+    })))
     assert.equal(requestIdList.length, 2)
     assert.ok(requestIdList[0])
     assert.equal(requestIdList[0], requestIdList[1])
@@ -101,7 +112,7 @@ test('edits the three extended source types and preserves a failed multipart dra
       await button('수정 저장').click()
       const response = await updated
       assert.deepEqual(response.request().postDataJSON(), {
-        sourceType, name: fixtureName, details: { content: value }, removeAttachmentIds: [],
+        source_type: sourceType, name: fixtureName, details: { content: value }, remove_attachment_ids: [],
       })
       await button(fixtureName + ' 수정').click()
       assert.equal(await page.locator('#edit-content').inputValue(), value)
@@ -112,6 +123,88 @@ test('edits the three extended source types and preserves a failed multipart dra
   } finally {
     try {
       for (const sourceId of fixtureIds) await page.request.delete(sources + '/' + sourceId)
+    } finally {
+      await browser.close()
+    }
+  }
+})
+
+test('registers source fields in snake_case in both JSON and multipart requests', {
+  skip: configured ? false : 'Configure the disposable frontend, Playwright and Chromium',
+}, async () => {
+  const { chromium } = require(playwrightModule)
+  const browser = await chromium.launch({ executablePath: chromiumPath })
+  const page = await browser.newPage()
+  page.setDefaultTimeout(10000)
+  const sourceIds = []
+  const sources = new URL('/api/sources', browserUrl).href
+  const fixtureName = 'Registration regression ' + randomUUID().slice(0, 8)
+  const register = () => page.getByRole('button', { name: '소스 등록', exact: true }).click()
+  const registrationResponse = status => page.waitForResponse(response =>
+    response.url() === sources && response.request().method() === 'POST' && response.status() === status)
+
+  try {
+    await page.addInitScript(() => {
+      const originalFetch = window.fetch
+      window.multipartSourceBodies = []
+      window.fetch = (url, options) => {
+        if (url === '/api/sources' && options?.method === 'POST' && options.body instanceof FormData) {
+          window.multipartSourceBodies.push(options.body.get('source').text().then(JSON.parse))
+        }
+        return originalFetch(url, options)
+      }
+    })
+    await page.goto(browserUrl)
+    await register()
+    await page.locator('#source-type').click()
+    await page.getByRole('option', { name: '자격증', exact: true }).click()
+    const fillSource = async name => {
+      await page.locator('#name').fill(name)
+      await page.locator('#details-name').fill('검증 자격증')
+      await page.locator('#issuedOn').fill('2026-11-01')
+    }
+    await fillSource(fixtureName)
+
+    await page.route(sources, route => {
+      const payload = route.request().postDataJSON()
+      delete payload.certificate_name
+      return route.continue({ postData: JSON.stringify(payload) })
+    }, { times: 1 })
+    const rejected = registrationResponse(400)
+    await register()
+    const error = await (await rejected).json()
+    assert.equal(error.error, 'VALIDATION_FAILED')
+    assert.ok(error.field_errors.certificateName)
+    await page.locator('#details-name-error').waitFor()
+    assert.equal(await page.locator('#details-name').inputValue(), '검증 자격증')
+
+    const jsonSaved = registrationResponse(201)
+    await register()
+    const jsonResponse = await jsonSaved
+    sourceIds.push((await jsonResponse.json()).response.sourceId)
+    assert.deepEqual(jsonResponse.request().postDataJSON(), {
+      source_type: 'CERTIFICATION', name: fixtureName, certificate_name: '검증 자격증', issued_on: '2026-11-01',
+    })
+
+    const multipartName = fixtureName + ' with attachment'
+    await fillSource(multipartName)
+    await page.locator('#attachments').setInputFiles({ name: 'registration.pdf', mimeType: 'application/pdf', buffer: pdf })
+    const multipartSaved = registrationResponse(201)
+    await register()
+    const multipartResponse = await multipartSaved
+    const multipartId = (await multipartResponse.json()).response.sourceId
+    sourceIds.push(multipartId)
+    assert.deepEqual(await page.evaluate(() => Promise.all(window.multipartSourceBodies)), [{
+      source_type: 'CERTIFICATION', name: multipartName, certificate_name: '검증 자격증', issued_on: '2026-11-01',
+    }])
+    const detail = (await (await page.request.get(sources + '/' + multipartId)).json()).response
+    assert.equal(detail.sourceType, 'CERTIFICATION')
+    assert.equal(detail.certificateName, '검증 자격증')
+    assert.equal(detail.issuedOn, '2026-11-01')
+    assert.equal(detail.attachments[0].name, 'registration.pdf')
+  } finally {
+    try {
+      for (const sourceId of sourceIds) await page.request.delete(sources + '/' + sourceId)
     } finally {
       await browser.close()
     }

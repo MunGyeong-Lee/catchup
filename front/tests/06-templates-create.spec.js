@@ -16,9 +16,9 @@ test('renumbers paragraphs within each question in the final display order', () 
   ])
   assert.deepEqual(fieldErrors, {})
   assert.deepEqual(payload, {
-    documentType: 'COVER_LETTER',
+    document_type: 'COVER_LETTER',
     title: ' 자기소개서 ',
-    structure: { pages: [{ headingId: 8, paragraphIds: [1, 2, 3] }, { headingId: 3, paragraphIds: [1] }] },
+    structure: { pages: [{ heading_id: 8, paragraph_ids: [1, 2, 3] }, { heading_id: 3, paragraph_ids: [1] }] },
   })
   assert.equal(buildTemplateRequest('COVER_LETTER', '자기소개서', [{ id: 8, paragraphs: [] }])
     .fieldErrors.paragraphIds, '문항마다 문단을 한 개 이상 추가해 주세요.')
@@ -159,11 +159,11 @@ test('registers a grid draft and keeps edits after a failed save', browserOption
     await save.click()
     const response = await saved
     const payload = response.request().postDataJSON()
-    assert.equal(payload.documentType, 'RESUME')
+    assert.equal(payload.document_type, 'RESUME')
     assert.equal(payload.title, enteredTitle)
     assert.equal(payload.structure.pages[0].orientation, 'LANDSCAPE')
     assert.deepEqual(payload.structure.pages[0].blocks.map(block => block.placement), [
-      { row: 1, column: 1, rowSpan: 4, columnSpan: 6 }, { row: 1, column: 7, rowSpan: 2, columnSpan: 6 },
+      { row: 1, column: 1, row_span: 4, column_span: 6 }, { row: 1, column: 7, row_span: 2, column_span: 6 },
     ])
     const templateId = (await response.json()).response.templateId
     await page.getByText(`저장한 템플릿 번호 ${templateId}`).waitFor()
@@ -213,7 +213,7 @@ test('sends final paragraph numbering and shows field errors from the server', b
 
     await page.route('**/api/templates', route => {
       const payload = route.request().postDataJSON()
-      payload.structure.pages[0].paragraphIds = [1, 3]
+      payload.structure.pages[0].paragraph_ids = [1, 3]
       return route.continue({ postData: JSON.stringify(payload) })
     }, { times: 1 })
     const rejected = templateResponse(page, 400)
@@ -226,8 +226,8 @@ test('sends final paragraph numbering and shows field errors from the server', b
     await save.click()
     const response = await saved
     const payload = response.request().postDataJSON()
-    assert.equal(payload.documentType, 'COVER_LETTER')
-    assert.deepEqual(payload.structure.pages.map(question => question.paragraphIds), [[1, 2], [1]])
+    assert.equal(payload.document_type, 'COVER_LETTER')
+    assert.deepEqual(payload.structure.pages.map(question => question.paragraph_ids), [[1, 2], [1]])
     const templateId = (await response.json()).response.templateId
     await page.getByText(`저장한 템플릿 번호 ${templateId}`).waitFor()
   })

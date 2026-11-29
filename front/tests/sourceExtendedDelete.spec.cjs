@@ -25,7 +25,7 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
     .getByRole('button', { name, exact: true })
 
   async function createSource(sourceType, name, fields, filename) {
-    const source = { sourceType, name, ...fields }
+    const source = { source_type: sourceType, name, ...fields }
     let response
     if (filename) {
       const multipart = new FormData()
@@ -75,10 +75,10 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
     const initial = await page.request.get(sources)
     assert.equal(initial.status(), 200)
     assert.equal((await initial.json()).response.totalElements, 0, 'Use an empty disposable database')
-    const company = await createSource('TARGET_COMPANY', 'Delete company', { companyName: 'Company' }, 'removed.pdf')
+    const company = await createSource('TARGET_COMPANY', 'Delete company', { company_name: 'Company' }, 'removed.pdf')
     const pageOneSources = []
     for (let index = 1; index <= 9; index += 1) {
-      pageOneSources.push(await createSource('TARGET_COMPANY', 'Company page fixture ' + index, { companyName: 'Company' }))
+      pageOneSources.push(await createSource('TARGET_COMPANY', 'Company page fixture ' + index, { company_name: 'Company' }))
     }
     const style = await createSource('WRITING_STYLE', 'Delete style', { content: 'Style draft' })
     const note = await createSource('OTHER_TEXT', 'Delete note', { content: 'Note draft' })
