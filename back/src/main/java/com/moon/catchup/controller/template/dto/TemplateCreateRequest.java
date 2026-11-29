@@ -18,14 +18,14 @@ import lombok.Getter;
  */
 @Getter
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY,
-        property = "documentType", visible = true, defaultImpl = GridTemplateCreateRequest.class)
+        property = "document_type", visible = true, defaultImpl = GridTemplateCreateRequest.class)
 @JsonSubTypes({
         @JsonSubTypes.Type(value = GridTemplateCreateRequest.class, name = "RESUME"),
         @JsonSubTypes.Type(value = GridTemplateCreateRequest.class, name = "PORTFOLIO"),
         @JsonSubTypes.Type(value = GridTemplateCreateRequest.class, name = "CAREER_DESCRIPTION"),
         @JsonSubTypes.Type(value = ParagraphTemplateCreateRequest.class, name = "COVER_LETTER", names = {"3"})
 })
-@Schema(description = "문서 유형별 템플릿 등록 요청", discriminatorProperty = "documentType",
+@Schema(description = "문서 유형별 템플릿 등록 요청", discriminatorProperty = "document_type",
         oneOf = {GridTemplateCreateRequest.class, ParagraphTemplateCreateRequest.class},
         discriminatorMapping = {
                 @DiscriminatorMapping(value = "RESUME", schema = GridTemplateCreateRequest.class),
@@ -35,7 +35,7 @@ import lombok.Getter;
         })
 public abstract sealed class TemplateCreateRequest permits GridTemplateCreateRequest, ParagraphTemplateCreateRequest {
     /** 문서 유형 */
-    @JsonProperty
+    @JsonProperty("document_type")
     @Schema(description = "문서 유형", requiredMode = Schema.RequiredMode.REQUIRED)
     @NotNull(message = "문서 유형을 선택해 주세요.")
     private TemplateDocumentType documentType;

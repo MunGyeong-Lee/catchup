@@ -20,12 +20,12 @@ public final class ParagraphTemplateStructureRequest {
     @Schema(name = "ParagraphTemplatePageRequest")
     public static final class Page {
         /** 이 문항의 소제목 자리 식별자 */
-        @JsonProperty
+        @JsonProperty("heading_id")
         @Schema(description = "문항의 소제목 자리 식별자", requiredMode = Schema.RequiredMode.REQUIRED)
         private Integer headingId;
 
         /** 표시 순서대로 1부터 이어지는 문단 번호 목록 */
-        @JsonProperty
+        @JsonProperty("paragraph_ids")
         @Schema(description = "표시 순서에 따른 문단 번호 목록", requiredMode = Schema.RequiredMode.REQUIRED)
         private List<Integer> paragraphIds;
     }

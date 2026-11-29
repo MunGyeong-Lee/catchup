@@ -72,12 +72,12 @@ public final class GridTemplateStructureRequest {
         private Integer column;
 
         /** 블록이 가로로 차지하는 열 수 */
-        @JsonProperty
+        @JsonProperty("column_span")
         @Schema(description = "블록이 차지하는 열 수", requiredMode = Schema.RequiredMode.REQUIRED)
         private Integer columnSpan;
 
         /** 블록이 세로로 차지하는 행 수 (기본값 1) */
-        @JsonProperty
+        @JsonProperty("row_span")
         @Schema(description = "블록이 차지하는 행 수", requiredMode = Schema.RequiredMode.NOT_REQUIRED, defaultValue = "1")
         private Integer rowSpan = 1;
     }

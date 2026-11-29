@@ -14,12 +14,12 @@ import lombok.Getter;
 @Schema(description = "자격증 소스 등록 요청")
 public final class CertificationRegisterRequest extends SourceRegisterRequest {
     /** 자격증 이름 */
-    @JsonProperty
+    @JsonProperty("certificate_name")
     @Schema(description = "자격증 이름", type = "string", requiredMode = Schema.RequiredMode.REQUIRED)
     private Object certificateName;
 
     /** 취득일 (YYYY-MM-DD, 시간대 없음) */
-    @JsonProperty
+    @JsonProperty("issued_on")
     @JsonFormat(pattern = "uuuu-MM-dd", lenient = OptBoolean.FALSE)
     @Schema(description = "취득일 (YYYY-MM-DD, 시간대 없음)", type = "string", requiredMode = Schema.RequiredMode.REQUIRED)
     private LocalDate issuedOn;
@@ -30,18 +30,18 @@ public final class CertificationRegisterRequest extends SourceRegisterRequest {
     private Object issuer;
 
     /** 만료일 (YYYY-MM-DD, 시간대 없음) */
-    @JsonProperty
+    @JsonProperty("expires_on")
     @JsonFormat(pattern = "uuuu-MM-dd", lenient = OptBoolean.FALSE)
     @Schema(description = "만료일 (YYYY-MM-DD, 시간대 없음)", type = "string")
     private LocalDate expiresOn;
 
     /** 자격증 번호 */
-    @JsonProperty
+    @JsonProperty("certificate_number")
     @Schema(description = "자격증 번호", type = "string")
     private Object certificateNumber;
 
     /** 확인 링크 */
-    @JsonProperty
+    @JsonProperty("verification_link")
     @Schema(description = "확인 링크", type = "string")
     private Object verificationLink;
 

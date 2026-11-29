@@ -19,12 +19,12 @@ public final class CareerHistoryRegisterRequest extends SourceRegisterRequest {
     private Object organization;
 
     /** 이력 구분 */
-    @JsonProperty
+    @JsonProperty("history_type")
     @Schema(description = "이력 구분", type = "string", requiredMode = Schema.RequiredMode.REQUIRED)
     private Object historyType;
 
     /** 시작 연월 (YYYY-MM, 시간대 없음) */
-    @JsonProperty
+    @JsonProperty("start_month")
     @JsonFormat(pattern = "uuuu-MM", lenient = OptBoolean.FALSE)
     @Schema(description = "시작 연월 (YYYY-MM, 시간대 없음)", type = "string", requiredMode = Schema.RequiredMode.REQUIRED)
     private YearMonth startMonth;
@@ -35,7 +35,7 @@ public final class CareerHistoryRegisterRequest extends SourceRegisterRequest {
     private Object role;
 
     /** 종료 연월 (YYYY-MM, 시간대 없음) */
-    @JsonProperty
+    @JsonProperty("end_month")
     @JsonFormat(pattern = "uuuu-MM", lenient = OptBoolean.FALSE)
     @Schema(description = "종료 연월 (YYYY-MM, 시간대 없음)", type = "string")
     private YearMonth endMonth;
