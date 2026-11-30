@@ -69,14 +69,14 @@ public class SourceAttachmentTransactionService {
      * @param requestId 재시도 시 재사용하는 업로드 요청 식별자
      * @param id 소스 식별자
      * @param details 유형별 상세 입력
-     * @param removedIds 제거할 기존 첨부파일 식별자 목록
+     * @param attachmentIdList 저장 후 유지할 기존 첨부파일 식별자 목록
      * @param files 요청에 포함된 첨부파일 목록
      * @return 저장된 소스 식별자
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public long storeEdit(UUID requestId, long id, SourceDetailsVo details, List<UUID> removedIds,
+    public long storeEdit(UUID requestId, long id, SourceDetailsVo details, List<UUID> attachmentIdList,
                           List<SourceAttachmentValidator.File> files) {
-        return storeFiles(requestId, id, details, removedIds, files);
+        return storeFiles(requestId, id, details, attachmentIdList, files);
     }
 
     /**
@@ -85,11 +85,11 @@ public class SourceAttachmentTransactionService {
      * @param requestId 재시도 시 재사용하는 업로드 요청 식별자
      * @param target 수정 대상 소스 식별자. 등록이면 null
      * @param details 유형별 상세 입력
-     * @param removedIds 제거할 기존 첨부파일 식별자 목록
+     * @param attachmentIdList 저장 후 유지할 기존 첨부파일 식별자 목록
      * @param files 요청에 포함된 첨부파일 목록
      * @return 저장된 소스 식별자
      */
-    private long storeFiles(UUID requestId, Long target, SourceDetailsVo details, List<UUID> removedIds,
+    private long storeFiles(UUID requestId, Long target, SourceDetailsVo details, List<UUID> attachmentIdList,
                             List<SourceAttachmentValidator.File> files) {
         UploadAttemptVo attempt = this.sourceAttachmentRepository.lockAttempt(requestId, false)
                 .orElseThrow(() -> new IllegalStateException("Upload attempt was cleared"));
@@ -105,7 +105,7 @@ public class SourceAttachmentTransactionService {
         if (target == null) {
             sourceId = this.sourceService.insert(details);
         } else {
-            this.sourceService.modify(target, details, removedIds, !files.isEmpty());
+            this.sourceService.modify(target, details, attachmentIdList, !files.isEmpty());
             sourceId = target;
         }
         for (int index = 0; index < keys.size(); index++) {

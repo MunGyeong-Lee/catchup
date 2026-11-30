@@ -25,13 +25,13 @@ public class SourceUpdateRequestTest {
                   "issued_on": "2026-11-01",
                   "source_type": "CERTIFICATION",
                   "name": "자료 이름",
-                  "remove_attachment_ids": null
+                  "attachment_ids": []
                 }
                 """, SourceUpdateRequest.class);
 
         assertThat(request).isInstanceOf(CertificationUpdateRequest.class);
         assertThat(request.getName()).isEqualTo("자료 이름");
-        assertThat(request.getRemoveAttachmentIds()).isEmpty();
+        assertThat(request.getAttachmentIds()).isEmpty();
         assertThat(request.toDetails())
                 .containsEntry("name", "자격증 이름")
                 .containsEntry("issuedOn", LocalDate.of(2026, 11, 1))

@@ -15,6 +15,7 @@ import com.moon.catchup.service.source.SourceService;
 import com.moon.catchup.service.source.SourceManagementService;
 import com.moon.catchup.common.http.PageResponse;
 import com.moon.catchup.common.http.ResponseVo;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -106,20 +107,20 @@ public class SourceController implements SourceDocs {
     /** 소스 수정 (JSON 요청) */
     @PutMapping(path = "/api/sources/{sourceId}", consumes = MediaType.APPLICATION_JSON_VALUE)
     @Override
-    public ResponseVo update(@PathVariable long sourceId, @RequestBody SourceUpdateRequest req) {
+    public ResponseVo update(@PathVariable long sourceId, @Valid @RequestBody SourceUpdateRequest req) {
         long updatedSourceId = this.sourceManagementService.update(
-                sourceId, req.getSourceType(), req.getName(), req.toDetails(), List.copyOf(req.getRemoveAttachmentIds()));
+                sourceId, req.getSourceType(), req.getName(), req.toDetails(), req.getAttachmentIds());
         return ResponseVo.buildResponse(new SourceRegisterResponse(updatedSourceId));
     }
 
     /** 소스 수정 (새 첨부 파일 포함) */
     @PutMapping(path = "/api/sources/{sourceId}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Override
-    public ResponseVo updateAttachments(@PathVariable long sourceId, @RequestPart("source") SourceUpdateRequest req,
+    public ResponseVo updateAttachments(@PathVariable long sourceId, @Valid @RequestPart("source") SourceUpdateRequest req,
                                         @RequestParam("requestId") UUID requestId, @RequestPart("files") List<MultipartFile> files) {
         long updatedSourceId = this.sourceManagementService.updateWithFiles(
                 sourceId, req.getSourceType(), req.getName(), req.toDetails(),
-                List.copyOf(req.getRemoveAttachmentIds()), requestId, files);
+                req.getAttachmentIds(), requestId, files);
         return ResponseVo.buildResponse(new SourceRegisterResponse(updatedSourceId));
     }
 

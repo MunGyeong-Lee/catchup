@@ -12,6 +12,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.annotation.Nulls;
 import io.swagger.v3.oas.annotations.media.DiscriminatorMapping;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.NotNull;
 import lombok.Getter;
 
 /**
@@ -58,11 +59,13 @@ public sealed class SourceUpdateRequest
     @Schema(description = "공통 소스 이름", type = "string", requiredMode = Schema.RequiredMode.REQUIRED)
     private Object name;
 
-    /** 제거할 첨부 식별자 목록 */
-    @JsonProperty("remove_attachment_ids")
-    @JsonSetter(nulls = Nulls.SKIP, contentNulls = Nulls.FAIL)
-    @Schema(description = "제거할 첨부 식별자")
-    private List<UUID> removeAttachmentIds = List.of();
+    /** 저장 후 유지할 기존 첨부 식별자 목록 */
+    @JsonProperty("attachment_ids")
+    @JsonSetter(contentNulls = Nulls.FAIL)
+    @Schema(description = "유지할 기존 첨부 식별자 목록. 빈 목록이면 기존 첨부를 모두 제거합니다.",
+            requiredMode = Schema.RequiredMode.REQUIRED)
+    @NotNull(message = "유지할 첨부 파일 목록을 보내 주세요.")
+    private List<UUID> attachmentIds;
 
     /**
      * 최상위 상세 입력을 기존 내부 검증 및 저장 모델에 연결한다.

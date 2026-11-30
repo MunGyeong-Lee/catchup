@@ -34,7 +34,7 @@ public interface SourceDocs {
     /** JSON 본문과 multipart의 source 파트에 공통으로 표시하는 수정 예시다. */
     public static final String SOURCE_UPDATE_EXAMPLE = """
             {"source_type":"EXPERIENCE","name":"프로젝트","title":"서비스 개발",
-             "contribution":"API 구현","start_month":"2026-01","remove_attachment_ids":[]}
+             "contribution":"API 구현","start_month":"2026-01","attachment_ids":["00000000-0000-0000-0000-000000000001"]}
             """;
 
     /** JSON 본문과 multipart의 source 파트에 공통으로 적용하는 수정 계약이다. */
@@ -44,7 +44,9 @@ public interface SourceDocs {
                     + "지원회사(TARGET_COMPANY)는 company_name이 필수이며 job_title, content, "
                     + "ideal_candidate_profile, job_description은 선택 문자열입니다. "
                     + "문체 및 어투(WRITING_STYLE)와 기타(OTHER_TEXT)는 content가 필수 문자열입니다. "
-                    + "remove_attachment_ids에 지정한 기존 첨부만 제거하며 생략하면 모두 유지합니다. "
+                    + "attachment_ids는 저장 후 유지할 기존 첨부의 전체 목록입니다. 생략하거나 null을 보낼 수 없습니다. "
+                    + "빈 배열은 기존 첨부를 모두 제거합니다. 중복되거나 이 소스에 없는 ID는 입력 오류입니다. "
+                    + "저장 시점의 첨부를 기준으로 목록에 없는 항목을 제거합니다. "
                     + "소스 식별자와 최초 등록 시각은 유지됩니다. "
                     + "새 첨부를 추가하려면 multipart/form-data의 source 파트에 같은 JSON을 보내고 "
                     + "requestId와 files를 함께 보냅니다. 같은 요청을 재시도할 때는 같은 requestId를 사용합니다. "
@@ -218,8 +220,8 @@ public interface SourceDocs {
                     schema = @Schema(implementation = SourceUpdateRequest.class),
                     examples = @ExampleObject(name = "EXPERIENCE", value = SOURCE_UPDATE_EXAMPLE))))
     @ApiResponse(responseCode = "200", description = "수정한 소스 식별자")
-    @ApiResponse(responseCode = "400", description = "요청 형식, 입력 또는 제거 대상 첨부 오류. "
-            + "정의되지 않은 키나 변환할 수 없는 값은 INVALID_REQUEST, 필수 입력과 업무 규칙 위반은 VALIDATION_FAILED와 field_errors를 반환합니다.")
+    @ApiResponse(responseCode = "400", description = "요청 형식, 입력 또는 유지 대상 첨부 오류. "
+            + "정의되지 않은 키나 변환할 수 없는 값은 INVALID_REQUEST, 필수 입력과 첨부 목록 등 업무 규칙 위반은 VALIDATION_FAILED와 field_errors를 반환합니다.")
     @ApiResponse(responseCode = "404", description = "소스가 존재하지 않음")
     public ResponseVo update(long sourceId,
                              @Parameter(schema = @Schema(implementation = SourceUpdateRequest.class)) SourceUpdateRequest req);
@@ -244,7 +246,7 @@ public interface SourceDocs {
             }))
     @ApiResponse(responseCode = "200", description = "수정한 소스 식별자")
     @ApiResponse(responseCode = "400", description = "요청 형식, 소스 입력 또는 첨부 파일 오류. "
-            + "정의되지 않은 키나 변환할 수 없는 값은 INVALID_REQUEST, 필수 입력과 업무 규칙 위반은 VALIDATION_FAILED와 field_errors를 반환합니다.")
+            + "정의되지 않은 키나 변환할 수 없는 값은 INVALID_REQUEST, 필수 입력과 첨부 목록 등 업무 규칙 위반은 VALIDATION_FAILED와 field_errors를 반환합니다.")
     @ApiResponse(responseCode = "404", description = "소스가 존재하지 않음")
     @ApiResponse(responseCode = "413", description = "첨부 파일 크기 제한 초과")
     @ApiResponse(responseCode = "503", description = "첨부 원본 저장소 오류")

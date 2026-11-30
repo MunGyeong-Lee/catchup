@@ -43,7 +43,7 @@ public class SourceManagementServiceImpl implements SourceManagementService {
     }
 
     /**
-     * 검증한 입력과 첨부 제거를 한 트랜잭션에서 저장한다.
+     * 검증한 입력과 최종 첨부 목록을 한 트랜잭션에서 저장한다.
      *
      * <p>요청 유형과 상세 전체를 먼저 검증하고, 소스를 잠근 뒤
      * {@link SourceServiceImpl#modify}의 저장 규칙을 적용한다.
@@ -52,15 +52,15 @@ public class SourceManagementServiceImpl implements SourceManagementService {
      * @param type 저장할 소스 유형 코드
      * @param name 요청의 공통 소스 이름
      * @param details 유형별 상세 입력
-     * @param removedIds 제거할 기존 첨부파일 식별자 목록
+     * @param attachmentIdList 저장 후 유지할 기존 첨부파일 식별자 목록
      * @return 저장된 소스 식별자
      */
     @Override
     @Transactional
-    public long update(long id, String type, Object name, Map<String, Object> details, List<UUID> removedIds) {
+    public long update(long id, String type, Object name, Map<String, Object> details, List<UUID> attachmentIdList) {
         SourceDetailsVo validated = this.sourceService.validate(type, name, details);
         this.sourceService.lock(id);
-        this.sourceService.modify(id, validated, removedIds, false);
+        this.sourceService.modify(id, validated, attachmentIdList, false);
         return id;
     }
 
@@ -74,15 +74,15 @@ public class SourceManagementServiceImpl implements SourceManagementService {
      * @param type 저장할 소스 유형 코드
      * @param name 요청의 공통 소스 이름
      * @param details 유형별 상세 입력
-     * @param removedIds 제거할 기존 첨부파일 식별자 목록
+     * @param attachmentIdList 저장 후 유지할 기존 첨부파일 식별자 목록
      * @param requestId 재시도 시 재사용하는 업로드 요청 식별자
      * @param files 요청에 포함된 첨부파일 목록
      * @return 저장된 소스 식별자
      */
     @Override
-    public long updateWithFiles(long id, String type, Object name, Map<String, Object> details, List<UUID> removedIds,
+    public long updateWithFiles(long id, String type, Object name, Map<String, Object> details, List<UUID> attachmentIdList,
                                 UUID requestId, List<MultipartFile> files) {
-        return this.attachmentRegistrationService.updateUpload(requestId, id, type, name, details, removedIds, files);
+        return this.attachmentRegistrationService.updateUpload(requestId, id, type, name, details, attachmentIdList, files);
     }
 
     /**

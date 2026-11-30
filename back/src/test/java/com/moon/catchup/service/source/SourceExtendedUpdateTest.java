@@ -6,12 +6,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import com.moon.catchup.common.http.ApiException;
@@ -21,6 +23,7 @@ import com.moon.catchup.domain.source.SourceEntity;
 import com.moon.catchup.domain.source.SourceType;
 import com.moon.catchup.repository.source.SourceAttachmentRepository;
 import com.moon.catchup.repository.source.SourceRepository;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
@@ -56,7 +59,29 @@ public class SourceExtendedUpdateTest {
         assertThat(details.getValue().getType()).isEqualTo(sourceType);
         assertThat(details.getValue().getName()).isEqualTo("New name");
         assertThat(details.getValue().toStoredFields()).isEqualTo(Map.of(requiredField, "Saved value"));
-        verifyNoInteractions(this.sourceAttachmentRepository, this.applicationEventPublisher);
+        verify(this.sourceAttachmentRepository).getAttachmentIds(sourceId);
+        verifyNoInteractions(this.applicationEventPublisher);
+    }
+
+    /** 유지할 ID가 현재 첨부 목록에 없으면 소스와 첨부를 쓰기 전에 거절한다. */
+    @Test
+    public void rejectsUnknownAttachmentBeforeWriting() {
+        long sourceId = 41L;
+        when(this.sourceRepository.find(sourceId, true)).thenReturn(Optional.of(mock(SourceEntity.class)));
+        when(this.sourceAttachmentRepository.getAttachmentIds(sourceId)).thenReturn(Set.of(UUID.randomUUID()));
+
+        assertThatThrownBy(() -> this.sourceManagementService.update(sourceId, "OTHER_TEXT", "Name",
+                Map.of("content", "Saved value"), List.of(UUID.randomUUID())))
+                .isInstanceOfSatisfying(ApiException.class, exception -> {
+                    assertThat(exception.getCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
+                    assertThat(exception.getFieldErrors()).containsOnlyKeys("attachmentIds");
+                });
+
+        InOrder reads = inOrder(this.sourceRepository, this.sourceAttachmentRepository);
+        reads.verify(this.sourceRepository).find(sourceId, true);
+        reads.verify(this.sourceAttachmentRepository).getAttachmentIds(sourceId);
+        reads.verifyNoMoreInteractions();
+        verifyNoInteractions(this.applicationEventPublisher);
     }
 
     /** 필수값을 위반한 수정은 소스를 잠그거나 첨부를 제거하기 전에 실패한다. */
