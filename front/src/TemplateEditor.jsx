@@ -297,12 +297,12 @@ export default function TemplateEditor({ onBack, notify }) {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       })
       const body = await response.json()
-      if (!response.ok || body.error !== null || !Number.isSafeInteger(body.response?.templateId)) {
+      if (!response.ok || body.error !== null || !Number.isSafeInteger(body.response?.template_id)) {
         setFieldErrors(body.field_errors ?? {})
         notify('error', body.error_message || '템플릿을 저장하지 못했어요. 다시 시도해 주세요.')
         return
       }
-      setSavedId(body.response.templateId)
+      setSavedId(body.response.template_id)
       notify('success', '템플릿을 저장했어요.')
     } catch {
       notify('error', '템플릿을 저장하지 못했어요. 다시 시도해 주세요.')
