@@ -230,7 +230,7 @@ function SourceForm({ edit, onList, onSaved, notify }) {
   }
 
   function validationFieldName(name) {
-    return name === 'name' ? (edit ? 'details.name' : 'certificateName') : name
+    return name === 'name' ? 'certificateName' : name
   }
 
   function changeField(name, value) {
@@ -258,12 +258,16 @@ function SourceForm({ edit, onList, onSaved, notify }) {
     }
     const source = { source_type: sourceType, name: sourceName }
     const detailPayload = Object.fromEntries(Object.entries(details).map(([fieldName, value]) => [
-      !edit && fieldName === 'name' ? 'certificate_name' : fieldName.replace(/[A-Z]/g, letter => '_' + letter.toLowerCase()),
+      fieldName === 'name' ? 'certificate_name' : fieldName.replace(/[A-Z]/g, letter => '_' + letter.toLowerCase()),
       value,
     ]))
-    const json = JSON.stringify(edit
-      ? { ...source, details: detailPayload, remove_attachment_ids: removedIds }
-      : { ...source, ...detailPayload })
+    const payload = { ...source, ...detailPayload }
+    if (edit) {
+      payload.attachment_ids = edit.attachments
+        .filter(attachment => !removedIds.includes(attachment.attachmentId))
+        .map(attachment => attachment.attachmentId)
+    }
+    const json = JSON.stringify(payload)
     let body = json
     if (files.length) {
       const uploadId = requestId ?? crypto.randomUUID()
@@ -364,13 +368,13 @@ function SourceForm({ edit, onList, onSaved, notify }) {
                             ? previous.filter(id => id !== file.attachmentId)
                             : [...previous, file.attachmentId])
                           setRequestId(null)
-                          setFieldErrors(previous => ({ ...previous, removeAttachmentIds: undefined }))
+                          setFieldErrors(previous => ({ ...previous, attachmentIds: undefined }))
                         }}>{removed ? '삭제 취소' : '첨부 삭제'}</button>
                       </li>
                     )
                   })}
                 </ul>
-                {fieldErrors.removeAttachmentIds && <small role="alert">{fieldErrors.removeAttachmentIds}</small>}
+                {fieldErrors.attachmentIds && <small role="alert">{fieldErrors.attachmentIds}</small>}
               </div>
             )}
             <div className="field">

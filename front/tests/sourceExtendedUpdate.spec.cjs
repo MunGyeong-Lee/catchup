@@ -40,7 +40,7 @@ test('edits the three extended source types and preserves a failed multipart dra
     fixtureIds.push(sourceId)
     const detailUrl = sources + '/' + sourceId
     const original = (await (await page.request.get(detailUrl)).json()).response
-    const removedId = original.attachments.find(attachment => attachment.name === 'remove.pdf').attachmentId
+    const retainedId = original.attachments.find(attachment => attachment.name === 'retain.pdf').attachmentId
 
     await page.addInitScript(() => {
       const originalFetch = window.fetch
@@ -92,13 +92,19 @@ test('edits the three extended source types and preserves a failed multipart dra
     assert.deepEqual(sourceBodyList, Array.from({ length: 2 }, () => ({
       source_type: 'TARGET_COMPANY',
       name: fixtureName,
-      details: { company_name: 'Updated company', job_title: 'Stored role' },
-      remove_attachment_ids: [removedId],
+      company_name: 'Updated company',
+      job_title: 'Stored role',
+      attachment_ids: [retainedId],
     })))
     assert.equal(requestIdList.length, 2)
     assert.ok(requestIdList[0])
     assert.equal(requestIdList[0], requestIdList[1])
     await button('← 소스 목록').click()
+
+    const updatedDetail = (await (await page.request.get(detailUrl)).json()).response
+    const attachmentIds = updatedDetail.attachments.map(attachment => attachment.attachmentId)
+    assert.equal(attachmentIds.length, 2)
+    assert.ok(attachmentIds.includes(retainedId))
 
     for (const [sourceType, label, value] of [
       ['WRITING_STYLE', '문체 및 어투', 'Use short sentences.'],
@@ -112,7 +118,7 @@ test('edits the three extended source types and preserves a failed multipart dra
       await button('수정 저장').click()
       const response = await updated
       assert.deepEqual(response.request().postDataJSON(), {
-        source_type: sourceType, name: fixtureName, details: { content: value }, remove_attachment_ids: [],
+        source_type: sourceType, name: fixtureName, content: value, attachment_ids: attachmentIds,
       })
       await button(fixtureName + ' 수정').click()
       assert.equal(await page.locator('#edit-content').inputValue(), value)
@@ -120,6 +126,54 @@ test('edits the three extended source types and preserves a failed multipart dra
       await page.getByText('replacement.pdf', { exact: false }).waitFor()
       await button('← 소스 목록').click()
     }
+
+    await button(fixtureName + ' 수정').click()
+    await page.locator('#edit-source-type').click()
+    await page.getByRole('option', { name: '자격증', exact: true }).click()
+    const certificateName = page.locator('#edit-details-name')
+    await certificateName.fill('검증 자격증')
+    await page.locator('#edit-issuedOn').fill('2026-11-01')
+
+    for (const filename of ['retain.pdf', 'replacement.pdf']) {
+      await page.locator('li').filter({ hasText: filename }).getByRole('button', { name: '첨부 삭제' }).click()
+    }
+    await page.route(detailUrl, route => {
+      const payload = route.request().postDataJSON()
+      delete payload.certificate_name
+      return route.continue({ postData: JSON.stringify(payload) })
+    }, { times: 1 })
+    const rejected = requestFor(sourceId, 'PUT', 400)
+    await button('수정 저장').click()
+    const error = await (await rejected).json()
+    assert.equal(error.error, 'VALIDATION_FAILED')
+    assert.ok(error.field_errors.certificateName)
+    await page.locator('#edit-details-name-error').waitFor()
+    assert.equal(await certificateName.inputValue(), '검증 자격증')
+
+    await page.route(detailUrl, route => {
+      const payload = route.request().postDataJSON()
+      payload.attachment_ids = [randomUUID()]
+      return route.continue({ postData: JSON.stringify(payload) })
+    }, { times: 1 })
+    const invalidAttachment = requestFor(sourceId, 'PUT', 400)
+    await button('수정 저장').click()
+    const attachmentError = await (await invalidAttachment).json()
+    assert.equal(attachmentError.error, 'VALIDATION_FAILED')
+    assert.ok(attachmentError.field_errors.attachmentIds)
+    await page.getByRole('alert').filter({ hasText: attachmentError.field_errors.attachmentIds }).waitFor()
+
+    const allRemoved = requestFor(sourceId, 'PUT', 200)
+    await button('수정 저장').click()
+    assert.deepEqual((await allRemoved).request().postDataJSON(), {
+      source_type: 'CERTIFICATION', name: fixtureName, certificate_name: '검증 자격증',
+      issued_on: '2026-11-01', attachment_ids: [],
+    })
+    await button(fixtureName).click()
+    await page.getByText('검증 자격증', { exact: true }).waitFor()
+    const finalDetail = (await (await page.request.get(detailUrl)).json()).response
+    assert.equal(finalDetail.certificateName, '검증 자격증')
+    assert.equal(finalDetail.issuedOn, '2026-11-01')
+    assert.deepEqual(finalDetail.attachments, [])
   } finally {
     try {
       for (const sourceId of fixtureIds) await page.request.delete(sources + '/' + sourceId)
