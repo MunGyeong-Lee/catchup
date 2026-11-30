@@ -165,7 +165,7 @@ test('registers a grid draft and keeps edits after a failed save', browserOption
     assert.deepEqual(payload.structure.pages[0].blocks.map(block => block.placement), [
       { row: 1, column: 1, row_span: 4, column_span: 6 }, { row: 1, column: 7, row_span: 2, column_span: 6 },
     ])
-    const templateId = (await response.json()).response.templateId
+    const templateId = (await response.json()).response.template_id
     await page.getByText(`저장한 템플릿 번호 ${templateId}`).waitFor()
     await page.getByRole('button', { name: '← 템플릿' }).click()
     await page.getByRole('heading', { name: '템플릿', exact: true }).waitFor()
@@ -228,7 +228,7 @@ test('sends final paragraph numbering and shows field errors from the server', b
     const payload = response.request().postDataJSON()
     assert.equal(payload.document_type, 'COVER_LETTER')
     assert.deepEqual(payload.structure.pages.map(question => question.paragraph_ids), [[1, 2], [1]])
-    const templateId = (await response.json()).response.templateId
+    const templateId = (await response.json()).response.template_id
     await page.getByText(`저장한 템플릿 번호 ${templateId}`).waitFor()
   })
 })

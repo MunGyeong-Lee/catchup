@@ -245,6 +245,9 @@ public class TemplateCreateIntegrationTest {
         JsonNode operation = this.jsonMapper.readTree(response.body()).path("paths").path(TEMPLATE_PATH).path("post");
         assertThat(operation.path("responses").has("201")).isTrue();
         JsonNode schemas = this.jsonMapper.readTree(response.body()).path("components").path("schemas");
+        JsonNode responseSchema = schemas.path("TemplateCreateResponse");
+        assertThat(responseSchema.path("properties").propertyNames()).containsExactly("template_id");
+        assertThat(responseSchema.path("required").valueStream().map(JsonNode::asString)).contains("template_id");
         JsonNode requestSchema = schemas.path("TemplateCreateRequest");
         assertThat(requestSchema.path("discriminator").path("propertyName").asString()).isEqualTo("document_type");
         JsonNode placementSchema = schemas.path("GridTemplateBlockPlacementRequest");
@@ -269,7 +272,9 @@ public class TemplateCreateIntegrationTest {
         assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
         JsonNode body = this.jsonMapper.readTree(response.body());
         assertThat(body.path("error").isNull()).isTrue();
-        long templateId = body.path("response").path("templateId").longValue();
+        JsonNode registration = body.path("response");
+        assertThat(registration.propertyNames()).containsExactly("template_id");
+        long templateId = registration.path("template_id").longValue();
         assertThat(templateId).isPositive();
         return templateId;
     }
