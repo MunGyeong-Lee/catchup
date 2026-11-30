@@ -3,7 +3,9 @@ package com.moon.catchup.controller.template;
 import com.moon.catchup.common.http.ResponseVo;
 import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
 import com.moon.catchup.controller.template.dto.TemplateCreateResponse;
+import com.moon.catchup.controller.template.dto.TemplatePageResponse;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -12,9 +14,35 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.Getter;
 
-/** 템플릿 등록 API의 요청과 응답을 문서화한다. */
+/** 템플릿 등록 및 목록 조회 API의 요청과 응답을 문서화한다. */
 @Tag(name = "Templates")
 public interface TemplateDocs {
+    /**
+     * 템플릿 목록 조회의 페이지 입력과 응답을 문서화한다.
+     *
+     * @param pageNumber 1부터 시작하는 페이지 번호
+     * @param pageSize 페이지당 항목 수
+     * @return 템플릿 목록 페이지를 담은 공통 응답
+     */
+    @Operation(summary = "템플릿 목록 조회",
+            description = "최근 등록순으로 조회합니다. 등록 시각이 같으면 템플릿 ID 내림차순입니다. "
+                    + "조회 결과가 없거나 마지막 페이지를 넘으면 빈 items 배열과 페이지 정보를 반환합니다.")
+    @ApiResponse(responseCode = "200", description = "템플릿 목록 페이지",
+            content = @Content(mediaType = "application/json",
+                    schema = @Schema(implementation = TemplatePageEnvelope.class)))
+    @ApiResponse(responseCode = "400",
+            description = "페이지 입력을 정수로 변환할 수 없으면 INVALID_REQUEST, "
+                    + "허용 범위를 벗어나면 VALIDATION_FAILED와 field_errors를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
+    public ResponseVo list(
+            @Parameter(description = "1부터 시작하는 페이지 번호",
+                    schema = @Schema(type = "integer", format = "int32", defaultValue = "1", minimum = "1"))
+            int pageNumber,
+            @Parameter(description = "페이지당 항목 수",
+                    schema = @Schema(type = "integer", format = "int32", defaultValue = "20",
+                            minimum = "1", maximum = "100"))
+            int pageSize);
+
     /**
      * 문서 유형에 맞는 템플릿을 등록하는 요청을 문서화한다.
      *
@@ -60,6 +88,17 @@ public interface TemplateDocs {
             + "필수값 및 구조 검증에 실패하면 VALIDATION_FAILED와 field_errors를 반환합니다.",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
     public ResponseVo create(TemplateCreateRequest req);
+
+    /** OpenAPI에 표시할 정상 목록 조회 응답의 구조다. */
+    @Getter
+    public static final class TemplatePageEnvelope {
+        @Schema(types = "null", requiredMode = Schema.RequiredMode.REQUIRED)
+        private String error;
+        @Schema(name = "error_message", types = "null", requiredMode = Schema.RequiredMode.REQUIRED)
+        private String errorMessage;
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+        private TemplatePageResponse response;
+    }
 
     /** OpenAPI에 표시할 정상 등록 응답의 구조다. */
     @Getter
