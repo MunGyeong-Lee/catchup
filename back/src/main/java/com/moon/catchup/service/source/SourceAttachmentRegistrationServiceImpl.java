@@ -56,17 +56,17 @@ public class SourceAttachmentRegistrationServiceImpl implements SourceAttachment
      * @param type 소스 유형 또는 콘텐츠 유형
      * @param name 요청의 공통 소스 이름
      * @param details 유형별 상세 입력
-     * @param removedIds 제거할 기존 첨부파일 식별자 목록
+     * @param attachmentIdList 저장 후 유지할 기존 첨부파일 식별자 목록
      * @param files 요청에 포함된 첨부파일 목록
      * @return 저장된 소스 식별자
      */
     public long updateUpload(UUID requestId, long sourceId, String type, Object name, Map<String, Object> details,
-                      List<UUID> removedIds, List<MultipartFile> files) {
+                      List<UUID> attachmentIdList, List<MultipartFile> files) {
         List<SourceAttachmentValidator.File> checkedFiles = validateFiles(files);
         SourceDetailsVo source = this.sourceService.validate(type, name, details);
         try {
             this.attachmentTransactionService.createEditAttempt(requestId, newKeys(checkedFiles.size()), sourceId);
-            return this.attachmentTransactionService.storeEdit(requestId, sourceId, source, removedIds, checkedFiles);
+            return this.attachmentTransactionService.storeEdit(requestId, sourceId, source, attachmentIdList, checkedFiles);
         } catch (RuntimeException exception) {
             try {
                 Long completedId = this.attachmentTransactionService.cleanupEdit(requestId, sourceId);

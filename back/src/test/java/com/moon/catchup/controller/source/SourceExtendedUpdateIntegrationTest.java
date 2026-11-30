@@ -109,7 +109,7 @@ public class SourceExtendedUpdateIntegrationTest {
         assertAttachmentPresent(this.retainedId, stored);
 
         ObjectNode replacement = updateBody(sourceType, field, "Replacement value");
-        replacement.putArray("remove_attachment_ids").add(this.removedId.toString());
+        replacement.putArray("attachment_ids").add(this.retainedId.toString());
         assertUpdated(sendMultipart(replacement, UUID.randomUUID()));
         JsonNode replaced = readDetail();
         assertDetail(replaced, sourceType, field, "Replacement value");
@@ -130,7 +130,7 @@ public class SourceExtendedUpdateIntegrationTest {
     public void rejectsInvalidInputAndKeepsOriginals(String sourceType, String field) throws Exception {
         JsonNode before = readDetail();
         ObjectNode invalid = updateBody(sourceType, field, " ");
-        invalid.putArray("remove_attachment_ids").add(this.removedId.toString());
+        invalid.putArray("attachment_ids").add(this.retainedId.toString());
         for (HttpResponse<byte[]> response : List.of(sendJson(invalid), sendMultipart(invalid, UUID.randomUUID()))) {
             assertEquals(400, response.statusCode());
             JsonNode error = read(response);
@@ -151,7 +151,7 @@ public class SourceExtendedUpdateIntegrationTest {
         try {
             ObjectNode update = updateBody("TARGET_COMPANY", "companyName", "Rejected value");
             update.put("name", "Rejected extended update");
-            update.putArray("remove_attachment_ids").add(this.removedId.toString());
+            update.putArray("attachment_ids").add(this.retainedId.toString());
             HttpResponse<byte[]> response = sendMultipart(update, UUID.randomUUID());
             assertEquals(500, response.statusCode());
             assertEquals("INTERNAL_ERROR", read(response).path("error").asText());
@@ -169,7 +169,7 @@ public class SourceExtendedUpdateIntegrationTest {
             throw new IllegalStateException("Injected object deletion failure");
         }).when(this.sourceAttachmentStorage).delete(this.removedKey);
         ObjectNode update = updateBody("OTHER_TEXT", "content", "Committed value");
-        update.putArray("remove_attachment_ids").add(this.removedId.toString());
+        update.putArray("attachment_ids").add(this.retainedId.toString());
 
         assertUpdated(sendMultipart(update, UUID.randomUUID()));
         assertTrue(this.removedObjectDeletion.await(5, TimeUnit.SECONDS));
@@ -192,7 +192,7 @@ public class SourceExtendedUpdateIntegrationTest {
             throw new IOException("Injected object upload failure");
         }).when(this.sourceAttachmentStorage).put(anyString(), anyString(), anyLong(), any());
         ObjectNode update = updateBody("WRITING_STYLE", "content", "Uncommitted value");
-        update.putArray("remove_attachment_ids").add(this.removedId.toString());
+        update.putArray("attachment_ids").add(this.retainedId.toString());
 
         HttpResponse<byte[]> response = sendMultipart(update, UUID.randomUUID());
         assertEquals(503, response.statusCode());
@@ -215,7 +215,7 @@ public class SourceExtendedUpdateIntegrationTest {
         assertEquals(jsonSchema, json.path("schema").path("$ref").asText());
         JsonNode example = json.path("examples").path("EXPERIENCE").path("value");
         assertEquals("EXPERIENCE", example.path("source_type").asText());
-        assertTrue(example.has("remove_attachment_ids"));
+        assertTrue(example.has("attachment_ids"));
         assertFalse(example.has("details"));
         assertEquals("2026-01", example.path("start_month").asText());
         JsonNode multipart = content.path("multipart/form-data");
@@ -230,10 +230,11 @@ public class SourceExtendedUpdateIntegrationTest {
         assertEquals("#/components/schemas/ExperienceUpdateRequest", mappings.path("EXPERIENCE").asText());
         JsonNode updateFields = updateSchema.path("properties");
         assertTrue(updateFields.has("source_type"));
-        assertTrue(updateFields.has("remove_attachment_ids"));
+        assertTrue(updateFields.has("attachment_ids"));
         assertFalse(updateFields.has("details"));
         assertFalse(updateFields.has("sourceType"));
-        assertFalse(updateFields.has("removeAttachmentIds"));
+        assertFalse(updateFields.has("remove_attachment_ids"));
+        assertTrue(updateSchema.path("required").valueStream().anyMatch(field -> "attachment_ids".equals(field.asText())));
         JsonNode certificationFields = schemas.path("CertificationUpdateRequest").path("allOf").valueStream()
                 .filter(schema -> schema.has("properties"))
                 .findFirst().orElse(schemas.path("CertificationUpdateRequest")).path("properties");
@@ -259,6 +260,7 @@ public class SourceExtendedUpdateIntegrationTest {
     private ObjectNode updateBody(String sourceType, String field, String value) {
         ObjectNode update = this.objectMapper.createObjectNode().put("source_type", sourceType).put("name", "Updated name");
         update.put(NamingStrategyImpls.SNAKE_CASE.translate(field), value);
+        update.putArray("attachment_ids").add(this.removedId.toString()).add(this.retainedId.toString());
         return update;
     }
 

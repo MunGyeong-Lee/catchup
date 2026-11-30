@@ -227,6 +227,17 @@ public interface SourceAttachmentRepository
     public Optional<SourceAttachmentEntity> getAttachment(
             @Param("sourceId") long sourceId, @Param("attachmentId") UUID attachmentId);
 
+    /**
+     * 소스의 현재 첨부 식별자를 읽어 수정 요청의 유지 목록과 비교한다.
+     *
+     * <p>수정 서비스는 같은 트랜잭션에서 소스 행을 잠근 뒤 이 조회를 호출한다.
+     *
+     * @param sourceId 잠근 소스 식별자
+     * @return 현재 첨부 식별자 집합
+     */
+    @Query("SELECT attachment.id FROM SourceAttachmentEntity attachment WHERE attachment.sourceId = :sourceId")
+    public Set<UUID> getAttachmentIds(@Param("sourceId") long sourceId);
+
     /** 잠근 업로드 예약의 예약 키와 완료 상태를 읽는 프로젝션이다. */
     public interface AttemptRow {
         /**

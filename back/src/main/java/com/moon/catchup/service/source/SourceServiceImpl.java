@@ -7,7 +7,7 @@ import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -180,23 +180,32 @@ public class SourceServiceImpl implements SourceService {
      * 잠근 소스와 첨부를 수정하고 실제 변경이 있으면 같은 트랜잭션에서 수정 시각을 기록한다.
      *
      * <p>요청 유형과 상세 전체를 저장하면서 소스 식별자와 최초 등록 시각을 유지한다.
-     * 목록에 명시된 첨부만 제거하고 원본의 삭제는 커밋 후에 요청한다.
+     * 잠금을 획득한 시점의 첨부 중 목록에 없는 항목을 제거하고 원본의 삭제는 커밋 후에 요청한다.
+     * 유지 목록이 비어 있으면 기존 첨부를 모두 제거한다.
      * 소스 필드와 첨부가 그대로면 수정 시각을 보존한다.
      *
      * @param id 소스 식별자
      * @param details 유형별 상세 입력
-     * @param removedIds 제거할 기존 첨부파일 식별자 목록
+     * @param attachmentIdList 유지할 기존 첨부파일 식별자 목록
      * @param addingAttachments 같은 트랜잭션에서 새 첨부를 저장하는지 여부
-     * @throws ApiException 삭제할 첨부가 해당 소스에 속하지 않는 경우
+     * @throws ApiException 유지 목록에 중복 식별자나 해당 소스에 속하지 않는 식별자가 있는 경우
      */
-    public void modify(long id, SourceDetailsVo details, List<UUID> removedIds, boolean addingAttachments) {
+    public void modify(long id, SourceDetailsVo details, List<UUID> attachmentIdList, boolean addingAttachments) {
+        Set<UUID> retainedIds = new HashSet<>(attachmentIdList);
+        if (retainedIds.size() != attachmentIdList.size()) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED,
+                    Map.of("attachmentIds", "첨부 파일 식별자가 중복됐어요."));
+        }
+        Set<UUID> currentIds = this.sourceAttachmentRepository.getAttachmentIds(id);
+        if (!currentIds.containsAll(retainedIds)) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED,
+                    Map.of("attachmentIds", "이 소스에 존재하는 첨부 파일만 유지할 수 있어요."));
+        }
         List<String> removedKeys = new ArrayList<>();
-        for (UUID attachmentId : new LinkedHashSet<>(removedIds)) {
-            String key = this.sourceAttachmentRepository.remove(id, attachmentId).orElseThrow(() -> {
-                Map<String, String> fieldErrors = Map.of("removeAttachmentIds", "이 소스의 첨부 파일만 삭제할 수 있어요.");
-                return new ApiException(ErrorCode.VALIDATION_FAILED, fieldErrors, HttpHeaders.EMPTY, null);
-            });
-            removedKeys.add(key);
+        for (UUID attachmentId : currentIds) {
+            if (!retainedIds.contains(attachmentId)) {
+                this.sourceAttachmentRepository.remove(id, attachmentId).ifPresent(removedKeys::add);
+            }
         }
         boolean sourceChanged = this.sourceRepository.update(id, details);
         if (sourceChanged || addingAttachments || !removedKeys.isEmpty()) {

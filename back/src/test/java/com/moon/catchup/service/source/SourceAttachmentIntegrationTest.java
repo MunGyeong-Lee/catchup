@@ -393,8 +393,8 @@ public class SourceAttachmentIntegrationTest {
         JsonNode originalUpdatedAt = successBody(send(request(path))).path("updatedAt");
         String removed = successBody(send(request(path + "/attachments"))).get(0).get("attachmentId").asText();
         String body = """
-                {"source_type":"CERTIFICATION","name":"소스 이름","remove_attachment_ids":["%s"]}
-                """.formatted(removed);
+                {"source_type":"CERTIFICATION","name":"소스 이름","attachment_ids":[]}
+                """;
         HttpResponse<byte[]> invalid = send(request(path).header("Content-Type", "application/json")
                 .PUT(HttpRequest.BodyPublishers.ofString(body)));
         assertEquals(400, invalid.statusCode());
@@ -466,8 +466,8 @@ public class SourceAttachmentIntegrationTest {
         try {
             String body = """
                     {"source_type":"EXPERIENCE","name":"Rejected name","title":"Rejected update","contribution":"Sample",
-                     "remove_attachment_ids":["%s"]}
-                    """.formatted(removed);
+                     "attachment_ids":[]}
+                    """;
             assertError(send(request(path).header("Content-Type", "application/json")
                     .PUT(HttpRequest.BodyPublishers.ofString(body))), 500, "INTERNAL_ERROR");
             assertEquals("Before failed write", successBody(send(request(path))).get("title").asText());
@@ -503,8 +503,8 @@ public class SourceAttachmentIntegrationTest {
         String update = """
                 {"source_type":"CERTIFICATION","name":"  Updated name  ",
                  "certificate_name":"Updated item","issued_on":"2024-02-29","expires_on":"2025-01-01",
-                 "remove_attachment_ids":["%s"]}
-                """.formatted(removed);
+                 "attachment_ids":[]}
+                """;
         String requestId = UUID.randomUUID().toString();
         assertEquals(200, multipart(path, "PUT", requestId, update, PDF).statusCode());
         assertEquals(200, multipart(path, "PUT", requestId, update, PDF).statusCode());
@@ -533,8 +533,8 @@ public class SourceAttachmentIntegrationTest {
         String body = """
                 {"source_type":"EXPERIENCE","name":"  Updated name  ",
                  "title":"Experience title","contribution":"Example contribution",
-                 "start_month":"2026-01","end_month":"2026-12"}
-                """;
+                 "start_month":"2026-01","end_month":"2026-12","attachment_ids":["%s"]}
+                """.formatted(original.path("attachments").get(0).path("attachmentId").asText());
         assertEquals(200, send(request(path).header("Content-Type", "application/json")
                 .PUT(HttpRequest.BodyPublishers.ofString(body))).statusCode());
         JsonNode result = successBody(send(request(path)));
@@ -560,8 +560,8 @@ public class SourceAttachmentIntegrationTest {
         JsonNode original = successBody(send(request(path)));
         String body = """
                 {"source_type":"EXPERIENCE","name":"소스 Timestamp sample",
-                 "title":"Timestamp sample","contribution":"Example contribution"}
-                """;
+                 "title":"Timestamp sample","contribution":"Example contribution","attachment_ids":["%s"]}
+                """.formatted(original.path("attachments").get(0).path("attachmentId").asText());
         String requestId = UUID.randomUUID().toString();
         assertEquals(200, multipart(path, "PUT", requestId, body, PDF).statusCode());
         JsonNode updated = successBody(send(request(path)));
@@ -977,13 +977,13 @@ public class SourceAttachmentIntegrationTest {
         String path = createdWithAttachment("유형별 수정 날짜");
         Map<String, String> bodyByResponseField = Map.of(
                 "issuedOn", """
-                        {"certificate_name":"자격증","issued_on":[2026,11,1],"source_type":"CERTIFICATION","name":"자격증 자료"}
+                        {"certificate_name":"자격증","issued_on":[2026,11,1],"source_type":"CERTIFICATION","name":"자격증 자료","attachment_ids":[]}
                         """,
                 "startMonth", """
-                        {"source_type":"CAREER_HISTORY","name":"이력 자료","organization":"소속","history_type":"WORK","start_month":[2026,11]}
+                        {"source_type":"CAREER_HISTORY","name":"이력 자료","organization":"소속","history_type":"WORK","start_month":[2026,11],"attachment_ids":[]}
                         """,
                 "endMonth", """
-                        {"source_type":"EXPERIENCE","name":"경험 자료","title":"제목","contribution":"기여","end_month":[2026,11]}
+                        {"source_type":"EXPERIENCE","name":"경험 자료","title":"제목","contribution":"기여","end_month":[2026,11],"attachment_ids":[]}
                         """);
         for (Map.Entry<String, String> request : bodyByResponseField.entrySet()) {
             for (HttpResponse<byte[]> response : List.of(
@@ -1037,26 +1037,92 @@ public class SourceAttachmentIntegrationTest {
         }
     }
 
-    /** 수정 요청의 제거 목록 기본값과 Jackson 바인딩 오류를 두 형식에서 검증한다. */
+    /** 목록의 생략과 null을 거절하고 미정의 이전 키와 null 원소는 바인딩 오류로 반환한다. */
     @Test
-    public void bindsUpdateFieldsAcrossRequestFormats() throws Exception {
-        String path = createdWithAttachment("수정 요청 바인딩");
-        for (String fields : List.of("", ",\"remove_attachment_ids\":null", ",\"remove_attachment_ids\":[]",
-                ",\"remove_attachment_ids\":[null]", ",\"unexpected\":true")) {
-            String body = """
-                    {"source_type":"EXPERIENCE","name":"수정 요청 바인딩",
-                     "title":"제목","contribution":"기여"%s}
-                    """.formatted(fields);
-            HttpResponse<byte[]> json = send(request(path).header("Content-Type", "application/json")
-                    .PUT(HttpRequest.BodyPublishers.ofString(body)));
-            HttpResponse<byte[]> multipart = multipart(path, "PUT", UUID.randomUUID().toString(), body, PDF);
-            if (fields.contains("[null]") || fields.contains("unexpected")) {
-                assertInvalidBinding(json, multipart);
-            } else {
-                assertEquals(200, json.statusCode());
-                assertEquals(200, multipart.statusCode());
-            }
+    public void requiresFinalAttachmentListAcrossRequestFormats() throws Exception {
+        String path = createdWithAttachment("첨부 목록 필수 검증");
+        JsonNode before = successBody(send(request(path)));
+        String request = """
+                {"source_type":"OTHER_TEXT","name":"첨부 목록 변경","content":"본문"%s}
+                """;
+        for (String fields : List.of("", ",\"attachment_ids\":null")) {
+            assertInvalidAttachmentList(path, request.formatted(fields));
         }
+        for (String fields : List.of(",\"attachment_ids\":[null]", ",\"remove_attachment_ids\":[]")) {
+            String invalid = request.formatted(fields);
+            assertInvalidBinding(send(request(path).header("Content-Type", "application/json")
+                            .PUT(HttpRequest.BodyPublishers.ofString(invalid))),
+                    multipart(path, "PUT", UUID.randomUUID().toString(), invalid, PDF));
+        }
+        assertEquals(before, successBody(send(request(path))));
+    }
+
+    /** 중복과 타 소스 또는 존재하지 않는 첨부 식별자는 수정 없이 거절한다. */
+    @Test
+    public void rejectsInvalidRetainedAttachmentIds() throws Exception {
+        String path = createdWithAttachment("유지 목록 검증");
+        String otherPath = createdWithAttachment("다른 소스 첨부");
+        JsonNode before = successBody(send(request(path)));
+        String attachmentId = before.path("attachments").get(0).path("attachmentId").asText();
+        String otherId = successBody(send(request(otherPath))).path("attachments").get(0).path("attachmentId").asText();
+        String request = """
+                {"source_type":"OTHER_TEXT","name":"저장되지 않을 이름","content":"본문","attachment_ids":%s}
+                """;
+        for (List<String> idList : List.of(List.of(attachmentId, attachmentId), List.of(otherId),
+                List.of(UUID.randomUUID().toString()))) {
+            assertInvalidAttachmentList(path, request.formatted(this.mapper.writeValueAsString(idList)));
+        }
+        assertEquals(before, successBody(send(request(path))));
+        assertEquals(200, send(request(otherPath + "/attachments/" + otherId + "/download")).statusCode());
+    }
+
+    /** 편집 중 추가된 첨부도 최종 목록에서 제외되면 제거하고 빈 목록은 모두 제거한다. */
+    @Test
+    public void appliesFinalAttachmentListToCurrentAttachments() throws Exception {
+        String path = createdWithAttachment("최종 첨부 상태");
+        JsonNode before = successBody(send(request(path)));
+        String retainedId = before.path("attachments").get(0).path("attachmentId").asText();
+        String keepOriginal = """
+                {"source_type":"OTHER_TEXT","name":"최종 첨부 상태","content":"본문","attachment_ids":["%s"]}
+                """.formatted(retainedId);
+
+        assertEquals(200, multipart(path, "PUT", UUID.randomUUID().toString(), keepOriginal, PDF).statusCode());
+        JsonNode expanded = successBody(send(request(path))).path("attachments");
+        assertEquals(2, expanded.size());
+        String addedId = expanded.valueStream().map(attachment -> attachment.path("attachmentId").asText())
+                .filter(id -> !id.equals(retainedId)).findFirst().orElseThrow();
+
+        assertEquals(200, send(request(path).header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(keepOriginal))).statusCode());
+        JsonNode retained = successBody(send(request(path))).path("attachments");
+        assertEquals(1, retained.size());
+        assertEquals(retainedId, retained.get(0).path("attachmentId").asText());
+        assertEquals(404, send(request(path + "/attachments/" + addedId + "/download")).statusCode());
+
+        String removeAll = keepOriginal.replace("[\"" + retainedId + "\"]", "[]");
+        assertEquals(200, send(request(path).header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(removeAll))).statusCode());
+        assertTrue(successBody(send(request(path))).path("attachments").isEmpty());
+        assertEquals(404, send(request(path + "/attachments/" + retainedId + "/download")).statusCode());
+    }
+
+    /**
+     * 일반 JSON과 멀티파트에서 같은 첨부 목록 검증 오류를 확인한다.
+     *
+     * @param path 수정 대상 소스의 요청 경로
+     * @param body 첨부 목록이 유효하지 않은 요청 본문
+     * @throws Exception HTTP 요청이나 응답 바인딩에 실패한 경우
+     */
+    private void assertInvalidAttachmentList(String path, String body) throws Exception {
+        HttpResponse<byte[]> json = send(request(path).header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(body)));
+        HttpResponse<byte[]> withFile = multipart(path, "PUT", UUID.randomUUID().toString(), body, PDF);
+        assertEquals(400, json.statusCode());
+        assertEquals(400, withFile.statusCode());
+        JsonNode error = this.mapper.readTree(json.body());
+        assertEquals(error, this.mapper.readTree(withFile.body()));
+        assertEquals("VALIDATION_FAILED", error.path("error").asText());
+        assertTrue(error.path("field_errors").has("attachmentIds"));
     }
 
     /**
