@@ -5,9 +5,20 @@ import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
 import com.moon.catchup.domain.template.GridTemplateStructureVo;
 import com.moon.catchup.domain.template.ParagraphTemplateStructureVo;
 import com.moon.catchup.domain.template.TemplateDocumentType;
+import com.moon.catchup.domain.template.TemplateSummaryVo;
+import org.springframework.data.domain.Page;
 
-/** 문서 유형에 맞는 편집 구조를 검증하고 템플릿을 등록한다. */
+/** 문서 유형에 맞는 템플릿을 등록하고 목록 요약을 조회한다. */
 public interface TemplateService {
+
+    /**
+     * 템플릿 목록을 등록 시각과 식별자 내림차순으로 조회한다.
+     * @param pageNumber 1부터 시작하는 페이지 번호
+     * @param pageSize 페이지 크기 (1~100)
+     * @return 목록 요약과 전체 건수를 담은 페이지. 범위를 벗어나면 목록은 비어 있다.
+     * @throws ApiException 페이지 번호나 크기가 허용 범위를 벗어난 경우
+     */
+    public Page<TemplateSummaryVo> list(int pageNumber, int pageSize);
 
     /**
      * 요청의 편집 구조를 읽고 그리드형 템플릿을 등록한다.

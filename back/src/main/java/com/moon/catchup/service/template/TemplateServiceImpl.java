@@ -21,14 +21,20 @@ import com.moon.catchup.domain.template.ParagraphTemplatePageVo;
 import com.moon.catchup.domain.template.ParagraphTemplateStructureVo;
 import com.moon.catchup.domain.template.TemplateDocumentType;
 import com.moon.catchup.domain.template.TemplateLayoutType;
+import com.moon.catchup.domain.template.TemplateSummaryVo;
 import com.moon.catchup.domain.template.TemplateVo;
 import com.moon.catchup.repository.template.TemplateRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 템플릿 등록 입력을 검증하고 편집 구조를 JSONB 컬럼에 저장한다. */
+/** 템플릿 등록과 목록 조회를 처리한다. */
 @Service
 @RequiredArgsConstructor
 public class TemplateServiceImpl implements TemplateService {
@@ -36,6 +42,31 @@ public class TemplateServiceImpl implements TemplateService {
 
     private final TemplateRepository templateRepository;
     private final JsonMapper jsonMapper;
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>목록과 전체 건수를 같은 읽기 트랜잭션에서 조회한다.
+     */
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Page<TemplateSummaryVo> list(int pageNumber, int pageSize) {
+        if (pageNumber < 1) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED,
+                    Map.of("page_number", "페이지 번호는 1 이상이어야 합니다."));
+        }
+        if (pageSize < 1 || pageSize > 100) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED,
+                    Map.of("page_size", "페이지 크기는 1~100이어야 합니다."));
+        }
+
+        PageRequest pageRequest = PageRequest.of(pageNumber - 1, pageSize,
+                Sort.by(Sort.Direction.DESC, "createdAt", "id"));
+        if (pageRequest.getOffset() > Integer.MAX_VALUE) {
+            return new PageImpl<>(List.of(), pageRequest, this.templateRepository.count());
+        }
+        return this.templateRepository.findAll(pageRequest).map(TemplateSummaryVo::from);
+    }
 
     /**
      * 그리드형 HTTP 요청의 페이지와 블록을 VO로 변환하고 등록한다.
