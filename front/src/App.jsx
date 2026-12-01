@@ -515,7 +515,7 @@ export default function App() {
         </div>
       ) : showList && (
         <div hidden={detailId !== null || showTemplateEditor}>
-          <SourceList notify={notify} onDetail={openDetail} onEdit={setEditingId}
+          <SourceList notify={notify} onDetail={openDetail} onEdit={setEditingId} templateEditorOpen={showTemplateEditor}
             onRegister={() => setShowList(false)} onCreateTemplate={() => setShowTemplateEditor(true)} />
         </div>
       )}

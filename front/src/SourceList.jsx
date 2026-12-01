@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
+import ListPagination from './ListPagination.jsx'
+import TemplateList from './TemplateList.jsx'
 import { formatSourceCreatedAt, formatSourceDate, formatSourceMonth } from './sourceDates.js'
 import { sourceTypeLabels } from './sourceTypeLabels.js'
 import './SourceList.css'
@@ -85,28 +87,7 @@ function DeleteConfirmation({ source, deleting, onCancel, onDelete }) {
   )
 }
 
-function SourcePagination({ pageNumber, totalPages, pending, onChange }) {
-  const firstPage = Math.max(1, Math.min(pageNumber - 1, totalPages - 2))
-  const visiblePages = Array.from({ length: Math.min(3, totalPages) }, (_, index) => firstPage + index)
-
-  return (
-    <nav aria-label="소스 목록 페이지" className="career-pagination">
-      <button type="button" aria-label="이전 페이지" disabled={pending || pageNumber === 1}
-        onClick={() => onChange(pageNumber - 1)}>«</button>
-      {visiblePages.map(page => (
-        <button key={page} type="button" aria-label={`${page} 페이지`}
-          aria-current={page === pageNumber ? 'page' : undefined} disabled={pending}
-          onClick={() => { if (page !== pageNumber) onChange(page) }}>
-          {page}
-        </button>
-      ))}
-      <button type="button" aria-label="다음 페이지" disabled={pending || pageNumber === totalPages}
-        onClick={() => onChange(pageNumber + 1)}>»</button>
-    </nav>
-  )
-}
-
-export default function SourceList({ onRegister, onDetail, onEdit, onCreateTemplate, notify }) {
+export default function SourceList({ onRegister, onDetail, onEdit, onCreateTemplate, templateEditorOpen, notify }) {
   const timeZone = localStorage.getItem('catchup.timeZone')
   const [result, setResult] = useState(null)
   const [category, setCategory] = useState('')
@@ -227,6 +208,7 @@ export default function SourceList({ onRegister, onDetail, onEdit, onCreateTempl
               {showTemplates ? '템플릿 생성' : '소스 등록'}
             </button>
           </div>
+          {showTemplates && !templateEditorOpen && <TemplateList timeZone={timeZone} />}
           {!showTemplates && <>
             {confirming && <DeleteConfirmation source={confirming} deleting={deleting}
               onCancel={() => setConfirming(null)} onDelete={deleteSource} />}
@@ -251,7 +233,7 @@ export default function SourceList({ onRegister, onDetail, onEdit, onCreateTempl
               </ul>
             )}
             {result?.totalPages > 1 && (
-              <SourcePagination pageNumber={pageNumber} totalPages={result.totalPages}
+              <ListPagination label="소스 목록 페이지" pageNumber={pageNumber} totalPages={result.totalPages}
                 pending={pending} onChange={changePage} />
             )}
           </>}
