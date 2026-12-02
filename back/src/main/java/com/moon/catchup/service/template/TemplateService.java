@@ -1,14 +1,16 @@
 package com.moon.catchup.service.template;
 
 import com.moon.catchup.common.http.ApiException;
+import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
 import com.moon.catchup.domain.template.GridTemplateStructureVo;
 import com.moon.catchup.domain.template.ParagraphTemplateStructureVo;
 import com.moon.catchup.domain.template.TemplateDocumentType;
 import com.moon.catchup.domain.template.TemplateSummaryVo;
+import com.moon.catchup.domain.template.TemplateVo;
 import org.springframework.data.domain.Page;
 
-/** 문서 유형에 맞는 템플릿을 등록하고 목록 요약을 조회한다. */
+/** 문서 유형에 맞는 템플릿을 등록하고 목록과 상세를 조회한다. */
 public interface TemplateService {
 
     /**
@@ -19,6 +21,15 @@ public interface TemplateService {
      * @throws ApiException 페이지 번호나 크기가 허용 범위를 벗어난 경우
      */
     public Page<TemplateSummaryVo> list(int pageNumber, int pageSize);
+
+    /**
+     * 식별자로 저장된 템플릿의 상세 정보를 조회한다.
+     *
+     * @param templateId 조회할 템플릿 식별자
+     * @return 제목, 문서 유형, 등록 시각과 저장된 편집 구조 JSON을 담은 템플릿
+     * @throws ApiException 해당 식별자의 템플릿이 없어 {@link ErrorCode#TEMPLATE_NOT_FOUND}를 반환하는 경우
+     */
+    public TemplateVo getTemplate(long templateId);
 
     /**
      * 요청의 편집 구조를 읽고 그리드형 템플릿을 등록한다.

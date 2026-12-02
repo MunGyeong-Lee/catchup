@@ -20,6 +20,7 @@ import com.moon.catchup.domain.template.GridTemplateStructureVo;
 import com.moon.catchup.domain.template.ParagraphTemplatePageVo;
 import com.moon.catchup.domain.template.ParagraphTemplateStructureVo;
 import com.moon.catchup.domain.template.TemplateDocumentType;
+import com.moon.catchup.domain.template.TemplateEntity;
 import com.moon.catchup.domain.template.TemplateLayoutType;
 import com.moon.catchup.domain.template.TemplateSummaryVo;
 import com.moon.catchup.domain.template.TemplateVo;
@@ -34,7 +35,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 템플릿 등록과 목록 조회를 처리한다. */
+/** 템플릿 등록과 목록·상세 조회를 처리한다. */
 @Service
 @RequiredArgsConstructor
 public class TemplateServiceImpl implements TemplateService {
@@ -66,6 +67,15 @@ public class TemplateServiceImpl implements TemplateService {
             return new PageImpl<>(List.of(), pageRequest, this.templateRepository.count());
         }
         return this.templateRepository.findAll(pageRequest).map(TemplateSummaryVo::from);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional(readOnly = true)
+    public TemplateVo getTemplate(long templateId) {
+        TemplateEntity template = this.templateRepository.findById(templateId)
+                .orElseThrow(() -> new ApiException(ErrorCode.TEMPLATE_NOT_FOUND));
+        return TemplateVo.from(template);
     }
 
     /**
