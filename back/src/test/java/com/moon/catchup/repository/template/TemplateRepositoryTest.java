@@ -8,7 +8,6 @@ import java.time.ZoneOffset;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
-
 import com.moon.catchup.domain.template.TemplateDocumentType;
 import com.moon.catchup.domain.template.TemplateEntity;
 import com.moon.catchup.domain.template.TemplateSummaryVo;
@@ -82,8 +81,7 @@ public class TemplateRepositoryTest {
         TemplateEntity saved = this.templateRepository.saveAndFlush(input.convertToTemplateEntity());
         this.entityManager.clear();
 
-        TemplateVo restored = TemplateVo.from(
-                this.templateRepository.findById(saved.getId()).orElseThrow());
+        TemplateVo restored = this.templateService.getTemplate(saved.getId());
         JsonMapper jsonMapper = JsonMapper.shared();
 
         assertThat(restored.getTemplateId()).isEqualTo(saved.getId());
@@ -94,6 +92,37 @@ public class TemplateRepositoryTest {
         assertThat(restored.getTitle()).isEqualTo(input.getTitle());
         assertThat(restored.getCreatedAt()).isNotNull();
         assertThat(jsonMapper.readTree(restored.getStructureJson())).isEqualTo(jsonMapper.readTree(STRUCTURE));
+    }
+
+    /** 문단형 상세 조회에서 저장한 문항 순서와 각 문항의 문단을 복원한다. */
+    @Test
+    public void restoresStoredParagraphTemplate() {
+        String structure = """
+                {"pages":[
+                    {"headingId":31,"paragraphIds":[1,2,3]},
+                    {"headingId":14,"paragraphIds":[1,2]}
+                ]}
+                """;
+        TemplateVo input = TemplateVo.of(TemplateDocumentType.COVER_LETTER, "기본 자기소개서", structure);
+        TemplateEntity saved = this.templateRepository.saveAndFlush(input.convertToTemplateEntity());
+        this.entityManager.clear();
+
+        TemplateVo restored = this.templateService.getTemplate(saved.getId());
+        JsonMapper jsonMapper = JsonMapper.shared();
+
+        assertThat(restored.getTemplateId()).isEqualTo(saved.getId());
+        assertThat(restored.getDocumentType()).isEqualTo(TemplateDocumentType.COVER_LETTER);
+        assertThat(restored.getTitle()).isEqualTo(input.getTitle());
+        assertThat(restored.getCreatedAt()).isNotNull();
+        assertThat(jsonMapper.readTree(restored.getStructureJson())).isEqualTo(jsonMapper.readTree(structure));
+    }
+
+    /** DB에 없는 식별자의 상세 요청에 템플릿 없음 오류를 반환한다. */
+    @Test
+    public void rejectsMissingTemplateDetail() {
+        assertThatThrownBy(() -> this.templateService.getTemplate(Long.MAX_VALUE))
+                .isInstanceOfSatisfying(ApiException.class,
+                        exception -> assertThat(exception.getCode()).isEqualTo(ErrorCode.TEMPLATE_NOT_FOUND));
     }
 
     /** 등록 시각과 식별자의 내림차순을 조회하고 페이지가 바뀌어도 순서와 건수가 유지되는지 확인한다. */
