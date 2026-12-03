@@ -13,7 +13,7 @@ async function fetchTemplatePage(pageNumber, signal) {
   const payload = await response.json()
   const page = payload?.response
   if (payload?.error !== null || !Array.isArray(page?.items)
-    || page.page_number !== pageNumber || !Number.isInteger(page.total_pages) || page.total_pages < 0) {
+    || page.pageNumber !== pageNumber || !Number.isInteger(page.totalPages) || page.totalPages < 0) {
     throw new Error('Invalid template page response')
   }
   return page
@@ -62,7 +62,7 @@ export default function TemplateList({ timeZone }) {
       .then(result => {
         if (controller.signal.aborted) return
 
-        const lastPage = Math.max(1, result.total_pages)
+        const lastPage = Math.max(1, result.totalPages)
         if (pageNumber > lastPage) {
           setPageNumber(lastPage)
           return
@@ -108,8 +108,8 @@ export default function TemplateList({ timeZone }) {
           </li>
         ))}
       </ul>
-      {page.total_pages > 1 && (
-        <ListPagination label="템플릿 목록 페이지" pageNumber={pageNumber} totalPages={page.total_pages}
+      {page.totalPages > 1 && (
+        <ListPagination label="템플릿 목록 페이지" pageNumber={pageNumber} totalPages={page.totalPages}
           onChange={nextPage => {
             setPage(null)
             setPageNumber(nextPage)

@@ -6,7 +6,6 @@ import com.moon.catchup.common.http.ResponseVo;
 import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
 import com.moon.catchup.controller.template.dto.TemplateCreateResponse;
 import com.moon.catchup.controller.template.dto.TemplateListResponse;
-import com.moon.catchup.controller.template.dto.TemplatePageResponse;
 import com.moon.catchup.domain.template.TemplateDocumentType;
 import com.moon.catchup.domain.template.TemplateLayoutType;
 import com.moon.catchup.service.template.TemplateService;
@@ -39,9 +38,8 @@ public class TemplateController implements TemplateDocs {
     @GetMapping("/api/templates")
     public ResponseVo list(@RequestParam(name = "page_number", defaultValue = "1") int pageNumber,
                            @RequestParam(name = "page_size", defaultValue = "20") int pageSize) {
-        PageResponse<TemplateListResponse> page = PageResponse.from(
-                this.templateService.list(pageNumber, pageSize).map(TemplateListResponse::from));
-        return ResponseVo.buildResponse(TemplatePageResponse.from(page));
+        return ResponseVo.buildResponse(PageResponse.from(
+                this.templateService.list(pageNumber, pageSize).map(TemplateListResponse::from)));
     }
 
     /**
