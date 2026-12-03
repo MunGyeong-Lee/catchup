@@ -1,6 +1,7 @@
 package com.moon.catchup.domain.template;
 
 import java.util.List;
+import java.util.Map;
 
 import lombok.Getter;
 
@@ -11,14 +12,14 @@ public final class GridTemplatePageVo {
     private final List<GridTemplateBlockVo> blocks;
 
     /**
-     * 용지 방향을 정하고 블록을 기존 순서대로 복사한다.
+     * 용지 방향과 블록 목록을 초기화한다.
      *
      * @param orientation 용지 방향. 생략하면 세로
      * @param blockList 페이지에 배치한 블록 목록
      */
     private GridTemplatePageVo(TemplatePageOrientation orientation, List<GridTemplateBlockVo> blockList) {
         this.orientation = orientation == null ? TemplatePageOrientation.PORTRAIT : orientation;
-        this.blocks = List.copyOf(blockList);
+        this.blocks = blockList;
     }
 
     /**
@@ -33,12 +34,47 @@ public final class GridTemplatePageVo {
     }
 
     /**
-     * 블록의 식별자와 배치를 보존한 채 A4 용지 방향을 변경한다.
+     * 동일한 블록 목록을 사용하는 새 A4 페이지에 용지 방향을 적용한다.
      *
      * @param orientation 새 용지 방향. 생략하면 세로
      * @return 새 방향을 적용한 페이지
      */
     public GridTemplatePageVo withOrientation(TemplatePageOrientation orientation) {
         return new GridTemplatePageVo(orientation, this.blocks);
+    }
+
+    /**
+     * 저장된 용지 방향과 블록을 초기화한다.
+     *
+     * @param fields 페이지의 저장 필드
+     */
+    private GridTemplatePageVo(Map<?, ?> fields) {
+        String storedOrientation = (String) fields.get("orientation");
+        this.orientation = storedOrientation == null
+                ? TemplatePageOrientation.PORTRAIT : TemplatePageOrientation.valueOf(storedOrientation);
+        List<?> storedBlockList = (List<?>) fields.get("blocks");
+        this.blocks = storedBlockList.stream()
+                .map(block -> GridTemplateBlockVo.from((Map<?, ?>) block))
+                .toList();
+    }
+
+    /**
+     * 저장된 페이지 방향과 블록을 읽는다.
+     *
+     * @param fields 페이지의 저장 필드
+     * @return 저장된 그리드형 페이지
+     */
+    public static GridTemplatePageVo from(Map<?, ?> fields) {
+        return new GridTemplatePageVo(fields);
+    }
+
+    /**
+     * 페이지 방향과 블록을 저장 필드로 변환한다.
+     *
+     * @return 페이지의 저장 필드
+     */
+    public Map<String, Object> toStoredFields() {
+        return Map.of("orientation", this.orientation.name(),
+                "blocks", this.blocks.stream().map(GridTemplateBlockVo::toStoredFields).toList());
     }
 }
