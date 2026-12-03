@@ -1,9 +1,10 @@
 package com.moon.catchup.controller.template;
 
+import com.moon.catchup.common.http.PageResponse;
 import com.moon.catchup.common.http.ResponseVo;
 import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
 import com.moon.catchup.controller.template.dto.TemplateCreateResponse;
-import com.moon.catchup.controller.template.dto.TemplatePageResponse;
+import com.moon.catchup.controller.template.dto.TemplateListResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -97,7 +98,7 @@ public interface TemplateDocs {
         @Schema(name = "error_message", types = "null", requiredMode = Schema.RequiredMode.REQUIRED)
         private String errorMessage;
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED)
-        private TemplatePageResponse response;
+        private PageResponse<TemplateListResponse> response;
     }
 
     /** OpenAPI에 표시할 정상 등록 응답의 구조다. */

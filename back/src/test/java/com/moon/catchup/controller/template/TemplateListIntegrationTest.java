@@ -119,7 +119,7 @@ public class TemplateListIntegrationTest {
         assertThat(envelope.propertyNames()).containsExactlyInAnyOrder("error", "error_message", "response");
         JsonNode page = document.at(envelope.path("response").path("$ref").asString().substring(1)).path("properties");
         assertThat(page.propertyNames()).containsExactlyInAnyOrder(
-                "items", "page_number", "page_size", "total_pages", "total_elements");
+                "items", "pageNumber", "pageSize", "totalPages", "totalElements");
         JsonNode item = document.at(page.path("items").path("items").path("$ref").asString().substring(1))
                 .path("properties");
         assertThat(item.propertyNames()).containsExactlyInAnyOrder("template_id", "title", "document_type", "created_at");
@@ -192,10 +192,10 @@ public class TemplateListIntegrationTest {
      */
     private static void assertPage(JsonNode page, int pageNumber, int pageSize, int totalPages, long totalElements,
                                    Long... templateIds) {
-        assertThat(page.path("page_number").intValue()).isEqualTo(pageNumber);
-        assertThat(page.path("page_size").intValue()).isEqualTo(pageSize);
-        assertThat(page.path("total_pages").intValue()).isEqualTo(totalPages);
-        assertThat(page.path("total_elements").longValue()).isEqualTo(totalElements);
+        assertThat(page.path("pageNumber").intValue()).isEqualTo(pageNumber);
+        assertThat(page.path("pageSize").intValue()).isEqualTo(pageSize);
+        assertThat(page.path("totalPages").intValue()).isEqualTo(totalPages);
+        assertThat(page.path("totalElements").longValue()).isEqualTo(totalElements);
         JsonNode items = page.path("items");
         assertThat(items.isArray()).isTrue();
         assertThat(items.valueStream().map(item -> item.path("template_id").longValue()))
