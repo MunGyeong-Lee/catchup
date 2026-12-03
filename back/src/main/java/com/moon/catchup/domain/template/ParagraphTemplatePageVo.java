@@ -1,6 +1,7 @@
 package com.moon.catchup.domain.template;
 
 import java.util.List;
+import java.util.Map;
 
 import lombok.Getter;
 
@@ -16,14 +17,14 @@ public final class ParagraphTemplatePageVo {
     private final List<Integer> paragraphIds;
 
     /**
-     * 소제목 식별자를 초기화하고 문단 식별자 목록을 표시 순서대로 복사한다.
+     * 소제목 식별자와 표시 순서에 따른 문단 식별자 목록을 초기화한다.
      *
      * @param headingId 소제목 자리의 식별자
      * @param paragraphIdList 표시 순서대로 나열한 문단 자리 식별자
      */
     private ParagraphTemplatePageVo(int headingId, List<Integer> paragraphIdList) {
         this.headingId = headingId;
-        this.paragraphIds = List.copyOf(paragraphIdList);
+        this.paragraphIds = paragraphIdList;
     }
 
     /**
@@ -35,5 +36,35 @@ public final class ParagraphTemplatePageVo {
      */
     public static ParagraphTemplatePageVo of(int headingId, List<Integer> paragraphIdList) {
         return new ParagraphTemplatePageVo(headingId, paragraphIdList);
+    }
+
+    /**
+     * 저장된 문항 식별자와 문단 순서를 초기화한다.
+     *
+     * @param fields 문항 페이지의 저장 필드
+     */
+    private ParagraphTemplatePageVo(Map<?, ?> fields) {
+        this.headingId = (Integer) fields.get("headingId");
+        List<?> storedParagraphIdList = (List<?>) fields.get("paragraphIds");
+        this.paragraphIds = storedParagraphIdList.stream().map(Integer.class::cast).toList();
+    }
+
+    /**
+     * 저장된 문항 식별자와 문단 번호를 읽는다.
+     *
+     * @param fields 문항 페이지의 저장 필드
+     * @return 저장된 문항 페이지
+     */
+    public static ParagraphTemplatePageVo from(Map<?, ?> fields) {
+        return new ParagraphTemplatePageVo(fields);
+    }
+
+    /**
+     * 문항 식별자와 문단 순서를 저장 필드로 변환한다.
+     *
+     * @return 문항 페이지의 저장 필드
+     */
+    public Map<String, Object> toStoredFields() {
+        return Map.of("headingId", this.headingId, "paragraphIds", this.paragraphIds);
     }
 }
