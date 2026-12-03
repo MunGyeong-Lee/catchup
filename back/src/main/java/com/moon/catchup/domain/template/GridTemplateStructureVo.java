@@ -7,7 +7,7 @@ import lombok.Getter;
 
 /** 템플릿의 페이지를 저장 순서대로 담는다. */
 @Getter
-public final class GridTemplateStructureVo {
+public final class GridTemplateStructureVo implements TemplateStructureVo {
     private final List<GridTemplatePageVo> pages;
 
     /**
@@ -51,11 +51,8 @@ public final class GridTemplateStructureVo {
         return new GridTemplateStructureVo(fields);
     }
 
-    /**
-     * 그리드형 편집 구조를 기존 JSONB 저장 필드로 변환한다.
-     *
-     * @return 페이지 순서를 보존한 편집 구조 맵
-     */
+    /** {@inheritDoc} */
+    @Override
     public Map<String, Object> toStoredFields() {
         return Map.of("pages", this.pages.stream().map(GridTemplatePageVo::toStoredFields).toList());
     }

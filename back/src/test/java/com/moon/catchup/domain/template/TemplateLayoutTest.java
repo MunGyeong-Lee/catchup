@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -28,13 +29,26 @@ public class TemplateLayoutTest {
         List<ParagraphTemplatePageVo> pageList = new ArrayList<>(List.of(firstQuestion, secondQuestion));
 
         ParagraphTemplateStructureVo structure = ParagraphTemplateStructureVo.of(pageList);
-        paragraphIdList.clear();
-        pageList.clear();
-
-        assertThat(structure.getPages()).containsExactly(firstQuestion, secondQuestion);
+        assertThat(structure.getPages()).isSameAs(pageList).containsExactly(firstQuestion, secondQuestion);
         assertThat(firstQuestion.getHeadingId()).isEqualTo(1);
-        assertThat(firstQuestion.getParagraphIds()).containsExactly(4, 2, 3);
+        assertThat(firstQuestion.getParagraphIds()).isSameAs(paragraphIdList).containsExactly(4, 2, 3);
         assertThat(secondQuestion.getHeadingId()).isEqualTo(5);
         assertThat(secondQuestion.getParagraphIds()).containsExactly(6, 7);
+    }
+
+    /** 문단형 JSONB의 문항과 문단 순서를 공통 구조 계약으로 복원하고 다시 저장한다. */
+    @Test
+    public void roundTripsStoredParagraphFields() {
+        Map<String, Object> fields = Map.of("pages", List.of(
+                Map.of("headingId", 31, "paragraphIds", List.of(1, 2, 3)),
+                Map.of("headingId", 14, "paragraphIds", List.of(1, 2))));
+
+        ParagraphTemplateStructureVo paragraph = ParagraphTemplateStructureVo.from(fields);
+        TemplateStructureVo structure = paragraph;
+
+        assertThat(paragraph.getPages()).extracting(ParagraphTemplatePageVo::getHeadingId).containsExactly(31, 14);
+        assertThat(paragraph.getPages().getFirst().getParagraphIds()).containsExactly(1, 2, 3);
+        assertThat(paragraph.getPages().getLast().getParagraphIds()).containsExactly(1, 2);
+        assertThat(structure.toStoredFields()).isEqualTo(fields);
     }
 }
