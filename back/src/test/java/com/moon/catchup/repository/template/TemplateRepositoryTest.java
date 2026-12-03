@@ -9,7 +9,6 @@ import java.time.ZoneOffset;
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.domain.template.TemplateDocumentType;
-import com.moon.catchup.domain.template.TemplateEntity;
 import com.moon.catchup.domain.template.TemplateSummaryVo;
 import com.moon.catchup.domain.template.TemplateVo;
 import com.moon.catchup.service.template.TemplateService;
@@ -23,6 +22,7 @@ import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** DB에서 템플릿을 복원하고 목록 조회와 스키마 재실행을 검증한다. */
@@ -33,33 +33,33 @@ public class TemplateRepositoryTest {
             {
               "pages": [
                 {
-                  "layout": { "type": "grid", "columns": 12 },
+                  "orientation": "PORTRAIT",
                   "blocks": [
                     {
                       "id": 1,
-                      "type": "imagePlaceholder",
+                      "type": "IMAGE_PLACEHOLDER",
                       "placement": { "row": 1, "column": 1, "columnSpan": 4 }
                     },
                     {
                       "id": 2,
-                      "type": "text",
+                      "type": "TEXT",
                       "title": "지원동기",
                       "placement": { "row": 1, "column": 5, "columnSpan": 8 }
                     },
                     {
                       "id": 3,
-                      "type": "text",
+                      "type": "TEXT",
                       "title": "자기소개",
                       "placement": { "row": 2, "column": 1, "columnSpan": 12 }
                     }
                   ]
                 },
                 {
-                  "layout": { "type": "grid", "columns": 12 },
+                  "orientation": "PORTRAIT",
                   "blocks": [
                     {
                       "id": 4,
-                      "type": "text",
+                      "type": "TEXT",
                       "title": "경력",
                       "placement": { "row": 1, "column": 1, "columnSpan": 12 }
                     }
@@ -77,21 +77,21 @@ public class TemplateRepositoryTest {
     /** DB가 생성한 등록 정보와 페이지 순서, 숫자 블록 식별자, 그리드 배치를 복원한다. */
     @Test
     public void restoresStoredTemplate() {
-        TemplateVo input = TemplateVo.of(TemplateDocumentType.RESUME, "기본 이력서", STRUCTURE);
-        TemplateEntity saved = this.templateRepository.saveAndFlush(input.convertToTemplateEntity());
+        Long templateId = this.insertTemplate("기본 이력서", TemplateDocumentType.RESUME, STRUCTURE);
         this.entityManager.clear();
 
-        TemplateVo restored = this.templateService.getTemplate(saved.getId());
+        TemplateVo restored = this.templateService.getTemplate(templateId);
         JsonMapper jsonMapper = JsonMapper.shared();
 
-        assertThat(restored.getTemplateId()).isEqualTo(saved.getId());
-        assertThat(restored.getDocumentType()).isEqualTo(input.getDocumentType());
+        assertThat(restored.getTemplateId()).isEqualTo(templateId);
+        assertThat(restored.getDocumentType()).isEqualTo(TemplateDocumentType.RESUME);
         assertThat(this.jdbcTemplate.queryForObject(
-                "SELECT document_type FROM templates WHERE template_id = ?", String.class, saved.getId()))
+                "SELECT document_type FROM templates WHERE template_id = ?", String.class, templateId))
                 .isEqualTo("RESUME");
-        assertThat(restored.getTitle()).isEqualTo(input.getTitle());
+        assertThat(restored.getTitle()).isEqualTo("기본 이력서");
         assertThat(restored.getCreatedAt()).isNotNull();
-        assertThat(jsonMapper.readTree(restored.getStructureJson())).isEqualTo(jsonMapper.readTree(STRUCTURE));
+        JsonNode rawStructure = jsonMapper.valueToTree(this.templateRepository.findById(templateId).orElseThrow().getStructure());
+        assertThat(rawStructure).isEqualTo(jsonMapper.readTree(STRUCTURE));
     }
 
     /** 문단형 상세 조회에서 저장한 문항 순서와 각 문항의 문단을 복원한다. */
@@ -103,18 +103,18 @@ public class TemplateRepositoryTest {
                     {"headingId":14,"paragraphIds":[1,2]}
                 ]}
                 """;
-        TemplateVo input = TemplateVo.of(TemplateDocumentType.COVER_LETTER, "기본 자기소개서", structure);
-        TemplateEntity saved = this.templateRepository.saveAndFlush(input.convertToTemplateEntity());
+        Long templateId = this.insertTemplate("기본 자기소개서", TemplateDocumentType.COVER_LETTER, structure);
         this.entityManager.clear();
 
-        TemplateVo restored = this.templateService.getTemplate(saved.getId());
+        TemplateVo restored = this.templateService.getTemplate(templateId);
         JsonMapper jsonMapper = JsonMapper.shared();
 
-        assertThat(restored.getTemplateId()).isEqualTo(saved.getId());
+        assertThat(restored.getTemplateId()).isEqualTo(templateId);
         assertThat(restored.getDocumentType()).isEqualTo(TemplateDocumentType.COVER_LETTER);
-        assertThat(restored.getTitle()).isEqualTo(input.getTitle());
+        assertThat(restored.getTitle()).isEqualTo("기본 자기소개서");
         assertThat(restored.getCreatedAt()).isNotNull();
-        assertThat(jsonMapper.readTree(restored.getStructureJson())).isEqualTo(jsonMapper.readTree(structure));
+        JsonNode restoredStructure = jsonMapper.valueToTree(restored.toStoredStructure());
+        assertThat(restoredStructure).isEqualTo(jsonMapper.readTree(structure));
     }
 
     /** DB에 없는 식별자의 상세 요청에 템플릿 없음 오류를 반환한다. */
@@ -206,6 +206,22 @@ public class TemplateRepositoryTest {
                 });
     }
 
+    /**
+     * JSONB에 기존 형태의 상세 조회용 구조를 저장한다.
+     *
+     * @param title 템플릿 제목
+     * @param documentType 문서 유형
+     * @param structure 저장할 편집 구조 JSON
+     * @return 저장한 템플릿 식별자
+     */
+    private Long insertTemplate(String title, TemplateDocumentType documentType, String structure) {
+        return this.jdbcTemplate.queryForObject("""
+                INSERT INTO templates (title, document_type, structure)
+                VALUES (?, ?, CAST(? AS jsonb))
+                RETURNING template_id
+                """, Long.class, title, documentType.name(), structure);
+    }
+
     /** 공통 스크립트를 다시 적용해도 기존 소스와 템플릿이 유지된다. */
     @Test
     public void preservesDataOnSchemaReapplication() {
@@ -214,8 +230,7 @@ public class TemplateRepositoryTest {
                 VALUES ('OTHER_TEXT', '기존 소스', '{"content":"기존 본문"}')
                 RETURNING source_id
                 """, Long.class);
-        TemplateVo input = TemplateVo.of(TemplateDocumentType.PORTFOLIO, "기존 템플릿", STRUCTURE);
-        Long templateId = this.templateRepository.saveAndFlush(input.convertToTemplateEntity()).getId();
+        Long templateId = this.insertTemplate("기존 템플릿", TemplateDocumentType.PORTFOLIO, STRUCTURE);
 
         this.jdbcTemplate.execute((ConnectionCallback<Void>) connection -> {
             ScriptUtils.executeSqlScript(connection, new ClassPathResource("schema.sql"));
@@ -227,6 +242,6 @@ public class TemplateRepositoryTest {
                 "SELECT name FROM sources WHERE source_id = ?", String.class, sourceId);
         assertThat(sourceName).isEqualTo("기존 소스");
         assertThat(this.templateRepository.findById(templateId).orElseThrow().getTitle())
-                .isEqualTo(input.getTitle());
+                .isEqualTo("기존 템플릿");
     }
 }

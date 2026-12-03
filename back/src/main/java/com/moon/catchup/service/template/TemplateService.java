@@ -26,7 +26,7 @@ public interface TemplateService {
      * 식별자로 저장된 템플릿의 상세 정보를 조회한다.
      *
      * @param templateId 조회할 템플릿 식별자
-     * @return 제목, 문서 유형, 등록 시각과 저장된 편집 구조 JSON을 담은 템플릿
+     * @return 제목, 문서 유형, 등록 시각과 문서 유형에 맞는 편집 구조 VO를 담은 템플릿
      * @throws ApiException 해당 식별자의 템플릿이 없어 {@link ErrorCode#TEMPLATE_NOT_FOUND}를 반환하는 경우
      */
     public TemplateVo getTemplate(long templateId);

@@ -47,7 +47,7 @@ public class TemplateCreateTest {
                 GridTemplateStructureVo.of(List.of(page)));
 
         TemplateEntity saved = this.reload(templateId);
-        JsonNode savedPage = this.jsonMapper.readTree(saved.getStructureJson()).path("pages").get(0);
+        JsonNode savedPage = this.jsonMapper.valueToTree(saved.getStructure()).path("pages").get(0);
         assertThat(saved.getDocumentType()).isEqualTo(TemplateDocumentType.RESUME);
         assertThat(saved.getTitle()).isEqualTo("기본 이력서");
         assertThat(savedPage.path("orientation").asText()).isEqualTo("LANDSCAPE");
@@ -65,7 +65,7 @@ public class TemplateCreateTest {
         long templateId = this.templateService.createParagraph(TemplateDocumentType.COVER_LETTER, "자기소개서", structure);
 
         TemplateEntity saved = this.reload(templateId);
-        JsonNode savedStructure = this.jsonMapper.readTree(saved.getStructureJson());
+        JsonNode savedStructure = this.jsonMapper.valueToTree(saved.getStructure());
         assertThat(saved.getDocumentType()).isEqualTo(TemplateDocumentType.COVER_LETTER);
         assertThat(savedStructure).isEqualTo(this.jsonMapper.readTree("""
                 {"pages":[{"headingId":1,"paragraphIds":[1,2,3]},{"headingId":2,"paragraphIds":[1]}]}
