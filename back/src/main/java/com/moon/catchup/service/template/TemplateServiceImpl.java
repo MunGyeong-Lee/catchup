@@ -33,7 +33,6 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.json.JsonMapper;
 
 /** 템플릿 등록과 목록·상세 조회를 처리한다. */
 @Service
@@ -42,7 +41,6 @@ public class TemplateServiceImpl implements TemplateService {
     private static final int GRID_COLUMN_COUNT = 12;
 
     private final TemplateRepository templateRepository;
-    private final JsonMapper jsonMapper;
 
     /**
      * {@inheritDoc}
@@ -143,7 +141,7 @@ public class TemplateServiceImpl implements TemplateService {
         for (GridTemplatePageVo page : structure.getPages()) {
             validateGridPage(page, blockIds);
         }
-        return this.save(documentType, normalizedTitle, this.jsonMapper.writeValueAsString(structure));
+        return this.save(TemplateVo.of(documentType, normalizedTitle, structure));
     }
 
     /**
@@ -175,7 +173,7 @@ public class TemplateServiceImpl implements TemplateService {
             }
             validateParagraphOrder(page.getParagraphIds());
         }
-        return this.save(documentType, normalizedTitle, this.jsonMapper.writeValueAsString(structure));
+        return this.save(TemplateVo.of(documentType, normalizedTitle, structure));
     }
 
     /**
@@ -363,13 +361,10 @@ public class TemplateServiceImpl implements TemplateService {
     /**
      * 검증한 템플릿을 현재 트랜잭션에서 저장한다.
      *
-     * @param documentType 문서 유형
-     * @param title 앞뒤 공백을 제거한 템플릿 제목
-     * @param structureJson JSONB 컬럼에 저장할 편집 구조 JSON
+     * @param template 등록 입력을 담은 템플릿
      * @return 저장된 템플릿 식별자
      */
-    private long save(TemplateDocumentType documentType, String title, String structureJson) {
-        TemplateVo template = TemplateVo.of(documentType, title, structureJson);
+    private long save(TemplateVo template) {
         return this.templateRepository.save(template.convertToTemplateEntity()).getId();
     }
 }

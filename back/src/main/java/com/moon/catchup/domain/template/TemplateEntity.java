@@ -1,5 +1,7 @@
 package com.moon.catchup.domain.template;
 
+import java.util.Map;
+
 import com.moon.catchup.domain.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -35,7 +37,7 @@ public class TemplateEntity extends BaseEntity {
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "structure", nullable = false)
-    private String structureJson;
+    private Map<String, Object> structure;
 
     /**
      * 저장할 요청 값을 템플릿 엔티티에 담는다.
@@ -45,6 +47,6 @@ public class TemplateEntity extends BaseEntity {
     public TemplateEntity(TemplateVo template) {
         this.documentType = template.getDocumentType();
         this.title = template.getTitle();
-        this.structureJson = template.getStructureJson();
+        this.structure = template.toStoredStructure();
     }
 }
