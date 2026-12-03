@@ -6,6 +6,7 @@ import com.moon.catchup.common.http.ResponseVo;
 import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
 import com.moon.catchup.controller.template.dto.TemplateCreateResponse;
 import com.moon.catchup.controller.template.dto.TemplateListResponse;
+import com.moon.catchup.controller.template.dto.TemplateResponse;
 import com.moon.catchup.domain.template.TemplateDocumentType;
 import com.moon.catchup.domain.template.TemplateLayoutType;
 import com.moon.catchup.service.template.TemplateService;
@@ -14,13 +15,14 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 템플릿 등록과 목록 조회 HTTP 요청을 처리한다. */
+/** 템플릿 등록과 목록·상세 조회 HTTP 요청을 처리한다. */
 @RestController
 @RequiredArgsConstructor
 public class TemplateController implements TemplateDocs {
@@ -40,6 +42,19 @@ public class TemplateController implements TemplateDocs {
                            @RequestParam(name = "page_size", defaultValue = "20") int pageSize) {
         return ResponseVo.buildResponse(PageResponse.from(
                 this.templateService.list(pageNumber, pageSize).map(TemplateListResponse::from)));
+    }
+
+    /**
+     * 템플릿 상세 조회
+     *
+     * @param templateId 조회할 템플릿 식별자
+     * @return 저장된 템플릿과 편집 구조를 담은 공통 응답
+     * @throws ApiException 해당 템플릿이 없는 경우
+     */
+    @Override
+    @GetMapping("/api/templates/{templateId}")
+    public ResponseVo getTemplate(@PathVariable long templateId) {
+        return ResponseVo.buildResponse(TemplateResponse.from(this.templateService.getTemplate(templateId)));
     }
 
     /**
