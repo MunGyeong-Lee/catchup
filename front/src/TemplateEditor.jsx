@@ -1,13 +1,13 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
-import { buildTemplateRequest, gridColumnCount, isParagraphTemplate, placementsOverlap, templateDocumentTypes } from './templateDraft.js'
+import { buildTemplateRequest, gridColumnCount, isParagraphTemplate, placementsOverlap, restoreTemplateDraft, templateDocumentTypes } from './templateDraft.js'
 import './TemplateEditor.css'
 
-const gridRowCount = 16
+const defaultGridRowCount = 16
 const blockTypes = { TEXT: '텍스트', IMAGE_PLACEHOLDER: '이미지 자리' }
 const resizeKeys = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
 
-function gridCell(event) {
+function gridCell(event, gridRowCount) {
   const bounds = event.currentTarget.getBoundingClientRect()
   const row = Math.floor((event.clientY - bounds.top) * gridRowCount / bounds.height) + 1
   const column = Math.floor((event.clientX - bounds.left) * gridColumnCount / bounds.width) + 1
@@ -47,6 +47,9 @@ function moveItem(items, index, offset) {
 }
 
 function GridPageEditor({ page, updatePage, createId }) {
+  const gridRowCount = page.blocks.reduce((rowCount, { placement }) => (
+    Math.max(rowCount, placement.row + placement.rowSpan - 1)
+  ), defaultGridRowCount)
   const dragStart = useRef(null)
   const [selection, setSelection] = useState(null)
   const [selectedBlockId, setSelectedBlockId] = useState(null)
@@ -92,7 +95,7 @@ function GridPageEditor({ page, updatePage, createId }) {
   function startSelection(event) {
     if (!event.isPrimary || event.button !== 0 || event.currentTarget.closest('fieldset:disabled')) return
     setPlacementError('')
-    const cell = gridCell(event)
+    const cell = gridCell(event, gridRowCount)
     const blockAtCell = page.blocks.find(block => placementsOverlap(gridArea(cell, cell), block.placement))
     const resizeHandle = event.target.closest('.template-block-resize')
     const block = resizeHandle ? page.blocks.find(item => item.id === Number(resizeHandle.dataset.blockId)) : blockAtCell
@@ -108,7 +111,7 @@ function GridPageEditor({ page, updatePage, createId }) {
   function getSelection(event) {
     const drag = dragStart.current
     if (!drag || event.pointerId !== drag.pointerId) return null
-    const end = gridCell(event)
+    const end = gridCell(event, gridRowCount)
     return drag.block ? resizeArea(drag.block.placement, end) : gridArea(drag.cell, end)
   }
 
@@ -245,13 +248,94 @@ function FieldError({ id, message }) {
   return message ? <p className="template-field-error" id={id} role="alert">{message}</p> : null
 }
 
-export default function TemplateEditor({ onBack, notify }) {
-  const nextId = useRef(4)
+function TemplateEditorFrame({ onBack, saving, heading, children }) {
+  return (
+    <div className="career-library career-editor">
+      <CareerLibraryHeader />
+      <main className="registration template-editor">
+        <header className="template-editor-header">
+          <button type="button" className="template-secondary" onClick={onBack} disabled={saving}>← 템플릿</button>
+          <h1>{heading}</h1>
+        </header>
+        {children}
+      </main>
+    </div>
+  )
+}
+
+function StoredTemplateEditor({ templateId, onBack }) {
+  const [result, setResult] = useState(null)
+  const [retry, setRetry] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch(`/api/templates/${templateId}`, { signal: controller.signal, cache: 'no-store' })
+      .then(async response => {
+        if (controller.signal.aborted) return
+        if (response.status === 404) {
+          setResult({ missing: true })
+          return
+        }
+        if (!response.ok) throw new Error('Template detail request failed')
+        const payload = await response.json()
+        if (payload?.error !== null || payload.response?.template_id !== templateId) {
+          throw new Error('Invalid template detail response')
+        }
+        const draft = restoreTemplateDraft(payload.response)
+        if (!controller.signal.aborted) setResult({ draft })
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setResult({ failed: true })
+      })
+    return () => controller.abort()
+  }, [templateId, retry])
+
+  if (result?.draft) {
+    return <TemplateForm templateId={templateId} draft={result.draft} onBack={onBack} />
+  }
+  return (
+    <TemplateEditorFrame heading="템플릿 상세" onBack={onBack}>
+      {!result && <p role="status">템플릿 상세를 불러오는 중이에요.</p>}
+      {result?.missing && <p role="alert">템플릿을 찾을 수 없어요.</p>}
+      {result?.failed && (
+        <div className="career-empty">
+          <p role="alert">템플릿 상세를 불러오지 못했어요.</p>
+          <button type="button" onClick={() => {
+            setResult(null)
+            setRetry(previous => previous + 1)
+          }}>상세 다시 불러오기</button>
+        </div>
+      )}
+    </TemplateEditorFrame>
+  )
+}
+
+export default function TemplateEditor({ templateId, onBack, notify }) {
+  return templateId == null
+    ? <TemplateForm onBack={onBack} notify={notify} />
+    : <StoredTemplateEditor templateId={templateId} onBack={onBack} />
+}
+
+function TemplateForm({ templateId, draft, onBack, notify }) {
+  const editingStoredTemplate = templateId != null
+  const storedParagraphMode = isParagraphTemplate(draft?.documentType)
+  const [createId] = useState(() => {
+    const storedIds = new Set(draft?.pages.flatMap(page => storedParagraphMode
+      ? [page.id, ...page.paragraphs]
+      : [page.id, ...page.blocks.map(block => block.id)]))
+    let nextId = 4
+    return () => {
+      while (storedIds.has(nextId)) nextId += 1
+      return nextId++
+    }
+  })
   const savingRequest = useRef(false)
-  const [documentType, setDocumentType] = useState('RESUME')
-  const [title, setTitle] = useState('')
-  const [gridPages, setGridPages] = useState([{ id: 1, orientation: 'PORTRAIT', blocks: [] }])
-  const [paragraphPages, setParagraphPages] = useState([{ id: 2, paragraphs: [3] }])
+  const [documentType, setDocumentType] = useState(draft?.documentType ?? 'RESUME')
+  const [title, setTitle] = useState(draft?.title ?? '')
+  const [gridPages, setGridPages] = useState(draft && !storedParagraphMode
+    ? draft.pages : [{ id: 1, orientation: 'PORTRAIT', blocks: [] }])
+  const [paragraphPages, setParagraphPages] = useState(storedParagraphMode
+    ? draft.pages : [{ id: 2, paragraphs: [3] }])
   const [fieldErrors, setFieldErrors] = useState({})
   const [saving, setSaving] = useState(false)
   const [savedId, setSavedId] = useState(null)
@@ -259,10 +343,6 @@ export default function TemplateEditor({ onBack, notify }) {
   const pages = paragraphMode ? paragraphPages : gridPages
   const setPages = paragraphMode ? setParagraphPages : setGridPages
   const pageLabel = paragraphMode ? '문항' : '페이지'
-
-  function createId() {
-    return nextId.current++
-  }
 
   function clearResult() {
     setFieldErrors({})
@@ -284,7 +364,7 @@ export default function TemplateEditor({ onBack, notify }) {
 
   async function saveTemplate(event) {
     event.preventDefault()
-    if (savingRequest.current) return
+    if (editingStoredTemplate || savingRequest.current) return
     const { payload, fieldErrors: errors } = buildTemplateRequest(documentType, title, pages)
     setSavedId(null)
     setFieldErrors(errors)
@@ -313,73 +393,68 @@ export default function TemplateEditor({ onBack, notify }) {
   }
 
   return (
-    <div className="career-library career-editor">
-      <CareerLibraryHeader />
-      <main className="registration template-editor">
-        <header className="template-editor-header">
-          <button type="button" className="template-secondary" onClick={onBack} disabled={saving}>← 템플릿</button>
-          <h1>템플릿 작성</h1>
-        </header>
-        <form onSubmit={saveTemplate} noValidate aria-busy={saving}>
-          <fieldset disabled={saving}>
-            <div className="template-basics">
-              <div className="field">
-                <label htmlFor="template-document-type">문서 유형</label>
-                <select id="template-document-type" value={documentType} onChange={event => {
-                  clearResult()
-                  setDocumentType(event.target.value)
-                }} aria-invalid={Boolean(fieldErrors.documentType)}
-                aria-describedby={fieldErrors.documentType ? 'template-type-error' : undefined}>
-                  {Object.entries(templateDocumentTypes).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
-                </select>
-                <FieldError id="template-type-error" message={fieldErrors.documentType} />
-              </div>
-              <div className="field">
-                <label htmlFor="template-title">템플릿 제목</label>
-                <input id="template-title" value={title} required onChange={event => {
-                  clearResult()
-                  setTitle(event.target.value)
-                }} aria-invalid={Boolean(fieldErrors.title)}
-                aria-describedby={fieldErrors.title ? 'template-title-error' : undefined} />
-                <FieldError id="template-title-error" message={fieldErrors.title} />
-              </div>
+    <TemplateEditorFrame saving={saving} heading={editingStoredTemplate ? '템플릿 상세' : '템플릿 작성'} onBack={onBack}>
+      <form onSubmit={saveTemplate} noValidate aria-busy={saving}>
+        <fieldset disabled={saving}>
+          <div className="template-basics">
+            <div className="field">
+              <label htmlFor="template-document-type">문서 유형</label>
+              <select id="template-document-type" value={documentType} onChange={event => {
+                clearResult()
+                setDocumentType(event.target.value)
+              }} aria-invalid={Boolean(fieldErrors.documentType)}
+              aria-describedby={fieldErrors.documentType ? 'template-type-error' : undefined}>
+                {Object.entries(templateDocumentTypes).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+              </select>
+              <FieldError id="template-type-error" message={fieldErrors.documentType} />
             </div>
-            <div className="template-pages">
-              {pages.map((page, index) => (
-                <fieldset className="template-page" key={page.id}>
-                  <legend>{pageLabel} {index + 1}</legend>
-                  {paragraphMode
-                    ? <ParagraphPageEditor page={page} createId={createId} updatePage={changes => updatePages(
-                        current => current.map(item => item.id === page.id ? { ...item, ...changes } : item),
-                      )} />
-                    : <GridPageEditor page={page} createId={createId} updatePage={changes => updatePages(
-                        current => current.map(item => item.id === page.id ? { ...item, ...changes } : item),
-                      )} />}
-                  <div className="template-actions">
-                    <button type="button" className="template-secondary" disabled={index === 0}
-                      onClick={() => updatePages(current => moveItem(current, index, -1))}
-                      aria-label={`${pageLabel} ${index + 1} 위로 이동`}>↑</button>
-                    <button type="button" className="template-secondary" disabled={index === pages.length - 1}
-                      onClick={() => updatePages(current => moveItem(current, index, 1))}
-                      aria-label={`${pageLabel} ${index + 1} 아래로 이동`}>↓</button>
-                    <button type="button" className="template-secondary"
-                      onClick={() => updatePages(current => current.filter(item => item.id !== page.id))}>
-                      {pageLabel} {index + 1} 삭제
-                    </button>
-                  </div>
-                </fieldset>
-              ))}
-              {Object.entries(fieldErrors).filter(([field]) => field !== 'title' && field !== 'documentType')
-                .map(([field, message]) => <FieldError key={field} message={message} />)}
-              <button type="button" className="template-secondary" onClick={addPage}>{pageLabel} 추가</button>
+            <div className="field">
+              <label htmlFor="template-title">템플릿 제목</label>
+              <input id="template-title" value={title} required onChange={event => {
+                clearResult()
+                setTitle(event.target.value)
+              }} aria-invalid={Boolean(fieldErrors.title)}
+              aria-describedby={fieldErrors.title ? 'template-title-error' : undefined} />
+              <FieldError id="template-title-error" message={fieldErrors.title} />
             </div>
-            <div className="template-actions template-submit">
-              {savedId !== null && <p role="status">저장한 템플릿 번호 {savedId}</p>}
-              <button type="submit">{saving ? '저장 중…' : '템플릿 저장'}</button>
-            </div>
-          </fieldset>
-        </form>
-      </main>
-    </div>
+          </div>
+          <div className="template-pages">
+            {pages.map((page, index) => (
+              <fieldset className="template-page" key={page.id}>
+                <legend>{pageLabel} {index + 1}</legend>
+                {paragraphMode
+                  ? <ParagraphPageEditor page={page} createId={createId} updatePage={changes => updatePages(
+                      current => current.map(item => item.id === page.id ? { ...item, ...changes } : item),
+                    )} />
+                  : <GridPageEditor page={page} createId={createId} updatePage={changes => updatePages(
+                      current => current.map(item => item.id === page.id ? { ...item, ...changes } : item),
+                    )} />}
+                <div className="template-actions">
+                  <button type="button" className="template-secondary" disabled={index === 0}
+                    onClick={() => updatePages(current => moveItem(current, index, -1))}
+                    aria-label={`${pageLabel} ${index + 1} 위로 이동`}>↑</button>
+                  <button type="button" className="template-secondary" disabled={index === pages.length - 1}
+                    onClick={() => updatePages(current => moveItem(current, index, 1))}
+                    aria-label={`${pageLabel} ${index + 1} 아래로 이동`}>↓</button>
+                  <button type="button" className="template-secondary"
+                    onClick={() => updatePages(current => current.filter(item => item.id !== page.id))}>
+                    {pageLabel} {index + 1} 삭제
+                  </button>
+                </div>
+              </fieldset>
+            ))}
+            {Object.entries(fieldErrors).filter(([field]) => field !== 'title' && field !== 'documentType')
+              .map(([field, message]) => <FieldError key={field} message={message} />)}
+            <button type="button" className="template-secondary" onClick={addPage}>{pageLabel} 추가</button>
+          </div>
+          <div className="template-actions template-submit">
+            {savedId !== null && <p role="status">저장한 템플릿 번호 {savedId}</p>}
+            {editingStoredTemplate
+              ? <p>기존 템플릿의 변경 사항은 아직 저장할 수 없어요.</p>
+              : <button type="submit">{saving ? '저장 중…' : '템플릿 저장'}</button>}
+          </div>
+        </fieldset>
+      </form>
+    </TemplateEditorFrame>
   )
 }

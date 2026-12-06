@@ -22,6 +22,35 @@ export function placementsOverlap(first, second) {
     && first.column < second.column + second.columnSpan && second.column < first.column + first.columnSpan
 }
 
+/** 상세 API 응답을 기존 편집 화면의 페이지와 블록 구조로 변환한다. */
+export function restoreTemplateDraft(template) {
+  const { document_type: documentType, title, structure } = template
+  if (!Object.hasOwn(templateDocumentTypes, documentType) || typeof title !== 'string') {
+    throw new Error('Invalid template detail response')
+  }
+
+  const paragraphMode = isParagraphTemplate(documentType)
+  const pages = structure.pages.map((page, index) => paragraphMode ? {
+    id: page.heading_id,
+    paragraphs: [...page.paragraph_ids],
+  } : {
+    id: index + 1,
+    orientation: page.orientation,
+    blocks: page.blocks.map(({ id, type, title, placement }) => ({
+      id,
+      type,
+      title: title ?? '',
+      placement: {
+        row: placement.row,
+        column: placement.column,
+        columnSpan: placement.column_span,
+        rowSpan: placement.row_span,
+      },
+    })),
+  })
+  return { documentType, title, pages }
+}
+
 function gridPagePayload(page, fieldErrors) {
   const placementList = []
   if (!page.blocks.length) fieldErrors.blocks = '페이지마다 블록을 한 개 이상 추가해 주세요.'
