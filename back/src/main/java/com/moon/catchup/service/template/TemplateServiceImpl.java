@@ -13,16 +13,25 @@ import com.moon.catchup.controller.template.dto.GridTemplateStructureRequest;
 import com.moon.catchup.controller.template.dto.ParagraphTemplateCreateRequest;
 import com.moon.catchup.controller.template.dto.ParagraphTemplateStructureRequest;
 import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
+import com.moon.catchup.domain.template.GridTemplateBlockPlacementUpdateVo;
 import com.moon.catchup.domain.template.GridTemplateBlockPlacementVo;
+import com.moon.catchup.domain.template.GridTemplateBlockUpdateVo;
 import com.moon.catchup.domain.template.GridTemplateBlockVo;
+import com.moon.catchup.domain.template.GridTemplatePageUpdateVo;
 import com.moon.catchup.domain.template.GridTemplatePageVo;
+import com.moon.catchup.domain.template.GridTemplateStructureUpdateVo;
 import com.moon.catchup.domain.template.GridTemplateStructureVo;
+import com.moon.catchup.domain.template.ParagraphTemplatePageUpdateVo;
 import com.moon.catchup.domain.template.ParagraphTemplatePageVo;
+import com.moon.catchup.domain.template.ParagraphTemplateStructureUpdateVo;
 import com.moon.catchup.domain.template.ParagraphTemplateStructureVo;
 import com.moon.catchup.domain.template.TemplateDocumentType;
 import com.moon.catchup.domain.template.TemplateEntity;
 import com.moon.catchup.domain.template.TemplateLayoutType;
+import com.moon.catchup.domain.template.TemplateStructureUpdateVo;
+import com.moon.catchup.domain.template.TemplateStructureVo;
 import com.moon.catchup.domain.template.TemplateSummaryVo;
+import com.moon.catchup.domain.template.TemplateUpdateVo;
 import com.moon.catchup.domain.template.TemplateVo;
 import com.moon.catchup.repository.template.TemplateRepository;
 import lombok.RequiredArgsConstructor;
@@ -34,7 +43,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 템플릿 등록과 목록·상세 조회를 처리한다. */
+/** 템플릿 등록과 수정, 목록·상세 조회를 처리한다. */
 @Service
 @RequiredArgsConstructor
 public class TemplateServiceImpl implements TemplateService {
@@ -74,6 +83,44 @@ public class TemplateServiceImpl implements TemplateService {
         TemplateEntity template = this.templateRepository.findById(templateId)
                 .orElseThrow(() -> new ApiException(ErrorCode.TEMPLATE_NOT_FOUND));
         return TemplateVo.from(template);
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>조회한 엔티티에 검증된 제목과 구조를 반영하고 한 트랜잭션에서 저장한다.
+     */
+    @Override
+    @Transactional
+    public long update(long templateId, TemplateUpdateVo updateVo) {
+        TemplateEntity template = this.templateRepository.findById(templateId)
+                .orElseThrow(() -> new ApiException(ErrorCode.TEMPLATE_NOT_FOUND));
+        TemplateDocumentType documentType = updateVo.getDocumentType();
+        if (template.getDocumentType() != documentType) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED,
+                    Map.of("documentType", "저장된 문서 유형과 일치해야 합니다."));
+        }
+
+        TemplateStructureUpdateVo structureUpdateVo = requireValue(updateVo.getStructure(), "structure");
+        String title = validateTitle(updateVo.getTitle());
+        TemplateStructureVo structure = switch (structureUpdateVo) {
+            case GridTemplateStructureUpdateVo gridUpdateVo -> {
+                validateTemplateLayout(documentType, TemplateLayoutType.GRID);
+                GridTemplateStructureVo gridStructure = toGridStructure(gridUpdateVo);
+                validateGridStructure(gridStructure);
+                yield gridStructure;
+            }
+            case ParagraphTemplateStructureUpdateVo paragraphUpdateVo -> {
+                validateTemplateLayout(documentType, TemplateLayoutType.PARAGRAPH);
+                ParagraphTemplateStructureVo paragraphStructure = toParagraphStructure(paragraphUpdateVo);
+                validateParagraphStructure(paragraphStructure);
+                yield paragraphStructure;
+            }
+            default -> throw invalidTemplateLayout();
+        };
+
+        template.update(title, structure);
+        return template.getId();
     }
 
     /**
@@ -131,7 +178,18 @@ public class TemplateServiceImpl implements TemplateService {
     @Override
     @Transactional
     public long createGrid(TemplateDocumentType documentType, String title, GridTemplateStructureVo structure) {
-        String normalizedTitle = validateRegistration(documentType, title, TemplateLayoutType.GRID);
+        String normalizedTitle = validateTemplateTypeAndTitle(documentType, title, TemplateLayoutType.GRID);
+        validateGridStructure(structure);
+        return this.save(TemplateVo.of(documentType, normalizedTitle, structure));
+    }
+
+    /**
+     * 그리드형 템플릿의 전체 편집 구조를 검증한다.
+     *
+     * @param structure 검증할 전체 편집 구조
+     * @throws ApiException 페이지가 없거나 편집 구조가 유효하지 않은 경우
+     */
+    private static void validateGridStructure(GridTemplateStructureVo structure) {
         if (structure == null || structure.getPages().isEmpty()) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED,
                     Map.of("pages", "페이지를 한 개 이상 추가해 주세요."));
@@ -141,7 +199,6 @@ public class TemplateServiceImpl implements TemplateService {
         for (GridTemplatePageVo page : structure.getPages()) {
             validateGridPage(page, blockIds);
         }
-        return this.save(TemplateVo.of(documentType, normalizedTitle, structure));
     }
 
     /**
@@ -159,7 +216,18 @@ public class TemplateServiceImpl implements TemplateService {
     @Override
     @Transactional
     public long createParagraph(TemplateDocumentType documentType, String title, ParagraphTemplateStructureVo structure) {
-        String normalizedTitle = validateRegistration(documentType, title, TemplateLayoutType.PARAGRAPH);
+        String normalizedTitle = validateTemplateTypeAndTitle(documentType, title, TemplateLayoutType.PARAGRAPH);
+        validateParagraphStructure(structure);
+        return this.save(TemplateVo.of(documentType, normalizedTitle, structure));
+    }
+
+    /**
+     * 문단형 템플릿의 전체 편집 구조를 검증한다.
+     *
+     * @param structure 검증할 전체 편집 구조
+     * @throws ApiException 페이지가 없거나 편집 구조가 유효하지 않은 경우
+     */
+    private static void validateParagraphStructure(ParagraphTemplateStructureVo structure) {
         if (structure == null || structure.getPages().isEmpty()) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED,
                     Map.of("pages", "문항 페이지를 한 개 이상 추가해 주세요."));
@@ -173,7 +241,59 @@ public class TemplateServiceImpl implements TemplateService {
             }
             validateParagraphOrder(page.getParagraphIds());
         }
-        return this.save(TemplateVo.of(documentType, normalizedTitle, structure));
+    }
+
+    /**
+     * 그리드형 수정 구조를 등록과 같은 규칙으로 검증하고 저장할 수 있는 구조로 변환한다.
+     *
+     * @param structure 수정할 전체 그리드 구조
+     * @return 페이지와 블록 순서를 보존한 그리드형 구조
+     * @throws ApiException 필수 구조값이 누락된 경우
+     */
+    private static GridTemplateStructureVo toGridStructure(GridTemplateStructureUpdateVo structure) {
+        List<GridTemplatePageVo> pageList = new ArrayList<>();
+        for (GridTemplatePageUpdateVo page : requireValue(structure.getPages(), "pages")) {
+            if (page == null) throw new ApiException(ErrorCode.INVALID_REQUEST);
+            List<GridTemplateBlockVo> blockList = requireValue(page.getBlocks(), "blocks").stream()
+                    .map(TemplateServiceImpl::toGridBlock).toList();
+            pageList.add(GridTemplatePageVo.of(page.getOrientation(), blockList));
+        }
+        return GridTemplateStructureVo.of(pageList);
+    }
+
+    /**
+     * 수정할 블록의 식별자, 유형, 제목과 배치를 공통 구조의 블록으로 변환한다.
+     *
+     * @param block 수정할 블록
+     * @return 블록과 배치를 담은 그리드형 블록
+     * @throws ApiException 블록이나 배치가 누락된 경우
+     */
+    private static GridTemplateBlockVo toGridBlock(GridTemplateBlockUpdateVo block) {
+        if (block == null) throw new ApiException(ErrorCode.INVALID_REQUEST);
+        GridTemplateBlockPlacementUpdateVo placement = requireValue(block.getPlacement(), "placement");
+        GridTemplateBlockPlacementVo blockPlacement = GridTemplateBlockPlacementVo.of(
+                placement.getRow(), placement.getColumn(), placement.getColumnSpan(), placement.getRowSpan());
+        return GridTemplateBlockVo.of(block.getId(), block.getType(), block.getTitle(), blockPlacement);
+    }
+
+    /**
+     * 문단형 수정 구조를 등록과 같은 규칙으로 검증하고 저장할 수 있는 구조로 변환한다.
+     *
+     * @param structure 수정할 전체 문단형 구조
+     * @return 문항과 문단 순서를 보존한 문단형 구조
+     * @throws ApiException 필수 구조값이 누락된 경우
+     */
+    private static ParagraphTemplateStructureVo toParagraphStructure(ParagraphTemplateStructureUpdateVo structure) {
+        List<ParagraphTemplatePageVo> pageList = new ArrayList<>();
+        for (ParagraphTemplatePageUpdateVo page : requireValue(structure.getPages(), "pages")) {
+            if (page == null) throw new ApiException(ErrorCode.INVALID_REQUEST);
+            List<Integer> paragraphIdList = requireValue(page.getParagraphIds(), "paragraphIds");
+            for (Integer paragraphId : paragraphIdList) {
+                requireValue(paragraphId, "paragraphIds");
+            }
+            pageList.add(ParagraphTemplatePageVo.of(page.getHeadingId(), paragraphIdList));
+        }
+        return ParagraphTemplateStructureVo.of(pageList);
     }
 
     /**
@@ -230,7 +350,7 @@ public class TemplateServiceImpl implements TemplateService {
     }
 
     /**
-     * 등록 요청의 필수 구조값을 확인한다.
+     * 템플릿 입력의 필수 구조값을 확인한다.
      *
      * @param <T> 구조값 타입
      * @param value 확인할 값
@@ -248,22 +368,53 @@ public class TemplateServiceImpl implements TemplateService {
     /**
      * 문서 유형, 배치 방식, 제목을 순서대로 검증하고 제목을 정리한다.
      *
-     * @param documentType 등록할 문서 유형
-     * @param title 등록할 템플릿 제목
-     * @param layoutType 호출한 등록 메서드가 지원하는 배치 방식
+     * @param documentType 입력에 지정한 문서 유형
+     * @param title 입력에 지정한 템플릿 제목
+     * @param layoutType 편집 구조의 배치 방식
      * @return 앞뒤 공백을 제거한 제목
      * @throws ApiException 문서 유형이나 제목이 누락됐거나 배치 방식이 문서 유형과 맞지 않는 경우
      */
-    private static String validateRegistration(TemplateDocumentType documentType, String title,
-                                               TemplateLayoutType layoutType) {
+    private static String validateTemplateTypeAndTitle(TemplateDocumentType documentType, String title,
+                                                        TemplateLayoutType layoutType) {
+        validateTemplateLayout(documentType, layoutType);
+        return validateTitle(title);
+    }
+
+    /**
+     * 등록과 수정에 전달된 문서 유형이 편집 구조의 배치 방식과 맞는지 검사한다.
+     *
+     * @param documentType 입력에 지정한 문서 유형
+     * @param layoutType 편집 구조의 배치 방식
+     * @throws ApiException 문서 유형이 누락됐거나 배치 방식과 맞지 않는 경우
+     */
+    private static void validateTemplateLayout(TemplateDocumentType documentType, TemplateLayoutType layoutType) {
         if (documentType == null) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED,
                     Map.of("documentType", "문서 유형을 선택해 주세요."));
         }
         if (documentType.getLayoutType() != layoutType) {
-            throw new ApiException(ErrorCode.VALIDATION_FAILED,
-                    Map.of("structure", "문서 유형에 맞는 템플릿 구조를 사용해 주세요."));
+            throw invalidTemplateLayout();
         }
+    }
+
+    /**
+     * 문서 유형과 맞지 않거나 지원하지 않는 구조에 대한 검증 오류를 만든다.
+     *
+     * @return 편집 구조의 검증 오류
+     */
+    private static ApiException invalidTemplateLayout() {
+        return new ApiException(ErrorCode.VALIDATION_FAILED,
+                Map.of("structure", "문서 유형에 맞는 템플릿 구조를 사용해 주세요."));
+    }
+
+    /**
+     * 제목을 검증하고 앞뒤 공백을 제거한다.
+     *
+     * @param title 입력에 지정한 템플릿 제목
+     * @return 앞뒤 공백을 제거한 제목
+     * @throws ApiException 제목이 누락됐거나 공백뿐인 경우
+     */
+    private static String validateTitle(String title) {
         if (title == null || title.isBlank()) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED,
                     Map.of("title", "템플릿 제목을 입력해 주세요."));

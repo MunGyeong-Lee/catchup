@@ -7,10 +7,11 @@ import com.moon.catchup.domain.template.GridTemplateStructureVo;
 import com.moon.catchup.domain.template.ParagraphTemplateStructureVo;
 import com.moon.catchup.domain.template.TemplateDocumentType;
 import com.moon.catchup.domain.template.TemplateSummaryVo;
+import com.moon.catchup.domain.template.TemplateUpdateVo;
 import com.moon.catchup.domain.template.TemplateVo;
 import org.springframework.data.domain.Page;
 
-/** 문서 유형에 맞는 템플릿을 등록하고 목록과 상세를 조회한다. */
+/** 문서 유형에 맞는 템플릿의 등록, 수정과 조회를 제공한다. */
 public interface TemplateService {
 
     /**
@@ -30,6 +31,21 @@ public interface TemplateService {
      * @throws ApiException 해당 식별자의 템플릿이 없어 {@link ErrorCode#TEMPLATE_NOT_FOUND}를 반환하는 경우
      */
     public TemplateVo getTemplate(long templateId);
+
+    /**
+     * 저장된 템플릿의 제목과 전체 편집 구조를 교체한다.
+     *
+     * <p>대상과 문서 유형 일치 여부를 확인한 뒤 등록과 같은 제목·구조 규칙을 적용한다.
+     * 식별자, 문서 유형, 등록 시각을 보존하며 버전 확인 없이 새로 전달받은 전체 편집 구조를 적용한다.
+     *
+     * @param templateId 수정할 템플릿 식별자
+     * @param updateVo 요청 문서 유형과 교체할 전체 제목·편집 구조
+     * @return 수정한 템플릿 식별자
+     * @throws ApiException 대상이 없으면 {@link ErrorCode#TEMPLATE_NOT_FOUND}, 문서 유형이
+     * 다르거나 제목·구조가 검증 규칙을 위반하면 {@link ErrorCode#VALIDATION_FAILED}, 페이지나
+     * 블록 목록에 null 요소가 있으면 {@link ErrorCode#INVALID_REQUEST}
+     */
+    public long update(long templateId, TemplateUpdateVo updateVo);
 
     /**
      * 요청의 편집 구조를 읽고 그리드형 템플릿을 등록한다.

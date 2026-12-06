@@ -49,4 +49,15 @@ public class TemplateEntity extends BaseEntity {
         this.title = template.getTitle();
         this.structure = template.toStoredStructure();
     }
+
+    /**
+     * 검증한 제목과 편집 구조를 저장 필드에 반영한다.
+     *
+     * @param title 앞뒤 공백을 제거한 제목
+     * @param structure 저장된 문서 유형에 맞는 전체 편집 구조
+     */
+    public void update(String title, TemplateStructureVo structure) {
+        this.title = title;
+        this.structure = structure.toStoredFields();
+    }
 }
