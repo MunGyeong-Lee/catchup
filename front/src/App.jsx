@@ -473,6 +473,8 @@ export default function App() {
   const [editingId, setEditingId] = useState(null)
   const [detailId, setDetailId] = useState(null)
   const [showTemplateEditor, setShowTemplateEditor] = useState(false)
+  const [templateId, setTemplateId] = useState(null)
+  const templateTrigger = useRef(null)
   const detailTrigger = useRef(null)
   const [toasts, setToasts] = useState([])
   const nextToastId = useRef(0)
@@ -491,6 +493,15 @@ export default function App() {
   useEffect(() => {
     if (detailId === null) detailTrigger.current?.focus()
   }, [detailId])
+
+  useEffect(() => {
+    if (templateId === null) templateTrigger.current?.focus()
+  }, [templateId])
+
+  function openTemplate(selectedTemplateId, trigger) {
+    templateTrigger.current = trigger
+    setTemplateId(selectedTemplateId)
+  }
 
   function openDetail(sourceId, trigger) {
     detailTrigger.current = trigger
@@ -514,15 +525,19 @@ export default function App() {
             onSaved={() => setEditingId(null)} notify={notify} />
         </div>
       ) : showList && (
-        <div hidden={detailId !== null || showTemplateEditor}>
+        <div hidden={detailId !== null || showTemplateEditor || templateId !== null}>
           <SourceList notify={notify} onDetail={openDetail} onEdit={setEditingId} templateEditorOpen={showTemplateEditor}
-            onRegister={() => setShowList(false)} onCreateTemplate={() => setShowTemplateEditor(true)} />
+            onRegister={() => setShowList(false)} onCreateTemplate={() => setShowTemplateEditor(true)}
+            onOpenTemplate={openTemplate} />
         </div>
       )}
       {detailId !== null && (
         <SourceDetail key={detailId} sourceId={detailId} sourceTypes={sourceTypes} onList={() => setDetailId(null)} />
       )}
       {showTemplateEditor && <TemplateEditor onBack={() => setShowTemplateEditor(false)} notify={notify} />}
+      {templateId !== null && (
+        <TemplateEditor key={templateId} templateId={templateId} onBack={() => setTemplateId(null)} />
+      )}
     </>
   )
 }

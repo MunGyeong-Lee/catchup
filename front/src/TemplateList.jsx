@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import ListPagination from './ListPagination.jsx'
 import { formatSourceCreatedAt } from './sourceDates.js'
 import { templateDocumentTypes } from './templateDraft.js'
@@ -30,31 +30,11 @@ function TemplateMetadata({ template, timeZone }) {
   )
 }
 
-function TemplateSummary({ template, timeZone, onClose }) {
-  const dialog = useRef(null)
-
-  useEffect(() => {
-    dialog.current.showModal()
-  }, [])
-
-  return (
-    <dialog ref={dialog} aria-labelledby="template-summary-title" onClose={onClose}>
-      <h2 id="template-summary-title">{template.title}</h2>
-      <TemplateMetadata template={template} timeZone={timeZone} />
-      <p>템플릿 번호 {template.template_id}</p>
-      <form method="dialog">
-        <button type="submit">닫기</button>
-      </form>
-    </dialog>
-  )
-}
-
-export default function TemplateList({ timeZone }) {
+export default function TemplateList({ timeZone, onOpenTemplate }) {
   const [pageNumber, setPageNumber] = useState(1)
   const [page, setPage] = useState(null)
   const [retry, setRetry] = useState(0)
   const [failed, setFailed] = useState(false)
-  const [selectedTemplate, setSelectedTemplate] = useState(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -100,8 +80,8 @@ export default function TemplateList({ timeZone }) {
           <li key={template.template_id}>
             <article className="career-card">
               <h2>
-                <button className="career-card-detail" type="button" aria-haspopup="dialog"
-                  onClick={() => setSelectedTemplate(template)}>{template.title}</button>
+                <button className="career-card-detail" type="button"
+                  onClick={event => onOpenTemplate(template.template_id, event.currentTarget)}>{template.title}</button>
               </h2>
               <TemplateMetadata template={template} timeZone={timeZone} />
             </article>
@@ -114,9 +94,6 @@ export default function TemplateList({ timeZone }) {
             setPage(null)
             setPageNumber(nextPage)
           }} />
-      )}
-      {selectedTemplate && (
-        <TemplateSummary template={selectedTemplate} timeZone={timeZone} onClose={() => setSelectedTemplate(null)} />
       )}
     </>
   )
