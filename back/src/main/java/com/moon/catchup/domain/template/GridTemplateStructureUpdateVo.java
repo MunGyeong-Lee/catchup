@@ -6,7 +6,7 @@ import lombok.Getter;
 
 /** 그리드형 템플릿 수정에 사용할 전체 페이지를 입력 순서대로 담는다. */
 @Getter
-public final class GridTemplateStructureUpdateVo {
+public final class GridTemplateStructureUpdateVo implements TemplateStructureUpdateVo {
     private final List<GridTemplatePageUpdateVo> pages;
 
     /**
