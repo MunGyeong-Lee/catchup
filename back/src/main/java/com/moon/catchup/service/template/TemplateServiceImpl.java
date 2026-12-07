@@ -10,9 +10,14 @@ import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.controller.template.dto.GridTemplateCreateRequest;
 import com.moon.catchup.controller.template.dto.GridTemplateStructureRequest;
+import com.moon.catchup.controller.template.dto.GridTemplateStructureUpdateRequest;
+import com.moon.catchup.controller.template.dto.GridTemplateUpdateRequest;
 import com.moon.catchup.controller.template.dto.ParagraphTemplateCreateRequest;
 import com.moon.catchup.controller.template.dto.ParagraphTemplateStructureRequest;
+import com.moon.catchup.controller.template.dto.ParagraphTemplateStructureUpdateRequest;
+import com.moon.catchup.controller.template.dto.ParagraphTemplateUpdateRequest;
 import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
+import com.moon.catchup.controller.template.dto.TemplateUpdateRequest;
 import com.moon.catchup.domain.template.GridTemplateBlockPlacementUpdateVo;
 import com.moon.catchup.domain.template.GridTemplateBlockPlacementVo;
 import com.moon.catchup.domain.template.GridTemplateBlockUpdateVo;
@@ -85,6 +90,19 @@ public class TemplateServiceImpl implements TemplateService {
         return TemplateVo.from(template);
     }
 
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public long updateTemplate(long templateId, TemplateUpdateRequest req) {
+        TemplateStructureUpdateVo structure = switch (req) {
+            case GridTemplateUpdateRequest request -> toGridStructureUpdateVo(
+                    requireValue(request.getStructure(), "structure"));
+            case ParagraphTemplateUpdateRequest request -> toParagraphStructureUpdateVo(
+                    requireValue(request.getStructure(), "structure"));
+        };
+        return this.updateTemplate(templateId, TemplateUpdateVo.of(req.getDocumentType(), req.getTitle(), structure));
+    }
+
     /**
      * {@inheritDoc}
      *
@@ -92,7 +110,7 @@ public class TemplateServiceImpl implements TemplateService {
      */
     @Override
     @Transactional
-    public long update(long templateId, TemplateUpdateVo updateVo) {
+    public long updateTemplate(long templateId, TemplateUpdateVo updateVo) {
         TemplateEntity template = this.templateRepository.findById(templateId)
                 .orElseThrow(() -> new ApiException(ErrorCode.TEMPLATE_NOT_FOUND));
         TemplateDocumentType documentType = updateVo.getDocumentType();
@@ -119,7 +137,7 @@ public class TemplateServiceImpl implements TemplateService {
             default -> throw invalidTemplateLayout();
         };
 
-        template.update(title, structure);
+        template.updateTemplate(title, structure);
         return template.getId();
     }
 
@@ -241,6 +259,59 @@ public class TemplateServiceImpl implements TemplateService {
             }
             validateParagraphOrder(page.getParagraphIds());
         }
+    }
+
+    /**
+     * 그리드형 요청의 페이지와 블록을 입력 순서대로 수정 구조에 담는다.
+     *
+     * @param structure 교체할 전체 그리드 구조
+     * @return 그리드형 수정 구조 값
+     * @throws ApiException 필수 페이지나 블록 값이 누락된 경우
+     */
+    private static GridTemplateStructureUpdateVo toGridStructureUpdateVo(GridTemplateStructureUpdateRequest structure) {
+        List<GridTemplatePageUpdateVo> pageList = new ArrayList<>();
+        for (GridTemplateStructureUpdateRequest.Page page : requireValue(structure.getPages(), "pages")) {
+            if (page == null) throw new ApiException(ErrorCode.INVALID_REQUEST);
+            List<GridTemplateBlockUpdateVo> blockList = requireValue(page.getBlocks(), "blocks").stream()
+                    .map(TemplateServiceImpl::toGridBlockUpdateVo).toList();
+            pageList.add(GridTemplatePageUpdateVo.of(page.getOrientation(), blockList));
+        }
+        return GridTemplateStructureUpdateVo.of(pageList);
+    }
+
+    /**
+     * 요청의 블록 식별자, 유형, 선택 제목과 배치를 수정 값으로 변환한다.
+     *
+     * @param block 교체할 블록의 요청 값
+     * @return 그리드형 블록 수정 값
+     * @throws ApiException 필수 블록 값이나 배치 값이 누락된 경우
+     */
+    private static GridTemplateBlockUpdateVo toGridBlockUpdateVo(GridTemplateStructureUpdateRequest.Block block) {
+        if (block == null) throw new ApiException(ErrorCode.INVALID_REQUEST);
+        GridTemplateStructureUpdateRequest.Placement placement = requireValue(block.getPlacement(), "placement");
+        GridTemplateBlockPlacementUpdateVo blockPlacement = GridTemplateBlockPlacementUpdateVo.of(
+                requireValue(placement.getRow(), "placement"), requireValue(placement.getColumn(), "placement"),
+                requireValue(placement.getColumnSpan(), "placement"), requireValue(placement.getRowSpan(), "placement"));
+        return GridTemplateBlockUpdateVo.of(
+                requireValue(block.getId(), "blocks"), block.getType(), block.getTitle(), blockPlacement);
+    }
+
+    /**
+     * 문단형 요청의 소제목 식별자와 문단 순서를 수정 구조에 담는다.
+     *
+     * @param structure 교체할 전체 문단형 구조
+     * @return 문단형 수정 구조 값
+     * @throws ApiException 필수 페이지나 문단 값이 누락된 경우
+     */
+    private static ParagraphTemplateStructureUpdateVo toParagraphStructureUpdateVo(
+            ParagraphTemplateStructureUpdateRequest structure) {
+        List<ParagraphTemplatePageUpdateVo> pageList = new ArrayList<>();
+        for (ParagraphTemplateStructureUpdateRequest.Page page : requireValue(structure.getPages(), "pages")) {
+            if (page == null) throw new ApiException(ErrorCode.INVALID_REQUEST);
+            pageList.add(ParagraphTemplatePageUpdateVo.of(requireValue(page.getHeadingId(), "headingId"),
+                    requireValue(page.getParagraphIds(), "paragraphIds")));
+        }
+        return ParagraphTemplateStructureUpdateVo.of(pageList);
     }
 
     /**

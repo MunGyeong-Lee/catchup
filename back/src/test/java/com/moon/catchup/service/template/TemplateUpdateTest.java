@@ -63,7 +63,7 @@ public class TemplateUpdateTest {
                 GridTemplatePageUpdateVo.of(TemplatePageOrientation.LANDSCAPE, List.of(gridBlockUpdate(31, 2, 3), photo))));
         TemplateUpdateVo update = TemplateUpdateVo.of(TemplateDocumentType.RESUME, "  새 이력서 제목  ", replacement);
 
-        assertThat(this.templateService.update(templateId, update)).isEqualTo(templateId);
+        assertThat(this.templateService.updateTemplate(templateId, update)).isEqualTo(templateId);
 
         TemplateVo stored = this.templateService.getTemplate(templateId);
         assertMetadata(stored, before);
@@ -95,7 +95,7 @@ public class TemplateUpdateTest {
                 ParagraphTemplatePageUpdateVo.of(4, List.of(1))));
         TemplateUpdateVo update = TemplateUpdateVo.of(TemplateDocumentType.COVER_LETTER, "새 자기소개서", replacement);
 
-        assertThat(this.templateService.update(templateId, update)).isEqualTo(templateId);
+        assertThat(this.templateService.updateTemplate(templateId, update)).isEqualTo(templateId);
 
         TemplateVo stored = this.templateService.getTemplate(templateId);
         assertMetadata(stored, before);
@@ -115,8 +115,8 @@ public class TemplateUpdateTest {
         TemplateUpdateVo lastUpdate = TemplateUpdateVo.of(TemplateDocumentType.COVER_LETTER,
                 "마지막 수정", paragraphStructureUpdate(4, List.of(1)));
 
-        this.templateService.update(templateId, firstUpdate);
-        this.templateService.update(templateId, lastUpdate);
+        this.templateService.updateTemplate(templateId, firstUpdate);
+        this.templateService.updateTemplate(templateId, lastUpdate);
 
         TemplateVo stored = this.templateService.getTemplate(templateId);
         assertMetadata(stored, before);
@@ -130,7 +130,7 @@ public class TemplateUpdateTest {
     public void rejectsMissingTemplate() {
         TemplateUpdateVo update = TemplateUpdateVo.of(TemplateDocumentType.RESUME, "새 제목", gridStructureUpdate());
 
-        assertThatThrownBy(() -> this.templateService.update(Long.MAX_VALUE, update))
+        assertThatThrownBy(() -> this.templateService.updateTemplate(Long.MAX_VALUE, update))
                 .isInstanceOfSatisfying(ApiException.class, exception -> {
                     assertThat(exception.getCode()).isEqualTo(ErrorCode.TEMPLATE_NOT_FOUND);
                     assertThat(exception.getFieldErrors()).isEmpty();
@@ -199,7 +199,7 @@ public class TemplateUpdateTest {
         TemplateUpdateVo update = TemplateUpdateVo.of(TemplateDocumentType.COVER_LETTER, "롤백할 제목", replacement);
 
         new TransactionTemplate(this.transactionManager).executeWithoutResult(transaction -> {
-            this.templateService.update(templateId, update);
+            this.templateService.updateTemplate(templateId, update);
             this.entityManager.flush();
             this.entityManager.clear();
             TemplateVo stored = this.templateService.getTemplate(templateId);
@@ -221,7 +221,7 @@ public class TemplateUpdateTest {
      */
     private void assertRejectedUpdate(long templateId, TemplateUpdateVo update, String errorField) {
         TemplateVo before = this.templateService.getTemplate(templateId);
-        assertThatThrownBy(() -> this.templateService.update(templateId, update))
+        assertThatThrownBy(() -> this.templateService.updateTemplate(templateId, update))
                 .isInstanceOfSatisfying(ApiException.class, exception -> {
                     assertThat(exception.getCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
                     assertThat(exception.getFieldErrors()).containsOnlyKeys(errorField);

@@ -56,7 +56,7 @@ public class TemplateEntity extends BaseEntity {
      * @param title 앞뒤 공백을 제거한 제목
      * @param structure 저장된 문서 유형에 맞는 전체 편집 구조
      */
-    public void update(String title, TemplateStructureVo structure) {
+    public void updateTemplate(String title, TemplateStructureVo structure) {
         this.title = title;
         this.structure = structure.toStoredFields();
     }
