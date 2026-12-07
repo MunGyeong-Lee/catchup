@@ -6,6 +6,7 @@ import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
 import com.moon.catchup.controller.template.dto.TemplateCreateResponse;
 import com.moon.catchup.controller.template.dto.TemplateListResponse;
 import com.moon.catchup.controller.template.dto.TemplateResponse;
+import com.moon.catchup.controller.template.dto.TemplateUpdateRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -16,7 +17,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.Getter;
 
-/** 템플릿 등록 및 목록·상세 조회 API의 요청과 응답을 문서화한다. */
+/** 템플릿 등록, 수정과 목록·상세 조회 API의 요청과 응답을 문서화한다. */
 @Tag(name = "Templates")
 public interface TemplateDocs {
     /**
@@ -107,6 +108,33 @@ public interface TemplateDocs {
             + "필수값 및 구조 검증에 실패하면 VALIDATION_FAILED와 field_errors를 반환합니다.",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
     public ResponseVo create(TemplateCreateRequest req);
+
+    /**
+     * 저장된 템플릿의 제목과 전체 편집 구조를 교체하는 요청을 문서화한다.
+     *
+     * @param templateId 수정할 템플릿 식별자
+     * @param req 문서 유형과 교체할 제목 및 전체 편집 구조
+     * @return 응답 데이터가 없는 공통 성공 응답
+     */
+    @Operation(summary = "템플릿 수정",
+            description = "기존 제목과 전체 편집 구조를 요청에 담은 내용으로 교체합니다. "
+                    + "document_type은 저장된 문서 유형과 일치해야 합니다. "
+                    + "이력서, 포트폴리오, 경력기술서는 그리드형, 자기소개서는 문단형 구조를 사용합니다. "
+                    + "수정 결과는 상세 조회에서 확인할 수 있습니다.",
+            requestBody = @RequestBody(required = true, content = @Content(mediaType = "application/json",
+                    schema = @Schema(implementation = TemplateUpdateRequest.class))))
+    @ApiResponse(responseCode = "200", description = "템플릿 수정 완료. 응답 데이터는 null입니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class),
+                    examples = @ExampleObject(name = "SUCCESS",
+                            value = "{\"error\":null,\"error_message\":null,\"response\":null}")))
+    @ApiResponse(responseCode = "400",
+            description = "식별자 또는 JSON 형식이 유효하지 않거나 정의되지 않은 JSON 키가 있으면 INVALID_REQUEST, "
+                    + "필수값, 문서 유형 또는 편집 구조 규칙에 어긋나면 VALIDATION_FAILED와 field_errors를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
+    @ApiResponse(responseCode = "404", description = "템플릿이 없으면 TEMPLATE_NOT_FOUND를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
+    public ResponseVo updateTemplate(@Parameter(description = "템플릿 식별자") long templateId,
+                                     TemplateUpdateRequest req);
 
     /** OpenAPI에 표시할 정상 목록 조회 응답의 구조다. */
     @Getter

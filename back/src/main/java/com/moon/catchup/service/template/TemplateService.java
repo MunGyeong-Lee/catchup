@@ -3,6 +3,7 @@ package com.moon.catchup.service.template;
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
+import com.moon.catchup.controller.template.dto.TemplateUpdateRequest;
 import com.moon.catchup.domain.template.GridTemplateStructureVo;
 import com.moon.catchup.domain.template.ParagraphTemplateStructureVo;
 import com.moon.catchup.domain.template.TemplateDocumentType;
@@ -33,6 +34,17 @@ public interface TemplateService {
     public TemplateVo getTemplate(long templateId);
 
     /**
+     * 문서 유형별 수정 요청을 읽고 기존 템플릿의 제목과 전체 편집 구조를 교체한다.
+     *
+     * @param templateId 수정할 템플릿 식별자
+     * @param req 바인딩과 필수 입력 검증을 마친 수정 요청
+     * @return 수정한 템플릿 식별자
+     * @throws ApiException 요청 구조를 읽을 수 없거나 수정 규칙을 위반한 경우
+     * @see #updateTemplate(long, TemplateUpdateVo)
+     */
+    public long updateTemplate(long templateId, TemplateUpdateRequest req);
+
+    /**
      * 저장된 템플릿의 제목과 전체 편집 구조를 교체한다.
      *
      * <p>대상과 문서 유형 일치 여부를 확인한 뒤 등록과 같은 제목·구조 규칙을 적용한다.
@@ -45,7 +57,7 @@ public interface TemplateService {
      * 다르거나 제목·구조가 검증 규칙을 위반하면 {@link ErrorCode#VALIDATION_FAILED}, 페이지나
      * 블록 목록에 null 요소가 있으면 {@link ErrorCode#INVALID_REQUEST}
      */
-    public long update(long templateId, TemplateUpdateVo updateVo);
+    public long updateTemplate(long templateId, TemplateUpdateVo updateVo);
 
     /**
      * 요청의 편집 구조를 읽고 그리드형 템플릿을 등록한다.

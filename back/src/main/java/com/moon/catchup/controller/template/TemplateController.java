@@ -7,6 +7,7 @@ import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
 import com.moon.catchup.controller.template.dto.TemplateCreateResponse;
 import com.moon.catchup.controller.template.dto.TemplateListResponse;
 import com.moon.catchup.controller.template.dto.TemplateResponse;
+import com.moon.catchup.controller.template.dto.TemplateUpdateRequest;
 import com.moon.catchup.domain.template.TemplateDocumentType;
 import com.moon.catchup.domain.template.TemplateLayoutType;
 import com.moon.catchup.service.template.TemplateService;
@@ -17,12 +18,13 @@ import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 템플릿 등록과 목록·상세 조회 HTTP 요청을 처리한다. */
+/** 템플릿 등록, 수정과 목록·상세 조회 HTTP 요청을 처리한다. */
 @RestController
 @RequiredArgsConstructor
 public class TemplateController implements TemplateDocs {
@@ -73,5 +75,20 @@ public class TemplateController implements TemplateDocs {
                 ? this.templateService.createGrid(documentType, req)
                 : this.templateService.createParagraph(documentType, req);
         return ResponseVo.buildResponse(new TemplateCreateResponse(templateId));
+    }
+
+    /**
+     * 템플릿 수정
+     *
+     * @param templateId 수정할 템플릿 식별자
+     * @param req 문서 유형과 교체할 제목 및 전체 편집 구조
+     * @return 응답 데이터가 없는 공통 성공 응답
+     * @throws ApiException 템플릿이 없거나 문서 유형 또는 편집 구조가 유효하지 않은 경우
+     */
+    @Override
+    @PutMapping(path = "/api/templates/{templateId}", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseVo updateTemplate(@PathVariable long templateId, @Valid @RequestBody TemplateUpdateRequest req) {
+        this.templateService.updateTemplate(templateId, req);
+        return ResponseVo.buildResponse();
     }
 }
