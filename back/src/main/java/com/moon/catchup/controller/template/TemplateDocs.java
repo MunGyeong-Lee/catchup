@@ -17,7 +17,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.Getter;
 
-/** 템플릿 등록, 수정과 목록·상세 조회 API의 요청과 응답을 문서화한다. */
+/** 템플릿 등록, 수정, 삭제와 목록·상세 조회 API의 요청과 응답을 문서화한다. */
 @Tag(name = "Templates")
 public interface TemplateDocs {
     /**
@@ -135,6 +135,23 @@ public interface TemplateDocs {
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
     public ResponseVo updateTemplate(@Parameter(description = "템플릿 식별자") long templateId,
                                      TemplateUpdateRequest req);
+
+    /**
+     * 저장된 템플릿을 삭제하는 요청을 문서화한다.
+     *
+     * @param templateId 삭제할 템플릿 식별자
+     * @return 응답 데이터가 없는 공통 성공 응답
+     */
+    @Operation(summary = "템플릿 삭제", description = "식별자에 해당하는 템플릿을 삭제합니다.")
+    @ApiResponse(responseCode = "200", description = "템플릿 삭제 완료. 응답 데이터는 null입니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class),
+                    examples = @ExampleObject(name = "SUCCESS",
+                            value = "{\"error\":null,\"error_message\":null,\"response\":null}")))
+    @ApiResponse(responseCode = "400", description = "식별자를 정수로 변환할 수 없으면 INVALID_REQUEST를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
+    @ApiResponse(responseCode = "404", description = "템플릿이 없거나 이미 삭제했으면 TEMPLATE_NOT_FOUND를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
+    public ResponseVo deleteTemplate(@Parameter(description = "템플릿 식별자") long templateId);
 
     /** OpenAPI에 표시할 정상 목록 조회 응답의 구조다. */
     @Getter

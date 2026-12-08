@@ -15,6 +15,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -24,7 +25,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 템플릿 등록, 수정과 목록·상세 조회 HTTP 요청을 처리한다. */
+/** 템플릿 등록, 수정, 삭제와 목록·상세 조회 HTTP 요청을 처리한다. */
 @RestController
 @RequiredArgsConstructor
 public class TemplateController implements TemplateDocs {
@@ -89,6 +90,20 @@ public class TemplateController implements TemplateDocs {
     @PutMapping(path = "/api/templates/{templateId}", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseVo updateTemplate(@PathVariable long templateId, @Valid @RequestBody TemplateUpdateRequest req) {
         this.templateService.updateTemplate(templateId, req);
+        return ResponseVo.buildResponse();
+    }
+
+    /**
+     * 템플릿 삭제
+     *
+     * @param templateId 삭제할 템플릿 식별자
+     * @return 응답 데이터가 없는 공통 성공 응답
+     * @throws ApiException 삭제할 템플릿이 없는 경우
+     */
+    @Override
+    @DeleteMapping("/api/templates/{templateId}")
+    public ResponseVo deleteTemplate(@PathVariable long templateId) {
+        this.templateService.deleteTemplate(templateId);
         return ResponseVo.buildResponse();
     }
 }
