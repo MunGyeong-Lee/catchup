@@ -263,7 +263,7 @@ function TemplateEditorFrame({ onBack, saving, heading, children }) {
   )
 }
 
-function StoredTemplateEditor({ templateId, onBack, onSaved, notify }) {
+function StoredTemplateEditor({ templateId, onBack, onSaved, onRequestDelete, notify }) {
   const [result, setResult] = useState(null)
   const [retry, setRetry] = useState(0)
 
@@ -292,7 +292,7 @@ function StoredTemplateEditor({ templateId, onBack, onSaved, notify }) {
 
   if (result?.draft) {
     return <TemplateForm templateId={templateId} draft={result.draft} onBack={onBack}
-      onSaved={onSaved} notify={notify} />
+      onSaved={onSaved} onRequestDelete={onRequestDelete} notify={notify} />
   }
   return (
     <TemplateEditorFrame heading="템플릿 상세" onBack={onBack}>
@@ -311,13 +311,14 @@ function StoredTemplateEditor({ templateId, onBack, onSaved, notify }) {
   )
 }
 
-export default function TemplateEditor({ templateId, onBack, onSaved, notify }) {
+export default function TemplateEditor({ templateId, onBack, onSaved, onRequestDelete, notify }) {
   return templateId == null
     ? <TemplateForm onBack={onBack} notify={notify} />
-    : <StoredTemplateEditor templateId={templateId} onBack={onBack} onSaved={onSaved} notify={notify} />
+    : <StoredTemplateEditor templateId={templateId} onBack={onBack} onSaved={onSaved}
+        onRequestDelete={onRequestDelete} notify={notify} />
 }
 
-function TemplateForm({ templateId, draft, onBack, onSaved, notify }) {
+function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, notify }) {
   const editingStoredTemplate = templateId != null
   const storedParagraphMode = isParagraphTemplate(draft?.documentType)
   const [createId] = useState(() => {
@@ -333,6 +334,7 @@ function TemplateForm({ templateId, draft, onBack, onSaved, notify }) {
   const savingRequest = useRef(false)
   const [documentType, setDocumentType] = useState(draft?.documentType ?? 'RESUME')
   const [title, setTitle] = useState(draft?.title ?? '')
+  const [savedTitle, setSavedTitle] = useState(draft?.title)
   const [gridPages, setGridPages] = useState(draft && !storedParagraphMode
     ? draft.pages : [{ id: 1, orientation: 'PORTRAIT', blocks: [] }])
   const [paragraphPages, setParagraphPages] = useState(storedParagraphMode
@@ -391,6 +393,7 @@ function TemplateForm({ templateId, draft, onBack, onSaved, notify }) {
       }
 
       if (editingStoredTemplate) {
+        setSavedTitle(payload.title.trim())
         onSaved()
         notify('success', '템플릿을 수정했어요.')
       } else {
@@ -463,6 +466,10 @@ function TemplateForm({ templateId, draft, onBack, onSaved, notify }) {
           </div>
           <div className="template-actions template-submit">
             {savedId !== null && <p role="status">저장한 템플릿 번호 {savedId}</p>}
+            {editingStoredTemplate && (
+              <button type="button" className="template-secondary" aria-haspopup="dialog"
+                onClick={event => onRequestDelete(templateId, savedTitle, event.currentTarget)}>템플릿 삭제</button>
+            )}
             <button type="submit">{saving ? '저장 중…' : '템플릿 저장'}</button>
           </div>
         </fieldset>
