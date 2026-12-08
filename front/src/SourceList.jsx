@@ -88,7 +88,8 @@ function DeleteConfirmation({ source, deleting, onCancel, onDelete }) {
 }
 
 export default function SourceList({
-  onRegister, onDetail, onEdit, onCreateTemplate, onOpenTemplate, templateEditorOpen, templateListRevision, notify,
+  onRegister, onDetail, onEdit, onCreateTemplate, onOpenTemplate, onRequestTemplateDelete,
+  templateEditorOpen, templateListRevision, templateListHeading, notify,
 }) {
   const timeZone = localStorage.getItem('catchup.timeZone')
   const [result, setResult] = useState(null)
@@ -204,14 +205,17 @@ export default function SourceList({
         </nav>
         <main className="career-library-content">
           <div className="career-library-heading">
-            <h1>{showTemplates ? '템플릿' : '자료보관'}</h1>
+            <h1 ref={showTemplates ? templateListHeading : null} tabIndex={showTemplates ? -1 : undefined}>
+              {showTemplates ? '템플릿' : '자료보관'}
+            </h1>
             <button className="career-register-button" type="button" disabled={!showTemplates && pending}
               onClick={showTemplates ? onCreateTemplate : onRegister}>
               {showTemplates ? '템플릿 생성' : '소스 등록'}
             </button>
           </div>
           {showTemplates && !templateEditorOpen && (
-            <TemplateList timeZone={timeZone} onOpenTemplate={onOpenTemplate} revision={templateListRevision} />
+            <TemplateList timeZone={timeZone} onOpenTemplate={onOpenTemplate} revision={templateListRevision}
+              onRequestDelete={onRequestTemplateDelete} />
           )}
           {!showTemplates && <>
             {confirming && <DeleteConfirmation source={confirming} deleting={deleting}

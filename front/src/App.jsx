@@ -468,6 +468,32 @@ function SourceEditor({ sourceId, onList, onSaved, notify }) {
   )
 }
 
+function TemplateDeleteConfirmation({ title, deleting, error, onCancel, onDelete }) {
+  const dialog = useRef(null)
+
+  useEffect(() => {
+    const confirmation = dialog.current
+    confirmation.showModal()
+    return () => confirmation.close()
+  }, [])
+
+  return (
+    <div className="career-library" style={{ display: 'contents' }}>
+      <dialog ref={dialog} aria-labelledby="template-delete-title" onCancel={event => {
+        event.preventDefault()
+        onCancel()
+      }}>
+        <h2 id="template-delete-title">‘{title}’ 템플릿을 삭제할까요?</h2>
+        {error && <p className="template-field-error" role="alert">{error}</p>}
+        <div className="template-actions">
+          <button type="button" disabled={deleting} onClick={onCancel}>취소</button>
+          <button type="button" disabled={deleting} onClick={onDelete}>{deleting ? '삭제 중…' : '삭제'}</button>
+        </div>
+      </dialog>
+    </div>
+  )
+}
+
 export default function App() {
   const [showList, setShowList] = useState(true)
   const [editingId, setEditingId] = useState(null)
@@ -475,6 +501,12 @@ export default function App() {
   const [showTemplateEditor, setShowTemplateEditor] = useState(false)
   const [templateId, setTemplateId] = useState(null)
   const [templateListRevision, setTemplateListRevision] = useState(0)
+  const [templateToDelete, setTemplateToDelete] = useState(null)
+  const [deletingTemplate, setDeletingTemplate] = useState(false)
+  const [templateDeleteError, setTemplateDeleteError] = useState('')
+  const templateDeleteRequest = useRef(false)
+  const templateDeleteFocus = useRef(null)
+  const templateListHeading = useRef(null)
   const templateTrigger = useRef(null)
   const detailTrigger = useRef(null)
   const [toasts, setToasts] = useState([])
@@ -498,6 +530,54 @@ export default function App() {
   useEffect(() => {
     if (templateId === null) templateTrigger.current?.focus()
   }, [templateId])
+
+  useEffect(() => {
+    if (!templateToDelete) {
+      templateDeleteFocus.current?.focus()
+      templateDeleteFocus.current = null
+    }
+  }, [templateToDelete])
+
+  function requestTemplateDeletion(selectedTemplateId, title, trigger) {
+    templateDeleteFocus.current = trigger
+    setTemplateDeleteError('')
+    setTemplateToDelete({ id: selectedTemplateId, title })
+  }
+
+  function cancelTemplateDeletion() {
+    if (!templateDeleteRequest.current) setTemplateToDelete(null)
+  }
+
+  async function deleteTemplate() {
+    if (!templateToDelete || templateDeleteRequest.current) return
+
+    const fallbackMessage = '템플릿을 삭제하지 못했어요. 다시 시도해 주세요.'
+    templateDeleteRequest.current = true
+    setDeletingTemplate(true)
+    setTemplateDeleteError('')
+    try {
+      const response = await fetch(`/api/templates/${templateToDelete.id}`, { method: 'DELETE' })
+      const body = await response.json()
+      if (response.status !== 200 || body?.error !== null || body.response !== null) {
+        setTemplateDeleteError(body?.error_message || fallbackMessage)
+        return
+      }
+
+      if (templateId === templateToDelete.id) {
+        templateTrigger.current = null
+        setTemplateId(null)
+      }
+      templateDeleteFocus.current = templateListHeading.current
+      setTemplateListRevision(revision => revision + 1)
+      setTemplateToDelete(null)
+      notify('success', '템플릿을 삭제했어요.')
+    } catch {
+      setTemplateDeleteError(fallbackMessage)
+    } finally {
+      templateDeleteRequest.current = false
+      setDeletingTemplate(false)
+    }
+  }
 
   function openTemplate(selectedTemplateId, trigger) {
     templateTrigger.current = trigger
@@ -529,7 +609,8 @@ export default function App() {
         <div hidden={detailId !== null || showTemplateEditor || templateId !== null}>
           <SourceList notify={notify} onDetail={openDetail} onEdit={setEditingId} templateEditorOpen={showTemplateEditor}
             onRegister={() => setShowList(false)} onCreateTemplate={() => setShowTemplateEditor(true)}
-            onOpenTemplate={openTemplate} templateListRevision={templateListRevision} />
+            onOpenTemplate={openTemplate} templateListRevision={templateListRevision}
+            onRequestTemplateDelete={requestTemplateDeletion} templateListHeading={templateListHeading} />
         </div>
       )}
       {detailId !== null && (
@@ -538,7 +619,12 @@ export default function App() {
       {showTemplateEditor && <TemplateEditor onBack={() => setShowTemplateEditor(false)} notify={notify} />}
       {templateId !== null && (
         <TemplateEditor key={templateId} templateId={templateId} onBack={() => setTemplateId(null)}
-          onSaved={() => setTemplateListRevision(revision => revision + 1)} notify={notify} />
+          onSaved={() => setTemplateListRevision(revision => revision + 1)} notify={notify}
+          onRequestDelete={requestTemplateDeletion} />
+      )}
+      {templateToDelete && (
+        <TemplateDeleteConfirmation title={templateToDelete.title} deleting={deletingTemplate}
+          error={templateDeleteError} onCancel={cancelTemplateDeletion} onDelete={deleteTemplate} />
       )}
     </>
   )

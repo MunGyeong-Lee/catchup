@@ -56,7 +56,7 @@ test('lists, creates, edits, and reopens templates against the real API', browse
     assert.match(await savedCard.locator('time').getAttribute('datetime'), /Z$/)
     assert.match(await savedCard.locator('time').innerText(), /\d{4}\. \d{1,2}\. \d{1,2}\./)
 
-    const savedButton = savedCard.getByRole('button', { name: title })
+    const savedButton = savedCard.getByRole('button', { name: title, exact: true })
     const detailUrl = new URL(`/api/templates/${templateId}`, browserUrl)
     const detailLoading = page.getByRole('status').getByText('템플릿 상세를 불러오는 중이에요.')
     await page.route(detailUrl.href, async route => {
@@ -188,7 +188,7 @@ test('lists, creates, edits, and reopens templates against the real API', browse
     await tabs('템플릿').click()
     const failGridDetail = route => route.fulfill({ status: 503, json: { error: 'INTERNAL_ERROR' } })
     await page.route(gridUrl.href, failGridDetail)
-    const gridButton = list.getByRole('button', { name: gridTitle })
+    const gridButton = list.getByRole('button', { name: gridTitle, exact: true })
     const failedGridDetail = page.waitForResponse(response => response.url() === gridUrl.href
       && response.status() === 503)
     await gridButton.click()

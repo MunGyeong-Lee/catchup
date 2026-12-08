@@ -30,7 +30,7 @@ function TemplateMetadata({ template, timeZone }) {
   )
 }
 
-export default function TemplateList({ timeZone, onOpenTemplate, revision }) {
+export default function TemplateList({ timeZone, onOpenTemplate, onRequestDelete, revision }) {
   const [pageNumber, setPageNumber] = useState(1)
   const [page, setPage] = useState(null)
   const [retry, setRetry] = useState(0)
@@ -44,6 +44,7 @@ export default function TemplateList({ timeZone, onOpenTemplate, revision }) {
 
         const lastPage = Math.max(1, result.totalPages)
         if (pageNumber > lastPage) {
+          setPage(null)
           setPageNumber(lastPage)
           return
         }
@@ -84,6 +85,14 @@ export default function TemplateList({ timeZone, onOpenTemplate, revision }) {
                   onClick={event => onOpenTemplate(template.template_id, event.currentTarget)}>{template.title}</button>
               </h2>
               <TemplateMetadata template={template} timeZone={timeZone} />
+              <div className="career-card-actions">
+                <button type="button" aria-label={`${template.title} 삭제`} aria-haspopup="dialog" title="삭제"
+                  onClick={event => onRequestDelete(template.template_id, template.title, event.currentTarget)}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" />
+                  </svg>
+                </button>
+              </div>
             </article>
           </li>
         ))}
