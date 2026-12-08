@@ -8,8 +8,7 @@ import lombok.Getter;
 /**
  * 등록 입력 또는 조회 결과의 템플릿 값을 담는다.
  *
- * <p>편집 구조는 문서 유형에 맞는 구조 VO로 보관한다. 엔티티를 읽거나 만들 때
- * JSONB 필드 맵과 편집 구조를 변환한다.
+ * <p>편집 구조는 문서 유형에 맞는 구조 VO로 보관하고, 등록할 때 JSONB 필드 맵으로 변환한다.
  */
 @Getter
 public final class TemplateVo {
@@ -50,26 +49,25 @@ public final class TemplateVo {
      * 조회한 엔티티의 메타데이터와 문서 유형에 맞는 편집 구조를 초기화한다.
      *
      * @param template DB에서 조회한 템플릿 엔티티
+     * @param structure 저장된 문서 유형에 맞게 읽은 편집 구조
      */
-    private TemplateVo(TemplateEntity template) {
+    private TemplateVo(TemplateEntity template, TemplateStructureVo structure) {
         this.templateId = template.getId();
         this.documentType = template.getDocumentType();
         this.title = template.getTitle();
-        this.structure = switch (this.documentType.getLayoutType()) {
-            case GRID -> GridTemplateStructureVo.from(template.getStructure());
-            case PARAGRAPH -> ParagraphTemplateStructureVo.from(template.getStructure());
-        };
+        this.structure = structure;
         this.createdAt = template.getCreatedAt();
     }
 
     /**
-     * 조회한 엔티티에서 상세 응답에 사용할 템플릿 값을 만든다.
+     * 조회한 템플릿의 메타데이터와 복원한 편집 구조로 상세 값을 만든다.
      *
      * @param template 조회한 템플릿
+     * @param structure 복원한 문서 유형별 편집 구조
      * @return 저장된 템플릿 값
      */
-    public static TemplateVo from(TemplateEntity template) {
-        return new TemplateVo(template);
+    public static TemplateVo from(TemplateEntity template, TemplateStructureVo structure) {
+        return new TemplateVo(template, structure);
     }
 
     /**
