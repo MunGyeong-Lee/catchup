@@ -30,7 +30,7 @@ function TemplateMetadata({ template, timeZone }) {
   )
 }
 
-export default function TemplateList({ timeZone, onOpenTemplate }) {
+export default function TemplateList({ timeZone, onOpenTemplate, revision }) {
   const [pageNumber, setPageNumber] = useState(1)
   const [page, setPage] = useState(null)
   const [retry, setRetry] = useState(0)
@@ -48,26 +48,25 @@ export default function TemplateList({ timeZone, onOpenTemplate }) {
           return
         }
         setPage(result)
+        setFailed(false)
       })
       .catch(() => {
         if (!controller.signal.aborted) setFailed(true)
       })
     return () => controller.abort()
-  }, [pageNumber, retry])
+  }, [pageNumber, retry, revision])
 
-  if (failed) {
-    return (
-      <div className="career-empty">
-        <p role="alert">템플릿을 불러오지 못했어요.</p>
-        <button type="button" onClick={() => {
-          setFailed(false)
-          setRetry(previous => previous + 1)
-        }}>목록 다시 불러오기</button>
-      </div>
-    )
-  }
+  const listError = failed && (
+    <div className="career-empty">
+      <p role="alert">템플릿을 불러오지 못했어요.</p>
+      <button type="button" onClick={() => {
+        setFailed(false)
+        setRetry(previous => previous + 1)
+      }}>목록 다시 불러오기</button>
+    </div>
+  )
 
-  if (!page) return <p role="status">템플릿을 불러오는 중이에요.</p>
+  if (!page) return listError || <p role="status">템플릿을 불러오는 중이에요.</p>
 
   if (page.items.length === 0) {
     return <div className="career-empty"><h2>등록된 템플릿이 없어요.</h2></div>
@@ -75,6 +74,7 @@ export default function TemplateList({ timeZone, onOpenTemplate }) {
 
   return (
     <>
+      {listError}
       <ul className="career-card-grid" aria-label="템플릿 목록">
         {page.items.map(template => (
           <li key={template.template_id}>

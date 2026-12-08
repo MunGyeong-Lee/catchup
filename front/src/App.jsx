@@ -474,6 +474,7 @@ export default function App() {
   const [detailId, setDetailId] = useState(null)
   const [showTemplateEditor, setShowTemplateEditor] = useState(false)
   const [templateId, setTemplateId] = useState(null)
+  const [templateListRevision, setTemplateListRevision] = useState(0)
   const templateTrigger = useRef(null)
   const detailTrigger = useRef(null)
   const [toasts, setToasts] = useState([])
@@ -528,7 +529,7 @@ export default function App() {
         <div hidden={detailId !== null || showTemplateEditor || templateId !== null}>
           <SourceList notify={notify} onDetail={openDetail} onEdit={setEditingId} templateEditorOpen={showTemplateEditor}
             onRegister={() => setShowList(false)} onCreateTemplate={() => setShowTemplateEditor(true)}
-            onOpenTemplate={openTemplate} />
+            onOpenTemplate={openTemplate} templateListRevision={templateListRevision} />
         </div>
       )}
       {detailId !== null && (
@@ -536,7 +537,8 @@ export default function App() {
       )}
       {showTemplateEditor && <TemplateEditor onBack={() => setShowTemplateEditor(false)} notify={notify} />}
       {templateId !== null && (
-        <TemplateEditor key={templateId} templateId={templateId} onBack={() => setTemplateId(null)} />
+        <TemplateEditor key={templateId} templateId={templateId} onBack={() => setTemplateId(null)}
+          onSaved={() => setTemplateListRevision(revision => revision + 1)} notify={notify} />
       )}
     </>
   )
