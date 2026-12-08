@@ -81,13 +81,22 @@ public class TemplateServiceImpl implements TemplateService {
         return this.templateRepository.findAll(pageRequest).map(TemplateSummaryVo::from);
     }
 
-    /** {@inheritDoc} */
+    /**
+     * {@inheritDoc}
+     *
+     * <p>저장된 문서 유형을 기준으로 JSONB 필드를 편집 구조 VO로 읽는다.
+     */
     @Override
     @Transactional(readOnly = true)
     public TemplateVo getTemplate(long templateId) {
         TemplateEntity template = this.templateRepository.findById(templateId)
                 .orElseThrow(() -> new ApiException(ErrorCode.TEMPLATE_NOT_FOUND));
-        return TemplateVo.from(template);
+        Map<String, Object> storedStructure = template.getStructure();
+        TemplateStructureVo structure = switch (template.getDocumentType().getLayoutType()) {
+            case GRID -> GridTemplateStructureVo.from(storedStructure);
+            case PARAGRAPH -> ParagraphTemplateStructureVo.from(storedStructure);
+        };
+        return TemplateVo.from(template, structure);
     }
 
     /** {@inheritDoc} */
