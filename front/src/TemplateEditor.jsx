@@ -263,7 +263,7 @@ function TemplateEditorFrame({ onBack, saving, heading, children }) {
   )
 }
 
-function StoredTemplateEditor({ templateId, onBack }) {
+function StoredTemplateEditor({ templateId, onBack, onSaved, notify }) {
   const [result, setResult] = useState(null)
   const [retry, setRetry] = useState(0)
 
@@ -291,7 +291,8 @@ function StoredTemplateEditor({ templateId, onBack }) {
   }, [templateId, retry])
 
   if (result?.draft) {
-    return <TemplateForm templateId={templateId} draft={result.draft} onBack={onBack} />
+    return <TemplateForm templateId={templateId} draft={result.draft} onBack={onBack}
+      onSaved={onSaved} notify={notify} />
   }
   return (
     <TemplateEditorFrame heading="템플릿 상세" onBack={onBack}>
@@ -310,13 +311,13 @@ function StoredTemplateEditor({ templateId, onBack }) {
   )
 }
 
-export default function TemplateEditor({ templateId, onBack, notify }) {
+export default function TemplateEditor({ templateId, onBack, onSaved, notify }) {
   return templateId == null
     ? <TemplateForm onBack={onBack} notify={notify} />
-    : <StoredTemplateEditor templateId={templateId} onBack={onBack} />
+    : <StoredTemplateEditor templateId={templateId} onBack={onBack} onSaved={onSaved} notify={notify} />
 }
 
-function TemplateForm({ templateId, draft, onBack, notify }) {
+function TemplateForm({ templateId, draft, onBack, onSaved, notify }) {
   const editingStoredTemplate = templateId != null
   const storedParagraphMode = isParagraphTemplate(draft?.documentType)
   const [createId] = useState(() => {
@@ -364,7 +365,7 @@ function TemplateForm({ templateId, draft, onBack, notify }) {
 
   async function saveTemplate(event) {
     event.preventDefault()
-    if (editingStoredTemplate || savingRequest.current) return
+    if (savingRequest.current) return
     const { payload, fieldErrors: errors } = buildTemplateRequest(documentType, title, pages)
     setSavedId(null)
     setFieldErrors(errors)
@@ -373,17 +374,29 @@ function TemplateForm({ templateId, draft, onBack, notify }) {
     savingRequest.current = true
     setSaving(true)
     try {
-      const response = await fetch('/api/templates', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      const endpoint = editingStoredTemplate ? `/api/templates/${templateId}` : '/api/templates'
+      const response = await fetch(endpoint, {
+        method: editingStoredTemplate ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
       })
       const body = await response.json()
-      if (!response.ok || body.error !== null || !Number.isSafeInteger(body.response?.template_id)) {
-        setFieldErrors(body.field_errors ?? {})
-        notify('error', body.error_message || '템플릿을 저장하지 못했어요. 다시 시도해 주세요.')
+      const validResponse = editingStoredTemplate
+        ? response.status === 200 && body?.response === null
+        : response.ok && Number.isSafeInteger(body?.response?.template_id)
+      if (!validResponse || body?.error !== null) {
+        setFieldErrors(body?.field_errors ?? {})
+        notify('error', body?.error_message || '템플릿을 저장하지 못했어요. 다시 시도해 주세요.')
         return
       }
-      setSavedId(body.response.template_id)
-      notify('success', '템플릿을 저장했어요.')
+
+      if (editingStoredTemplate) {
+        onSaved()
+        notify('success', '템플릿을 수정했어요.')
+      } else {
+        setSavedId(body.response.template_id)
+        notify('success', '템플릿을 저장했어요.')
+      }
     } catch {
       notify('error', '템플릿을 저장하지 못했어요. 다시 시도해 주세요.')
     } finally {
@@ -399,10 +412,11 @@ function TemplateForm({ templateId, draft, onBack, notify }) {
           <div className="template-basics">
             <div className="field">
               <label htmlFor="template-document-type">문서 유형</label>
-              <select id="template-document-type" value={documentType} onChange={event => {
-                clearResult()
-                setDocumentType(event.target.value)
-              }} aria-invalid={Boolean(fieldErrors.documentType)}
+              <select id="template-document-type" value={documentType} disabled={editingStoredTemplate}
+                onChange={event => {
+                  clearResult()
+                  setDocumentType(event.target.value)
+                }} aria-invalid={Boolean(fieldErrors.documentType)}
               aria-describedby={fieldErrors.documentType ? 'template-type-error' : undefined}>
                 {Object.entries(templateDocumentTypes).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
               </select>
@@ -449,9 +463,7 @@ function TemplateForm({ templateId, draft, onBack, notify }) {
           </div>
           <div className="template-actions template-submit">
             {savedId !== null && <p role="status">저장한 템플릿 번호 {savedId}</p>}
-            {editingStoredTemplate
-              ? <p>기존 템플릿의 변경 사항은 아직 저장할 수 없어요.</p>
-              : <button type="submit">{saving ? '저장 중…' : '템플릿 저장'}</button>}
+            <button type="submit">{saving ? '저장 중…' : '템플릿 저장'}</button>
           </div>
         </fieldset>
       </form>

@@ -87,7 +87,9 @@ function DeleteConfirmation({ source, deleting, onCancel, onDelete }) {
   )
 }
 
-export default function SourceList({ onRegister, onDetail, onEdit, onCreateTemplate, onOpenTemplate, templateEditorOpen, notify }) {
+export default function SourceList({
+  onRegister, onDetail, onEdit, onCreateTemplate, onOpenTemplate, templateEditorOpen, templateListRevision, notify,
+}) {
   const timeZone = localStorage.getItem('catchup.timeZone')
   const [result, setResult] = useState(null)
   const [category, setCategory] = useState('')
@@ -208,7 +210,9 @@ export default function SourceList({ onRegister, onDetail, onEdit, onCreateTempl
               {showTemplates ? '템플릿 생성' : '소스 등록'}
             </button>
           </div>
-          {showTemplates && !templateEditorOpen && <TemplateList timeZone={timeZone} onOpenTemplate={onOpenTemplate} />}
+          {showTemplates && !templateEditorOpen && (
+            <TemplateList timeZone={timeZone} onOpenTemplate={onOpenTemplate} revision={templateListRevision} />
+          )}
           {!showTemplates && <>
             {confirming && <DeleteConfirmation source={confirming} deleting={deleting}
               onCancel={() => setConfirming(null)} onDelete={deleteSource} />}

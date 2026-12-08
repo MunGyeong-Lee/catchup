@@ -8,7 +8,7 @@ const chromiumPath = process.env.CATCHUP_CHROMIUM
 const browserOptions = { skip: !(browserUrl && playwrightModule && chromiumPath)
   && 'Configure the frontend and browser with an empty, disposable Catchup database' }
 
-test('lists, creates, and opens saved templates in the editor', browserOptions, async () => {
+test('lists, creates, edits, and reopens templates against the real API', browserOptions, async () => {
   const { chromium } = createRequire(import.meta.url)(playwrightModule)
   const browser = await chromium.launch({ executablePath: chromiumPath })
   try {
@@ -77,21 +77,10 @@ test('lists, creates, and opens saved templates in the editor', browserOptions, 
       ['1', '2'])
     assert.equal(await heading2.getByRole('listitem').count(), 1)
 
-    const writeRequests = []
-    const trackWrite = request => {
-      if (request.url().startsWith(templatesUrl.href) && ['POST', 'PUT'].includes(request.method())) {
-        writeRequests.push(request.method())
-      }
-    }
-    page.on('request', trackWrite)
-    assert.equal(await editor.getByRole('button', { name: '템플릿 저장', exact: true }).count(), 0)
-    await editor.getByLabel('템플릿 제목').fill('저장하지 않을 제목')
-    await editor.locator('form').evaluate(form => form.requestSubmit())
+    assert.ok(await editor.getByLabel('문서 유형').isDisabled())
     await editor.getByRole('button', { name: '← 템플릿', exact: true }).click()
     await savedButton.waitFor()
     assert.ok(await savedButton.evaluate(button => document.activeElement === button))
-    assert.deepEqual(writeRequests, [])
-    page.off('request', trackWrite)
 
     for (let index = 1; index <= 9; index++) {
       const response = await page.request.post(templatesUrl.href, { data: {
@@ -120,6 +109,59 @@ test('lists, creates, and opens saved templates in the editor', browserOptions, 
     assert.equal(await list.getByRole('listitem').count(), 1)
     assert.equal(await pagination.getByRole('button', { name: '2 페이지', exact: true }).getAttribute('aria-current'), 'page')
     assert.ok(await pagination.getByRole('button', { name: '다음 페이지' }).isDisabled())
+
+    // 문단형을 두 번째 목록 페이지에서 수정하고, 현재 페이지와 카드 포커스를 유지한다.
+    await savedButton.click()
+    await editor.getByLabel('템플릿 제목').waitFor()
+    assert.ok(await editor.getByLabel('문서 유형').isDisabled())
+    const updatedParagraphTitle = '목록에서 확인할 수정된 자기소개서'
+    await editor.getByLabel('템플릿 제목').fill(updatedParagraphTitle)
+    await heading2.getByRole('button', { name: '문단 추가' }).click()
+    const paragraphSubmit = editor.getByRole('button', { name: '템플릿 저장', exact: true })
+    const isParagraphPut = request => request.url() === detailUrl.href && request.method() === 'PUT'
+    const isSaving = editor.getByRole('button', { name: '저장 중…' })
+    const backToTemplates = editor.getByRole('button', { name: '← 템플릿', exact: true })
+    const holdParagraphSave = async route => {
+      if (!isParagraphPut(route.request())) {
+        await route.continue()
+        return
+      }
+      await isSaving.waitFor()
+      assert.ok(await isSaving.isDisabled())
+      assert.ok(await backToTemplates.isDisabled())
+      assert.ok(await editor.getByLabel('템플릿 제목').isDisabled())
+      await route.continue()
+    }
+    await page.route(detailUrl.href, holdParagraphSave)
+    const savedParagraph = page.waitForResponse(response => isParagraphPut(response.request()))
+    await paragraphSubmit.click()
+    const paragraphResponse = await savedParagraph
+    assert.equal(paragraphResponse.status(), 200, await paragraphResponse.text())
+    assert.deepEqual(await paragraphResponse.json(), { error: null, error_message: null, response: null })
+    const paragraphPayload = paragraphResponse.request().postDataJSON()
+    assert.equal(paragraphPayload.document_type, 'COVER_LETTER')
+    assert.equal(paragraphPayload.title, updatedParagraphTitle)
+    assert.deepEqual(paragraphPayload.structure.pages.map(item => item.paragraph_ids), [[1, 2], [1, 2]])
+    await page.unroute(detailUrl.href, holdParagraphSave)
+    await page.getByText('템플릿을 수정했어요.', { exact: true }).waitFor()
+    await backToTemplates.click()
+
+    const updatedParagraphButton = list.getByRole('button', { name: updatedParagraphTitle, exact: true })
+    await updatedParagraphButton.waitFor()
+    assert.equal(await savedButton.count(), 0)
+    assert.equal(await pagination.getByRole('button', { name: '2 페이지', exact: true }).getAttribute('aria-current'), 'page')
+    assert.ok(await updatedParagraphButton.evaluate(button => document.activeElement === button))
+    const reopenedParagraph = page.waitForResponse(response => response.url() === detailUrl.href
+      && response.request().method() === 'GET' && response.status() === 200)
+    await updatedParagraphButton.click()
+    const storedParagraph = (await (await reopenedParagraph).json()).response
+    assert.equal(storedParagraph.template_id, templateId)
+    assert.equal(storedParagraph.title, updatedParagraphTitle)
+    assert.deepEqual(storedParagraph.structure, paragraphPayload.structure)
+    await editor.getByLabel('템플릿 제목').waitFor()
+    assert.equal(await editor.getByLabel('템플릿 제목').inputValue(), updatedParagraphTitle)
+    assert.equal(await heading2.getByRole('listitem').count(), 2)
+    await backToTemplates.click()
 
     await pagination.getByRole('button', { name: '이전 페이지' }).click()
     await list.getByRole('button', { name: '페이지 검증 템플릿 9', exact: true }).waitFor()
@@ -174,14 +216,74 @@ test('lists, creates, and opens saved templates in the editor', browserOptions, 
     await firstGridPage.getByRole('button', { name: '첫 빈 칸에 블록 추가' }).click()
     assert.deepEqual(await firstGridPage.locator('[data-block-id]').evaluateAll(blocks => blocks.map(block => block.dataset.blockId)),
       ['4', '5', '7'])
-    await editor.getByRole('button', { name: '← 템플릿', exact: true }).click()
+    // 실패한 그리드형 저장은 편집 내용을 유지하고 같은 입력으로 다시 저장할 수 있다.
+    assert.ok(await editor.getByLabel('문서 유형').isDisabled())
+    const updatedGridTitle = '다시 열어 확인할 수정된 그리드형'
+    await editor.getByLabel('템플릿 제목').fill(updatedGridTitle)
+    await firstGridPage.getByLabel('블록 제목').first().fill('수정된 경력')
+    await secondGridPage.getByLabel('용지 방향').selectOption('LANDSCAPE')
+    const gridSubmit = editor.getByRole('button', { name: '템플릿 저장', exact: true })
+    const isGridPut = request => request.url() === gridUrl.href && request.method() === 'PUT'
+    const failGridSave = route => isGridPut(route.request()) ? route.fulfill({
+      status: 400,
+      json: {
+        error: 'VALIDATION_FAILED',
+        error_message: '템플릿 수정 내용을 다시 확인해 주세요.',
+        response: null,
+        field_errors: { title: '테스트 제목 확인 오류' },
+      },
+    }) : route.continue()
+    await page.route(gridUrl.href, failGridSave)
+    const failedGridSave = page.waitForResponse(response => isGridPut(response.request()) && response.status() === 400)
+    await gridSubmit.click()
+    const failedGridResponse = await failedGridSave
+    assert.equal(failedGridResponse.status(), 400)
+    await editor.getByRole('alert').filter({ hasText: '테스트 제목 확인 오류' }).waitFor()
+    await page.getByText('템플릿 수정 내용을 다시 확인해 주세요.', { exact: true }).waitFor()
+    assert.equal(await editor.getByLabel('템플릿 제목').inputValue(), updatedGridTitle)
+    assert.equal(await firstGridPage.getByLabel('블록 제목').first().inputValue(), '수정된 경력')
+    assert.equal(await secondGridPage.getByLabel('용지 방향').inputValue(), 'LANDSCAPE')
+    assert.equal(await firstGridPage.getByLabel('블록 제목').count(), 3)
+    const unchanged = await page.request.get(gridUrl.href)
+    assert.equal(unchanged.status(), 200)
+    const unchangedGrid = (await unchanged.json()).response
+    assert.equal(unchangedGrid.title, gridTitle)
+    assert.equal(unchangedGrid.structure.pages[0].blocks.length, 2)
+    assert.equal(unchangedGrid.structure.pages[1].orientation, 'PORTRAIT')
+    await page.unroute(gridUrl.href, failGridSave)
+
+    const savedGrid = page.waitForResponse(response => isGridPut(response.request()))
+    await gridSubmit.click()
+    const gridResponse = await savedGrid
+    assert.equal(gridResponse.status(), 200, await gridResponse.text())
+    assert.deepEqual(await gridResponse.json(), { error: null, error_message: null, response: null })
+    const gridPayload = gridResponse.request().postDataJSON()
+    assert.deepEqual(gridPayload, failedGridResponse.request().postDataJSON())
+    assert.equal(gridPayload.document_type, 'PORTFOLIO')
+    assert.deepEqual(gridPayload.structure.pages[0].blocks.map(block => block.id), [4, 5, 7])
+    await backToTemplates.click()
+    const updatedGridButton = list.getByRole('button', { name: updatedGridTitle, exact: true })
+    await updatedGridButton.waitFor()
+    assert.equal(await gridButton.count(), 0)
+    const reopenedGrid = page.waitForResponse(response => response.url() === gridUrl.href
+      && response.request().method() === 'GET' && response.status() === 200)
+    await updatedGridButton.click()
+    const storedGrid = (await (await reopenedGrid).json()).response
+    assert.equal(storedGrid.template_id, gridId)
+    assert.equal(storedGrid.title, updatedGridTitle)
+    assert.deepEqual(storedGrid.structure, gridPayload.structure)
+    await editor.getByLabel('템플릿 제목').waitFor()
+    assert.equal(await editor.getByLabel('템플릿 제목').inputValue(), updatedGridTitle)
+    assert.equal(await firstGridPage.getByLabel('블록 제목').first().inputValue(), '수정된 경력')
+    assert.equal(await secondGridPage.getByLabel('용지 방향').inputValue(), 'LANDSCAPE')
+    await backToTemplates.click()
 
     const missingUrl = new URL('/api/templates/2147483647', browserUrl)
     const missingDetail = page.waitForResponse(response => [gridUrl.href, missingUrl.href].includes(response.url())
       && response.status() === 404)
     const openMissingTemplate = route => route.continue({ url: missingUrl.href })
     await page.route(gridUrl.href, openMissingTemplate)
-    await gridButton.click()
+    await updatedGridButton.click()
     await missingDetail
     await editor.getByRole('alert').filter({ hasText: '템플릿을 찾을 수 없어요.' }).waitFor()
     await page.unroute(gridUrl.href, openMissingTemplate)
@@ -191,7 +293,6 @@ test('lists, creates, and opens saved templates in the editor', browserOptions, 
     assert.equal(await page.getByLabel('템플릿 제목').inputValue(), '')
     assert.equal(await page.getByLabel('문서 유형').inputValue(), 'RESUME')
     assert.ok(await page.getByRole('button', { name: '템플릿 저장', exact: true }).isEnabled())
-
   } finally {
     await browser.close()
   }
