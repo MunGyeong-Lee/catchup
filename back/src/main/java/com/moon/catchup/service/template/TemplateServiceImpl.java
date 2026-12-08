@@ -48,7 +48,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 템플릿 등록과 수정, 목록·상세 조회를 처리한다. */
+/** 템플릿 등록, 수정, 삭제와 목록·상세 조회를 처리한다. */
 @Service
 @RequiredArgsConstructor
 public class TemplateServiceImpl implements TemplateService {
@@ -148,6 +148,15 @@ public class TemplateServiceImpl implements TemplateService {
 
         template.updateTemplate(title, structure);
         return template.getId();
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public void deleteTemplate(long templateId) {
+        if (this.templateRepository.deleteTemplate(templateId) == 0) {
+            throw new ApiException(ErrorCode.TEMPLATE_NOT_FOUND);
+        }
     }
 
     /**

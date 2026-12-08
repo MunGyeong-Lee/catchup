@@ -12,7 +12,7 @@ import com.moon.catchup.domain.template.TemplateUpdateVo;
 import com.moon.catchup.domain.template.TemplateVo;
 import org.springframework.data.domain.Page;
 
-/** 문서 유형에 맞는 템플릿의 등록, 수정과 조회를 제공한다. */
+/** 문서 유형에 맞는 템플릿의 등록, 조회, 수정과 삭제를 제공한다. */
 public interface TemplateService {
 
     /**
@@ -58,6 +58,15 @@ public interface TemplateService {
      * 블록 목록에 null 요소가 있으면 {@link ErrorCode#INVALID_REQUEST}
      */
     public long updateTemplate(long templateId, TemplateUpdateVo updateVo);
+
+    /**
+     * 식별자로 저장된 템플릿을 삭제한다.
+     *
+     * @param templateId 삭제할 템플릿 식별자
+     * @throws ApiException 삭제할 대상이 없거나 이미 삭제되어
+     * {@link ErrorCode#TEMPLATE_NOT_FOUND}를 반환하는 경우
+     */
+    public void deleteTemplate(long templateId);
 
     /**
      * 요청의 편집 구조를 읽고 그리드형 템플릿을 등록한다.
