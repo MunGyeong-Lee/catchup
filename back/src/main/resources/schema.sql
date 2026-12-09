@@ -42,3 +42,17 @@ CREATE TABLE IF NOT EXISTS templates (
     structure jsonb NOT NULL CHECK (jsonb_typeof(structure) = 'object'),
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS guids (
+    guid_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    guid_type text NOT NULL CHECK (
+        guid_type IN ('RESUME', 'CAREER_DESCRIPTION', 'PORTFOLIO', 'COVER_LETTER')
+    ),
+    template_id bigint NOT NULL,
+    title text NOT NULL,
+    status text NOT NULL,
+    structure_version integer NOT NULL CHECK (structure_version > 0),
+    content jsonb NOT NULL CHECK (jsonb_typeof(content) = 'object'),
+    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
