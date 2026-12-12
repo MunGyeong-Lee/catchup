@@ -1,0 +1,88 @@
+package com.moon.catchup.controller.guid.dto;
+
+import java.time.Instant;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.moon.catchup.domain.guid.CoverLetterGuidContentVo;
+import com.moon.catchup.domain.guid.GridGuidContentVo;
+import com.moon.catchup.domain.guid.GuidEntity.GuidStatus;
+import com.moon.catchup.domain.guid.GuidType;
+import com.moon.catchup.domain.guid.GuidVo;
+import io.swagger.v3.oas.annotations.media.DiscriminatorMapping;
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Getter;
+
+/** 가이드 상세 조회의 공통 필드를 전달한다. */
+@Getter
+@Schema(description = "가이드 유형별 상세 조회 응답", discriminatorProperty = "guid_type",
+        oneOf = {GridGuidDetailsResponse.class, CoverLetterGuidDetailsResponse.class},
+        discriminatorMapping = {
+                @DiscriminatorMapping(value = "RESUME", schema = GridGuidDetailsResponse.class),
+                @DiscriminatorMapping(value = "CAREER_DESCRIPTION", schema = GridGuidDetailsResponse.class),
+                @DiscriminatorMapping(value = "PORTFOLIO", schema = GridGuidDetailsResponse.class),
+                @DiscriminatorMapping(value = "COVER_LETTER", schema = CoverLetterGuidDetailsResponse.class)
+        })
+public abstract sealed class GuidDetailsResponse permits GridGuidDetailsResponse, CoverLetterGuidDetailsResponse {
+    /** 가이드 식별자 */
+    @JsonProperty("guid_id")
+    @Schema(description = "가이드 식별자", requiredMode = Schema.RequiredMode.REQUIRED)
+    private final long guidId;
+
+    /** 가이드 유형 */
+    @JsonProperty("guid_type")
+    @Schema(description = "가이드 유형", requiredMode = Schema.RequiredMode.REQUIRED)
+    private final GuidType guidType;
+
+    /** 등록 시 선택한 원본 템플릿 식별자 */
+    @JsonProperty("template_id")
+    @Schema(description = "등록 시 선택한 원본 템플릿 식별자", requiredMode = Schema.RequiredMode.REQUIRED)
+    private final long templateId;
+
+    /** 가이드 제목 */
+    @Schema(description = "가이드 제목", requiredMode = Schema.RequiredMode.REQUIRED)
+    private final String title;
+
+    /** 저장된 가이드 상태 */
+    @Schema(description = "저장된 가이드 상태", requiredMode = Schema.RequiredMode.REQUIRED)
+    private final GuidStatus status;
+
+    /** 가이드 등록 시각 */
+    @JsonProperty("created_at")
+    @Schema(description = "등록 시각 (UTC ISO 8601)", type = "string", format = "date-time",
+            requiredMode = Schema.RequiredMode.REQUIRED)
+    private final Instant createdAt;
+
+    /** 가이드 최종 수정 시각 */
+    @JsonProperty("updated_at")
+    @Schema(description = "최종 수정 시각 (UTC ISO 8601)", type = "string", format = "date-time",
+            requiredMode = Schema.RequiredMode.REQUIRED)
+    private final Instant updatedAt;
+
+    /**
+     * 저장된 가이드의 공통 필드를 초기화한다.
+     *
+     * @param guid 조회한 가이드
+     */
+    protected GuidDetailsResponse(GuidVo guid) {
+        this.guidId = guid.getGuidId();
+        this.guidType = guid.getGuidType();
+        this.templateId = guid.getTemplateId();
+        this.title = guid.getTitle();
+        this.status = guid.getStatus();
+        this.createdAt = guid.getCreatedAt();
+        this.updatedAt = guid.getUpdatedAt();
+    }
+
+    /**
+     * 저장된 콘텐츠의 레이아웃에 맞는 상세 응답을 만든다.
+     *
+     * @param guid 메타데이터와 복원된 콘텐츠를 담은 조회용 가이드
+     * @return 레이아웃별 가이드 상세 응답
+     */
+    public static GuidDetailsResponse from(GuidVo guid) {
+        return switch (guid.getContent()) {
+            case GridGuidContentVo content -> GridGuidDetailsResponse.from(guid, content);
+            case CoverLetterGuidContentVo content -> CoverLetterGuidDetailsResponse.from(guid, content);
+        };
+    }
+}
