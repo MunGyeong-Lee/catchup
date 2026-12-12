@@ -105,7 +105,7 @@ public class GuidUpdateTest {
             "[{\"paragraph_id\":8,\"guidelines\":\"\"}]"})
     public void rejectsInvalidParagraphs(String paragraphListJson) {
         Map<String, Object> structure = Map.of("pages", List.of(Map.of("headingId", 1, "paragraphIds", List.of(5))));
-        GuidEntity guid = new GuidEntity(GuidType.COVER_LETTER, 7L, "기존 제목", Map.of(
+        GuidEntity guid = new GuidEntity(GuidType.COVER_LETTER, "기존 제목", Map.of(
                 "templateStructure", structure,
                 "pages", List.of(Map.of("pageNumber", 1, "paragraphs",
                         List.of(Map.of("paragraphId", 5, "guidelines", ""))))));
@@ -146,7 +146,7 @@ public class GuidUpdateTest {
      * @return 저장된 그리드 가이드
      */
     private GuidEntity prepareStoredGridGuide() {
-        GuidEntity guid = new GuidEntity(GuidType.RESUME, 7L, "기존 제목", Map.of(
+        GuidEntity guid = new GuidEntity(GuidType.RESUME, "기존 제목", Map.of(
                 "templateStructure", GRID_STRUCTURE,
                 "pages", List.of(Map.of("pageNumber", 1, "blocks", List.of(Map.of("blockId", 3))))));
         when(this.guidRepository.findById(GUID_ID)).thenReturn(Optional.of(guid));
