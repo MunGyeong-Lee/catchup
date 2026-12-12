@@ -55,7 +55,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 가이드 등록과 수정 요청을 검증해 저장하고 목록과 상세 내용을 조회한다.
+ * 가이드 등록과 수정 요청을 검증해 저장하고 가이드 조회와 삭제를 처리한다.
  *
  * <p>페이지와 작성 위치의 식별자를 각각 검증하며, 템플릿 순서대로 복사본과 작성 설정을 한 트랜잭션에 저장한다.
  */
@@ -141,6 +141,15 @@ public class GuidServiceImpl implements GuidService {
         }
 
         guid.update(update.getTitle(), updatedFields);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public void delete(long guidId) {
+        if (this.guidRepository.deleteGuide(guidId) == 0) {
+            throw new ApiException(ErrorCode.GUID_NOT_FOUND);
+        }
     }
 
     /**
