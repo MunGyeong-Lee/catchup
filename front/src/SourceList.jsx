@@ -4,23 +4,10 @@ import ListPagination from './ListPagination.jsx'
 import TemplateList from './TemplateList.jsx'
 import { formatSourceCreatedAt, formatSourceDate, formatSourceMonth } from './sourceDates.js'
 import { sourceTypeLabels } from './sourceTypeLabels.js'
+import { fetchSourcePage } from './careerRequests.js'
 import './SourceList.css'
 
-const SOURCE_PAGE_SIZE = 9
-
 const historyNames = { WORK: '근무', STUDY: '학업', TRAINING: '교육', OTHER: '기타' }
-
-async function fetchSourcePage(pageNumber, sourceType, signal) {
-  const query = new URLSearchParams({ page_number: pageNumber, page_size: SOURCE_PAGE_SIZE })
-  if (sourceType) query.set('sourceType', sourceType)
-  const response = await fetch(`/api/sources?${query}`, {
-    signal, cache: 'no-store',
-  })
-  if (!response.ok) throw new Error('Source list failed')
-  const payload = await response.json()
-  if (payload.error !== null || !Array.isArray(payload.response?.items)) throw new Error('Invalid list response')
-  return payload.response
-}
 
 function SourceCard({ source, timeZone, pending, onDetail, onEdit, onDelete }) {
   return (
@@ -88,7 +75,7 @@ function DeleteConfirmation({ source, deleting, onCancel, onDelete }) {
 }
 
 export default function SourceList({
-  onRegister, onDetail, onEdit, onCreateTemplate, onOpenTemplate, onRequestTemplateDelete,
+  onRegister, onDetail, onEdit, onCreateTemplate, onOpenTemplate, onRequestTemplateDelete, onCreateGuide,
   templateEditorOpen, templateListRevision, templateListHeading, notify,
 }) {
   const timeZone = localStorage.getItem('catchup.timeZone')
@@ -201,6 +188,10 @@ export default function SourceList({
               setCategoriesOpen(false)
             }}>
             템플릿
+          </button>
+          <button className="career-category-toggle" type="button"
+            onClick={event => onCreateGuide(event.currentTarget)}>
+            가이드 만들기
           </button>
         </nav>
         <main className="career-library-content">
