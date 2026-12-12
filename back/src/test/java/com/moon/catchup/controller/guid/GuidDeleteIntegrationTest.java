@@ -8,6 +8,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -54,13 +56,16 @@ public class GuidDeleteIntegrationTest {
                 RETURNING source_id
                 """, Long.class);
         UUID attachmentId = UUID.randomUUID();
+        List<Long> guidIdList = new ArrayList<>();
         try {
             this.jdbcTemplate.update("""
                     INSERT INTO attachments (attachment_id, source_id, original_name, content_type, size_bytes, object_key)
                     VALUES (?, ?, 'source.pdf', 'application/pdf', 12, ?)
                     """, attachmentId, sourceId, "test/" + attachmentId);
             long targetId = this.insertGuide(templateId, sourceId, "삭제할 가이드");
+            guidIdList.add(targetId);
             long keptId = this.insertGuide(templateId, sourceId, "보존할 가이드");
+            guidIdList.add(keptId);
             String targetPath = DOCUMENT_PATH + "/" + targetId;
             String keptPath = DOCUMENT_PATH + "/" + keptId;
             JsonNode keptDetail = this.read(this.request(keptPath).GET().build(), 200);
@@ -86,7 +91,9 @@ public class GuidDeleteIntegrationTest {
             assertThat(this.jdbcTemplate.queryForObject("SELECT source_id FROM attachments WHERE attachment_id = ?",
                     Long.class, attachmentId)).isEqualTo(sourceId);
         } finally {
-            this.jdbcTemplate.update("DELETE FROM guids WHERE template_id = ?", templateId);
+            for (long guidId : guidIdList) {
+                this.jdbcTemplate.update("DELETE FROM guids WHERE guid_id = ?", guidId);
+            }
             this.jdbcTemplate.update("DELETE FROM attachments WHERE attachment_id = ?", attachmentId);
             this.jdbcTemplate.update("DELETE FROM sources WHERE source_id = ?", sourceId);
             this.jdbcTemplate.update("DELETE FROM templates WHERE template_id = ?", templateId);

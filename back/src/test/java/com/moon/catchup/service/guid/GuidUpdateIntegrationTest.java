@@ -86,7 +86,6 @@ public class GuidUpdateIntegrationTest {
         GuidEntity guid = this.reload(guidId);
         JsonNode content = this.jsonMapper.valueToTree(guid.getContent());
         assertThat(guid.getTitle()).isEqualTo("새 그리드 제목");
-        assertThat(guid.getTemplateId()).isEqualTo(templateId);
         assertThat(guid.getCreatedAt()).isEqualTo(Instant.parse("2026-01-01T00:00:00Z"));
         assertThat(guid.getUpdatedAt()).isAfter(PREVIOUS_UPDATE);
         assertThat(content.path("templateStructure")).isEqualTo(before.path("templateStructure"));
@@ -187,7 +186,6 @@ public class GuidUpdateIntegrationTest {
         GuidEntity guid = this.reload(guidId);
         JsonNode content = this.jsonMapper.valueToTree(guid.getContent());
         assertThat(guid.getTitle()).isEqualTo("수정한 제목");
-        assertThat(guid.getTemplateId()).isEqualTo(templateId);
         assertThat(guid.getUpdatedAt()).isAfter(PREVIOUS_UPDATE);
         assertThat(content.path("templateStructure")).isEqualTo(this.jsonMapper.readTree(COVER_STRUCTURE));
         assertThat(content.at("/pages/0/paragraphs/0/guidelines").asString()).isEqualTo("수정한 지침");
