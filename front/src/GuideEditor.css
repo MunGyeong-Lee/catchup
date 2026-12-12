@@ -1,0 +1,243 @@
+.guid-main {
+  width: min(1180px, calc(100% - 2rem));
+  margin-inline: auto;
+  padding: 1.5rem 0 3rem;
+  color: #18251e;
+}
+
+.guid-header h1 {
+  margin: 0.7rem 0 1.25rem;
+  font-size: clamp(1.6rem, 4vw, 2.1rem);
+}
+
+.guid-template-fields,
+.guid-draft-fields,
+.guid-settings-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.guid-template-fields {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) minmax(12rem, 2fr);
+  gap: 1rem;
+}
+
+.guid-draft {
+  margin-top: 1rem;
+}
+
+.guid-field {
+  display: grid;
+  gap: 0.45rem;
+  font-weight: 600;
+}
+
+.guid-field input,
+.guid-field select,
+.guid-field textarea {
+  width: 100%;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid #b9c8bf;
+  border-radius: 0.45rem;
+  color: inherit;
+  background: #fff;
+  font: inherit;
+  font-weight: 400;
+}
+
+.guid-field textarea {
+  resize: vertical;
+}
+
+.guid-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(22rem, 1fr);
+  align-items: start;
+  gap: clamp(1rem, 4vw, 3rem);
+  margin-top: 1.4rem;
+}
+
+.guid-preview {
+  display: grid;
+  justify-items: center;
+  gap: 0.8rem;
+  padding: clamp(0.75rem, 2vw, 1.4rem);
+  border-radius: 0.85rem;
+  background: #edf2ee;
+}
+
+.guid-paper {
+  display: grid;
+  width: min(100%, 25rem);
+  padding: clamp(0.8rem, 3vw, 1.6rem);
+  gap: 0.4rem;
+  aspect-ratio: 210 / 297;
+  background: #fff;
+  border: 1px solid #d1dcd4;
+  box-shadow: 0 3px 8px #18251e14;
+}
+
+.guid-paper-wide {
+  width: 100%;
+  aspect-ratio: 297 / 210;
+}
+
+.guid-grid-paper {
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 0;
+}
+
+.guid-paper button {
+  min-width: 0;
+  padding: 0.35rem;
+  overflow-wrap: anywhere;
+  border: 1px solid #b9c8bf;
+  border-radius: 0.35rem;
+  background: #edf2ee;
+  color: #263e2e;
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.guid-paper button[aria-pressed="true"] {
+  border-color: #2a7146;
+  background: #d1ebd9;
+  font-weight: 700;
+}
+
+.guid-settings {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  padding: clamp(1rem, 3vw, 1.4rem);
+  border: 1px solid #d1dcd4;
+  border-radius: 0.85rem;
+  background: #fff;
+}
+
+.guid-settings h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.guid-settings-group {
+  display: grid;
+  gap: 0.65rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid #d1dcd4;
+}
+
+.guid-settings-group legend {
+  padding-right: 0.5rem;
+  font-weight: 700;
+}
+
+.guid-picker {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.guid-picker p,
+.guid-error p {
+  margin: 0;
+}
+
+.guid-source-list,
+.guid-selected {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guid-source-list {
+  max-height: 13rem;
+  overflow: auto;
+}
+
+.guid-source-list li,
+.guid-selected li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.3rem 0.45rem;
+  border-radius: 0.35rem;
+  background: #f1f5f2;
+}
+
+.guid-selected {
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+}
+
+.guid-source-detail {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.guid-source-detail small {
+  display: block;
+  color: #53685a;
+}
+
+.guid-source-preview {
+  width: min(90vw, 48rem);
+  max-height: 85vh;
+  padding: 0;
+  overflow: auto;
+}
+
+.guid-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 1rem;
+}
+
+.guid-save {
+  padding: 0.6rem 1.2rem;
+  border: 1px solid #27653d;
+  border-radius: 0.45rem;
+  color: #fff;
+  background: #27653d;
+  font: inherit;
+  font-weight: 700;
+}
+
+.guid-main button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.guid-error,
+.guid-success {
+  margin: 1rem 0 0;
+  padding: 0.75rem;
+  border-radius: 0.4rem;
+}
+
+.guid-error {
+  color: #821c21;
+  background: #fbe7e8;
+}
+
+.guid-success {
+  color: #245638;
+  background: #e5f4e9;
+}
+
+@media (max-width: 760px) {
+  .guid-template-fields,
+  .guid-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.guid-grid-paper button {
+  overflow: hidden;
+  padding-block: 0;
+}

@@ -1,0 +1,402 @@
+import { useEffect, useRef, useState } from 'react'
+import CareerLibraryHeader from './CareerLibraryHeader.jsx'
+import ListPagination from './ListPagination.jsx'
+import SourceDetail from './SourceDetail.jsx'
+import { buildGuideRequest, fetchSourcePage } from './careerRequests.js'
+import { sourceTypeLabels } from './sourceTypeLabels.js'
+import { isParagraphTemplate, restoreTemplateDraft, templateDocumentTypes } from './templateDraft.js'
+import './GuideEditor.css'
+
+async function fetchData(url, signal) {
+  const response = await fetch(url, { signal, cache: 'no-store' })
+  const body = await response.json()
+  if (!response.ok || body.error !== null || !body.response) {
+    throw new Error(body.error_message || '요청을 처리하지 못했어요.')
+  }
+  return body.response
+}
+
+async function fetchTemplateList(signal) {
+  const pageUrl = pageNumber => `/api/templates?page_number=${pageNumber}&page_size=100`
+  const first = await fetchData(pageUrl(1), signal)
+  const templates = [...first.items]
+  for (let pageNumber = 2; pageNumber <= first.totalPages; pageNumber += 1) {
+    const page = await fetchData(pageUrl(pageNumber), signal)
+    templates.push(...page.items)
+  }
+  return templates
+}
+
+function useLoad(loader, key) {
+  const [attempt, setAttempt] = useState(0)
+  const [result, setResult] = useState(null)
+  useEffect(() => {
+    if (key === null) return
+    const controller = new AbortController()
+    loader(key, controller.signal)
+      .then(data => {
+        if (!controller.signal.aborted) setResult({ key, attempt, data })
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) setResult({ key, attempt, error: error.message })
+      })
+    return () => controller.abort()
+  }, [key, loader, attempt])
+  return [result?.key === key && result.attempt === attempt ? result : null, () => setAttempt(value => value + 1)]
+}
+
+const minimumPreviewRowCount = 16
+
+const loadTemplates = (_, signal) => fetchTemplateList(signal)
+const loadTemplate = async (templateId, signal) => {
+  const template = await fetchData(`/api/templates/${templateId}`, signal)
+  if (template.template_id !== templateId) throw new Error('선택한 템플릿을 확인할 수 없어요.')
+  const draft = restoreTemplateDraft(template)
+  const isParagraph = isParagraphTemplate(draft.documentType)
+  if (!draft.pages.length || draft.pages.some(page => !(isParagraph ? page.paragraphs.length : page.blocks.length))) {
+    throw new Error('템플릿에 작성할 페이지와 블록 또는 문단이 없어요.')
+  }
+  return draft
+}
+
+function SourcePreview({ source, sourceTypes, onClose }) {
+  const dialog = useRef(null)
+  useEffect(() => {
+    const preview = dialog.current
+    preview.showModal()
+    return () => preview.close()
+  }, [])
+  return (
+    <dialog ref={dialog} className="guid-source-preview" aria-label={`${source.name} 소스 상세`}
+      onCancel={event => { event.preventDefault(); onClose() }}>
+      <SourceDetail sourceId={source.sourceId} sourceTypes={sourceTypes} onList={onClose} />
+    </dialog>
+  )
+}
+
+function SourcePicker({ mode, sourceTypes, selected, onSelect }) {
+  const styleMode = mode === 'writing'
+  const [category, setCategory] = useState(styleMode ? 'WRITING_STYLE' : '')
+  const [pageNumber, setPageNumber] = useState(1)
+  const [preview, setPreview] = useState(null)
+  const [result, retry] = useLoad(loadSources, `${category}:${pageNumber}`)
+  const page = result?.data
+  const selectedIds = selected.map(source => source.sourceId)
+
+  return (
+    <div className="guid-picker">
+      {selected.length > 0 && (
+        <ul className="guid-selected" aria-label="선택한 소스">
+          {selected.map(source => (
+            <li key={source.sourceId}>
+              <span>{source.name}</span>
+              <button type="button" onClick={() => onSelect(source)} aria-label={`${source.name} 해제`}>×</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!styleMode && (
+        <label className="guid-field">소스 유형
+          <select value={category} onChange={event => { setCategory(event.target.value); setPageNumber(1) }}>
+            <option value="">전체</option>
+            {Object.entries(sourceTypeLabels).map(([type, label]) => <option value={type} key={type}>{label}</option>)}
+          </select>
+        </label>
+      )}
+      {!result && <p role="status">소스를 불러오는 중이에요.</p>}
+      {result?.error && (
+        <p role="alert">소스를 불러오지 못했어요. <button type="button" onClick={retry}>다시 시도</button></p>
+      )}
+      {page && (
+        page.items.length === 0 ? <p>선택할 소스가 없어요.</p> : (
+          <ul className="guid-source-list" aria-label="등록 소스">
+            {page.items.map(source => {
+              const active = selectedIds.includes(source.sourceId)
+              return (
+                <li key={source.sourceId}>
+                  <button className="guid-source-detail" type="button" onClick={() => setPreview(source)}
+                    aria-label={`${source.name} 상세 보기`}>
+                    {source.name}<small>{sourceTypeLabels[source.sourceType]}</small>
+                  </button>
+                  <button type="button" aria-pressed={active} aria-label={`${source.name} ${active ? '해제' : '선택'}`}
+                    onClick={() => onSelect(source)}>{active ? '해제' : '선택'}</button>
+                </li>
+              )
+            })}
+          </ul>
+        )
+      )}
+      {page?.totalPages > 1 && <ListPagination label="등록 소스 페이지" pageNumber={pageNumber}
+        totalPages={page.totalPages} onChange={setPageNumber} />}
+      {preview && <SourcePreview source={preview} sourceTypes={sourceTypes} onClose={() => setPreview(null)} />}
+    </div>
+  )
+}
+
+function loadSources(key, signal) {
+  const [category, page] = key.split(':')
+  return fetchSourcePage(Number(page), category, signal)
+}
+
+function TextArea({ label, value, onChange }) {
+  return (
+    <label className="guid-field">{label}
+      <textarea value={value ?? ''} rows={3} onChange={event => onChange(event.target.value)} />
+    </label>
+  )
+}
+
+function MaterialsSettings({ settings, update, sourceTypes }) {
+  const materialList = settings.materialList ?? []
+  function toggleSource(source) {
+    const selected = materialList.some(item => item.sourceId === source.sourceId)
+    update({ materialList: selected
+      ? materialList.filter(item => item.sourceId !== source.sourceId)
+      : [...materialList, source] })
+  }
+
+  return (
+    <fieldset className="guid-settings-group">
+      <legend>소재</legend>
+      <SourcePicker mode="materials" sourceTypes={sourceTypes} selected={materialList} onSelect={toggleSource} />
+      <TextArea label="직접 입력 소재" value={settings.directMaterial} onChange={directMaterial => update({ directMaterial })} />
+    </fieldset>
+  )
+}
+
+function GridSettings({ settings, update, sourceTypes }) {
+  return (
+    <>
+      <MaterialsSettings settings={settings} update={update} sourceTypes={sourceTypes} />
+      <fieldset className="guid-settings-group">
+        <legend>문체 및 어투</legend>
+        <SourcePicker mode="writing" sourceTypes={sourceTypes}
+          selected={settings.styleSource ? [settings.styleSource] : []}
+          onSelect={source => update({ styleSource: settings.styleSource?.sourceId === source.sourceId ? null : source })} />
+        <TextArea label="직접 입력 문체" value={settings.directStyle} onChange={directStyle => update({ directStyle })} />
+      </fieldset>
+      <TextArea label="작성 예시" value={settings.example} onChange={example => update({ example })} />
+    </>
+  )
+}
+
+function blockName(block) {
+  return block.title || (block.type === 'IMAGE_PLACEHOLDER' ? '이미지 자리' : `블록 ${block.id}`)
+}
+
+function TemplatePreview({ page, paragraphMode, activeId, onSelect }) {
+  if (paragraphMode) {
+    return (
+      <div className="guid-paper guid-paragraph-paper">
+        <button type="button" aria-pressed={activeId === null} onClick={() => onSelect(null)}>문항</button>
+        {page.paragraphs.map((id, index) => (
+          <button key={id} type="button" aria-pressed={activeId === id} onClick={() => onSelect(id)}>
+            문단 {index + 1}
+          </button>
+        ))}
+      </div>
+    )
+  }
+
+  // Use one weighted track per block boundary so large row numbers need no empty DOM rows.
+  const rowBoundaryList = [...new Set([1, minimumPreviewRowCount + 1, ...page.blocks.flatMap(({ placement }) => [
+    placement.row, placement.row + (placement.rowSpan ?? 1),
+  ])])].sort((first, second) => first - second)
+  const rowTrackList = rowBoundaryList.slice(1)
+    .map((boundary, index) => `minmax(0, ${boundary - rowBoundaryList[index]}fr)`)
+  const rowLine = row => rowBoundaryList.indexOf(row) + 1
+  return (
+    <div className={`guid-paper guid-grid-paper${page.orientation === 'LANDSCAPE' ? ' guid-paper-wide' : ''}`}
+      style={{ gridTemplateRows: rowTrackList.join(' ') }}>
+      {page.blocks.map(block => {
+        const { row, rowSpan = 1, column, columnSpan } = block.placement
+        return (
+          <button key={block.id} type="button" aria-pressed={activeId === block.id} onClick={() => onSelect(block.id)}
+            style={{ gridRow: `${rowLine(row)} / ${rowLine(row + rowSpan)}`, gridColumn: `${column} / span ${columnSpan}` }}>
+            {blockName(block)}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function GuideDraft({ templateId, template, sourceTypes, onBusy, onSaved }) {
+  const [title, setTitle] = useState(template.title)
+  const [pageNumber, setPageNumber] = useState(1)
+  const [activeId, setActiveId] = useState(null)
+  const [pageEdits, setPageEdits] = useState({})
+  const [submitting, setSubmitting] = useState(false)
+  const [guidId, setGuidId] = useState(null)
+  const [error, setError] = useState(null)
+  const [fieldErrors, setFieldErrors] = useState({})
+  const inFlight = useRef(false)
+  const paragraphMode = isParagraphTemplate(template.documentType)
+  const page = template.pages[pageNumber - 1]
+  const pageSettings = pageEdits[pageNumber] ?? {}
+  const block = paragraphMode ? null : page.blocks.find(item => item.id === activeId) ?? page.blocks[0]
+  const blockId = block?.id
+  const paragraphIndex = paragraphMode ? page.paragraphs.indexOf(activeId) : -1
+  const paragraphPending = paragraphMode && paragraphIndex >= 0
+
+  function changePage(nextPage) {
+    setPageNumber(nextPage)
+    setActiveId(null)
+  }
+
+  function updatePage(values) {
+    setPageEdits(previous => ({
+      ...previous,
+      [pageNumber]: { ...previous[pageNumber], ...values },
+    }))
+  }
+
+  function updateBlock(values) {
+    const blocks = pageSettings.blocks ?? {}
+    updatePage({ blocks: { ...blocks, [blockId]: { ...blocks[blockId], ...values } } })
+  }
+
+  async function submitGuide(event) {
+    event.preventDefault()
+    if (inFlight.current || guidId !== null) return
+    if (!title.trim()) {
+      setError('가이드 제목을 입력해 주세요.')
+      return
+    }
+    inFlight.current = true
+    setSubmitting(true)
+    onBusy(true)
+    setError(null)
+    setFieldErrors({})
+    const fallback = '가이드를 저장하지 못했어요. 다시 시도해 주세요.'
+    try {
+      const response = await fetch('/api/documents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildGuideRequest(templateId, template, title, pageEdits)),
+      })
+      const body = await response.json()
+      if (response.status !== 201 || body.error !== null || !Number.isSafeInteger(body.response?.guid_id)
+        || body.response.guid_id < 1) {
+        setError(body.error_message || fallback)
+        setFieldErrors(body.field_errors ?? {})
+        return
+      }
+      setGuidId(body.response.guid_id)
+      onSaved(true)
+    } catch {
+      setError(fallback)
+    } finally {
+      inFlight.current = false
+      setSubmitting(false)
+      onBusy(false)
+    }
+  }
+
+  return (
+    <form className="guid-draft" onSubmit={submitGuide}>
+      <fieldset className="guid-draft-fields" disabled={submitting || guidId !== null}>
+        <label className="guid-field guid-title">가이드 제목
+          <input required value={title} onChange={event => setTitle(event.target.value)} />
+        </label>
+        <div className="guid-workspace">
+          <section className="guid-preview" aria-label="템플릿 미리 보기">
+            <TemplatePreview page={page} paragraphMode={paragraphMode}
+              activeId={paragraphMode ? activeId : blockId} onSelect={setActiveId} />
+            {template.pages.length > 1 && (
+              <ListPagination label="템플릿 미리 보기 페이지" pageNumber={pageNumber}
+                totalPages={template.pages.length} onChange={changePage} />
+            )}
+          </section>
+          <section className="guid-settings" aria-label="작성 설정">
+            <h2>{paragraphMode ? (paragraphPending ? `문단 ${paragraphIndex + 1}` : '문항') : blockName(block)}</h2>
+            {paragraphMode ? paragraphPending ? (
+              <TextArea label={`문단 ${paragraphIndex + 1} 작성 가이드 및 주의사항`}
+                value={pageSettings.paragraphs?.[activeId]}
+                onChange={guidelines => updatePage({ paragraphs: { ...pageSettings.paragraphs, [activeId]: guidelines } })} />
+            ) : (
+              <>
+                <TextArea label="문항" value={pageSettings.question} onChange={question => updatePage({ question })} />
+                <MaterialsSettings key={pageNumber} settings={pageSettings} update={updatePage} sourceTypes={sourceTypes} />
+                <TextArea label="문항 작성 가이드 및 주의사항" value={pageSettings.guidelines}
+                  onChange={guidelines => updatePage({ guidelines })} />
+              </>
+            ) : (
+              <GridSettings key={`${pageNumber}:${blockId}`} settings={pageSettings.blocks?.[blockId] ?? {}}
+                update={updateBlock} sourceTypes={sourceTypes} />
+            )}
+          </section>
+        </div>
+      </fieldset>
+      {error && (
+        <div role="alert" className="guid-error">
+          <p>{error}</p>
+          {Object.values(fieldErrors).length > 0 &&
+            <ul>{[...new Set(Object.values(fieldErrors))].map(message => <li key={message}>{message}</li>)}</ul>}
+        </div>
+      )}
+      {guidId !== null && <p role="status" className="guid-success">가이드를 저장했어요. 가이드 ID {guidId}</p>}
+      <div className="guid-actions">
+        <button className="guid-save" type="submit" disabled={submitting || guidId !== null}>
+          {submitting ? '저장 중…' : '가이드 저장'}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+export default function GuideEditor({ onBack, sourceTypes }) {
+  const [documentType, setDocumentType] = useState('RESUME')
+  const [templateId, setTemplateId] = useState(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [templates, retryTemplates] = useLoad(loadTemplates, 'templates')
+  const [detail, retryDetail] = useLoad(loadTemplate, templateId)
+  const backButton = useRef(null)
+  useEffect(() => { backButton.current.focus() }, [])
+
+  const availableTemplates = templates?.data?.filter(template => template.document_type === documentType) ?? []
+  const detailTemplate = detail?.data?.documentType === documentType ? detail.data : null
+
+  return (
+    <div className="career-library career-editor guid-editor">
+      <CareerLibraryHeader />
+      <main className="guid-main">
+        <header className="guid-header">
+          <button ref={backButton} type="button" className="career-editor-back" disabled={submitting} onClick={onBack}>
+            ← 가이드 작성 닫기
+          </button>
+          <h1>가이드 만들기</h1>
+        </header>
+        <fieldset className="guid-template-fields" disabled={submitting || saved}>
+          <label className="guid-field">가이드 유형
+            <select value={documentType} onChange={event => { setDocumentType(event.target.value); setTemplateId(null) }}>
+              {Object.entries(templateDocumentTypes).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
+            </select>
+          </label>
+          <label className="guid-field">템플릿
+            <select value={templateId ?? ''} onChange={event => setTemplateId(Number(event.target.value) || null)}
+              disabled={!availableTemplates.length}>
+              <option value="">템플릿 선택</option>
+              {availableTemplates.map(template => (
+                <option key={template.template_id} value={template.template_id}>{template.title}</option>
+              ))}
+            </select>
+          </label>
+        </fieldset>
+        {!templates && <p role="status">템플릿 목록을 불러오는 중이에요.</p>}
+        {templates?.error && (
+          <p role="alert">템플릿 목록을 불러오지 못했어요. <button type="button" onClick={retryTemplates}>다시 시도</button></p>
+        )}
+        {templates?.data && !availableTemplates.length && <p>이 유형의 템플릿이 없어요.</p>}
+        {templateId !== null && !detail && <p role="status">템플릿을 불러오는 중이에요.</p>}
+        {detail?.error && <p role="alert">{detail.error} <button type="button" onClick={retryDetail}>다시 시도</button></p>}
+        {detail?.data && !detailTemplate && <p role="alert">가이드 유형과 템플릿의 유형이 달라요.</p>}
+        {detailTemplate && (
+          <GuideDraft key={templateId} templateId={templateId} template={detailTemplate} sourceTypes={sourceTypes}
+            onBusy={setSubmitting} onSaved={setSaved} />
+        )}
+      </main>
+    </div>
+  )
+}
