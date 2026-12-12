@@ -34,7 +34,7 @@ public final class GridTemplateStructureVo implements TemplateStructureVo {
      *
      * @param fields 템플릿의 저장 필드
      */
-    private GridTemplateStructureVo(Map<String, Object> fields) {
+    private GridTemplateStructureVo(Map<?, ?> fields) {
         List<?> storedPageList = (List<?>) fields.get("pages");
         this.pages = storedPageList.stream()
                 .map(page -> GridTemplatePageVo.from((Map<?, ?>) page))
@@ -47,7 +47,7 @@ public final class GridTemplateStructureVo implements TemplateStructureVo {
      * @param fields 템플릿의 저장 필드
      * @return 저장된 편집 구조
      */
-    public static GridTemplateStructureVo from(Map<String, Object> fields) {
+    public static GridTemplateStructureVo from(Map<?, ?> fields) {
         return new GridTemplateStructureVo(fields);
     }
 
