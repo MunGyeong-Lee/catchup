@@ -49,11 +49,10 @@ function writingStylePayload({ styleSource, directStyle } = {}) {
   return { source_id: styleSource?.sourceId, direct_input: directStyle }
 }
 
-export function buildGuideRequest(templateId, template, title, pageEdits) {
+export function buildGuideUpdateRequest(template, title, pageEdits) {
   const paragraphMode = isParagraphTemplate(template.documentType)
   return {
     guid_type: template.documentType,
-    template_id: templateId,
     title: title.trim(),
     pages: template.pages.map((page, pageIndex) => {
       const pageNumber = pageIndex + 1
@@ -80,6 +79,39 @@ export function buildGuideRequest(templateId, template, title, pageEdits) {
         }),
       }
     }),
+  }
+}
+
+export function buildGuideRequest(templateId, template, title, pageEdits) {
+  return { ...buildGuideUpdateRequest(template, title, pageEdits), template_id: templateId }
+}
+
+export function guideDraftKey(template, title, pageEdits) {
+  // The controls display omitted, null and empty text identically.
+  return JSON.stringify(buildGuideUpdateRequest(template, title, pageEdits), (key, value) => {
+    if (key === 'materials') {
+      if (!value?.source_ids.length && !value?.direct_input) return undefined
+      return { source_ids: value.source_ids, direct_input: value.direct_input || undefined }
+    }
+    if (key === 'writing_style') {
+      if (value?.source_id == null && !value?.direct_input) return undefined
+      return { source_id: value.source_id, direct_input: value.direct_input || undefined }
+    }
+    return typeof value === 'string' && value === '' || value === null ? undefined : value
+  })
+}
+
+export async function saveGuideUpdate(guideId, payload) {
+  const response = await fetch(`/api/documents/${encodeURIComponent(guideId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  const body = await response.json()
+  if (response.status !== 200 || body.error !== null || body.response !== null) {
+    throw Object.assign(new Error(body.error_message || '가이드를 저장하지 못했어요. 다시 시도해 주세요.'), {
+      fieldErrors: body.field_errors ?? {},
+    })
   }
 }
 
