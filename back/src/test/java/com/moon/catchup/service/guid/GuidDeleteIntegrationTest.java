@@ -59,12 +59,15 @@ public class GuidDeleteIntegrationTest {
                   "paragraphs":[{"paragraphId":1,"guidelines":""}]}]}
                 """.formatted(TEMPLATE_STRUCTURE, sourceId));
         long independentGuidId = this.insertGuide(templateId);
+        String independentGuideBefore = this.jdbcTemplate.queryForObject(
+                "SELECT to_jsonb(guids)::text FROM guids WHERE guid_id = ?", String.class, independentGuidId);
 
         this.guidService.delete(guidId);
 
         assertThat(this.guidRepository.existsById(guidId)).isFalse();
-        assertThat(this.guidRepository.findById(independentGuidId).orElseThrow().getTemplateId())
-                .isEqualTo(templateId);
+        assertThat(this.jdbcTemplate.queryForObject(
+                "SELECT to_jsonb(guids)::text FROM guids WHERE guid_id = ?", String.class, independentGuidId))
+                .isEqualTo(independentGuideBefore);
         assertThat(this.jdbcTemplate.queryForObject("SELECT title FROM templates WHERE template_id = ?",
                 String.class, templateId)).isEqualTo("원본 템플릿");
         assertThat(this.jdbcTemplate.queryForObject("SELECT name FROM sources WHERE source_id = ?",
