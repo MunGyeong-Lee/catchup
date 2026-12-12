@@ -101,6 +101,21 @@ export function guideDraftKey(template, title, pageEdits) {
   })
 }
 
+export async function deleteGuide(guideId) {
+  const fallback = '가이드를 삭제하지 못했어요. 다시 시도해 주세요.'
+  let response
+  let body
+  try {
+    response = await fetch(`/api/documents/${encodeURIComponent(guideId)}`, { method: 'DELETE' })
+    body = await response.json()
+  } catch {
+    throw new Error(fallback)
+  }
+  if (response.status !== 200 || body?.error !== null || body.response !== null) {
+    throw new Error(body?.error_message || fallback)
+  }
+}
+
 export async function saveGuideUpdate(guideId, payload) {
   const response = await fetch(`/api/documents/${encodeURIComponent(guideId)}`, {
     method: 'PUT',

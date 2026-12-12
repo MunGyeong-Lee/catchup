@@ -4,6 +4,7 @@ import SourceDetail from './SourceDetail.jsx'
 import SourceList from './SourceList.jsx'
 import TemplateEditor from './TemplateEditor.jsx'
 import GuideEditor from './GuideEditor.jsx'
+import { deleteGuide } from './careerRequests.js'
 import GuideList from './GuideList.jsx'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import ToastBar from './ToastBar.jsx'
@@ -470,7 +471,7 @@ function SourceEditor({ sourceId, onList, onSaved, notify }) {
   )
 }
 
-function TemplateDeleteConfirmation({ title, deleting, error, onCancel, onDelete }) {
+function DeleteConfirmation({ targetLabel, title, deleting, error, onCancel, onDelete }) {
   const dialog = useRef(null)
 
   useEffect(() => {
@@ -481,11 +482,11 @@ function TemplateDeleteConfirmation({ title, deleting, error, onCancel, onDelete
 
   return (
     <div className="career-library" style={{ display: 'contents' }}>
-      <dialog ref={dialog} aria-labelledby="template-delete-title" onCancel={event => {
+      <dialog ref={dialog} aria-labelledby="delete-confirmation-title" onCancel={event => {
         event.preventDefault()
         onCancel()
       }}>
-        <h2 id="template-delete-title">‘{title}’ 템플릿을 삭제할까요?</h2>
+        <h2 id="delete-confirmation-title">‘{title}’ {targetLabel} 삭제할까요?</h2>
         {error && <p className="template-field-error" role="alert">{error}</p>}
         <div className="template-actions">
           <button type="button" disabled={deleting} onClick={onCancel}>취소</button>
@@ -503,6 +504,11 @@ export default function App() {
   const [showTemplateEditor, setShowTemplateEditor] = useState(false)
   const [guideEditor, setGuideEditor] = useState(null)
   const [showGuideList, setShowGuideList] = useState(false)
+  const [guideToDelete, setGuideToDelete] = useState(null)
+  const [guideDeletePending, setGuideDeletePending] = useState(false)
+  const [guideDeleteError, setGuideDeleteError] = useState('')
+  const [guideListRevision, setGuideListRevision] = useState(0)
+  const guideDeleteInFlight = useRef(false)
   const [templateId, setTemplateId] = useState(null)
   const [templateListRevision, setTemplateListRevision] = useState(0)
   const [templateToDelete, setTemplateToDelete] = useState(null)
@@ -603,6 +609,32 @@ export default function App() {
     setDetailId(sourceId)
   }
 
+  function requestGuideDeletion(id, title) {
+    setGuideDeleteError('')
+    setGuideToDelete({ id, title })
+  }
+
+  async function confirmGuideDeletion() {
+    if (!guideToDelete || guideDeleteInFlight.current) return
+    guideDeleteInFlight.current = true
+    setGuideDeletePending(true)
+    setGuideDeleteError('')
+    try {
+      await deleteGuide(guideToDelete.id)
+      guideTrigger.current = null
+      setGuideEditor(null)
+      setShowGuideList(true)
+      setGuideListRevision(revision => revision + 1)
+      setGuideToDelete(null)
+      notify('success', '가이드를 삭제했어요.')
+    } catch (error) {
+      setGuideDeleteError(error.message)
+    } finally {
+      guideDeleteInFlight.current = false
+      setGuideDeletePending(false)
+    }
+  }
+
   function openGuide(guideId, trigger) {
     if (trigger) guideTrigger.current = trigger
     setGuideEditor({ guideId })
@@ -642,12 +674,12 @@ export default function App() {
       )}
       {showGuideList && (
         <div hidden={guideEditor !== null}>
-          <GuideList active={guideEditor === null} onOpenGuide={openGuide} onBack={() => setShowGuideList(false)} />
+          <GuideList revision={guideListRevision} onRequestDelete={requestGuideDeletion} active={guideEditor === null} onOpenGuide={openGuide} onBack={() => setShowGuideList(false)} />
         </div>
       )}
       {guideEditor && (
         <GuideEditor key={guideEditor.guideId ?? 'new'} guideId={guideEditor.guideId} sourceTypes={sourceTypes}
-          onOpenGuide={openGuide} onBack={() => setGuideEditor(null)} />
+          onRequestDelete={requestGuideDeletion} onOpenGuide={openGuide} onBack={() => setGuideEditor(null)} />
       )}
       {showTemplateEditor && <TemplateEditor onBack={() => setShowTemplateEditor(false)} notify={notify} />}
       {templateId !== null && (
@@ -655,8 +687,14 @@ export default function App() {
           onSaved={() => setTemplateListRevision(revision => revision + 1)} notify={notify}
           onRequestDelete={requestTemplateDeletion} />
       )}
+      {guideToDelete && (
+        <DeleteConfirmation targetLabel="가이드를" title={guideToDelete.title} deleting={guideDeletePending}
+          error={guideDeleteError} onCancel={() => {
+            if (!guideDeleteInFlight.current) setGuideToDelete(null)
+          }} onDelete={confirmGuideDeletion} />
+      )}
       {templateToDelete && (
-        <TemplateDeleteConfirmation title={templateToDelete.title} deleting={deletingTemplate}
+        <DeleteConfirmation targetLabel="템플릿을" title={templateToDelete.title} deleting={deletingTemplate}
           error={templateDeleteError} onCancel={cancelTemplateDeletion} onDelete={deleteTemplate} />
       )}
     </>

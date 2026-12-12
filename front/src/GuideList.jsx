@@ -21,7 +21,7 @@ async function fetchGuidePage(pageNumber, signal) {
   return page
 }
 
-export default function GuideList({ active, onOpenGuide, onBack }) {
+export default function GuideList({ active, revision, onRequestDelete, onOpenGuide, onBack }) {
   const [pageNumber, setPageNumber] = useState(1)
   const [result, setResult] = useState(null)
   const [attempt, setAttempt] = useState(0)
@@ -30,7 +30,7 @@ export default function GuideList({ active, onOpenGuide, onBack }) {
 
   useEffect(() => {
     heading.current?.focus()
-  }, [])
+  }, [revision])
 
   useEffect(() => {
     if (!active) return
@@ -50,7 +50,7 @@ export default function GuideList({ active, onOpenGuide, onBack }) {
         if (!controller.signal.aborted) setResult({ failed: true })
       })
     return () => controller.abort()
-  }, [active, pageNumber, attempt])
+  }, [active, pageNumber, attempt, revision])
 
   const page = result?.page
   return (
@@ -80,6 +80,8 @@ export default function GuideList({ active, onOpenGuide, onBack }) {
                   onClick={event => onOpenGuide(guide.guid_id, event.currentTarget)}>{guide.title}</button></h2>
                 <span className="career-card-type">{templateDocumentTypes[guide.guid_type]}</span>
                 {guide.status === 'DRAFT' && <span className="guide-list-status">작성 중</span>}
+                <button type="button" className="guide-list-back" aria-label={`${guide.title} 삭제`}
+                  onClick={() => onRequestDelete(guide.guid_id, guide.title)}>삭제</button>
                 <time className="career-card-meta" dateTime={guide.updated_at}>
                   {formatSourceCreatedAt(guide.updated_at, timeZone)}
                 </time>
