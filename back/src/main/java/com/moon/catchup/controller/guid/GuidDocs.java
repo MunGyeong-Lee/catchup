@@ -17,7 +17,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.Getter;
 
-/** 가이드 등록, 목록·상세 조회와 수정 API의 요청과 응답을 문서화한다. */
+/** 가이드 등록, 목록·상세 조회, 수정과 삭제 API의 요청과 응답을 문서화한다. */
 @Tag(name = "Guides")
 public interface GuidDocs {
     /**
@@ -79,6 +79,34 @@ public interface GuidDocs {
                             {"error":"GUID_NOT_FOUND","error_message":"가이드를 찾을 수 없어요.","response":null}
                             """)))
     public ResponseVo get(@Parameter(description = "등록 응답의 guid_id", required = true,
+            schema = @Schema(type = "integer", format = "int64")) long documentId);
+
+    /**
+     * 가이드 삭제의 경로 식별자와 성공·실패 응답을 문서화한다.
+     *
+     * @param documentId 삭제할 가이드 식별자
+     * @return 응답 데이터가 없는 공통 성공 응답
+     */
+    @Operation(summary = "가이드 삭제",
+            description = "지정한 가이드를 삭제하고 원본 템플릿, 참조 소스와 첨부파일 및 다른 가이드를 보존합니다.")
+    @ApiResponse(responseCode = "200", description = "가이드 삭제 완료",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = GuidUpdateEnvelope.class),
+                    examples = @ExampleObject(name = "DELETED", value = """
+                            {"error":null,"error_message":null,"response":null}
+                            """)))
+    @ApiResponse(responseCode = "400",
+            description = "경로 식별자를 64비트 정수로 변환할 수 없으면 INVALID_REQUEST를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class),
+                    examples = @ExampleObject(name = "INVALID_REQUEST", value = """
+                            {"error":"INVALID_REQUEST","error_message":"요청 형식을 확인해 주세요.","response":null}
+                            """)))
+    @ApiResponse(responseCode = "404",
+            description = "해당 가이드가 없거나 이미 삭제됐으면 GUID_NOT_FOUND를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class),
+                    examples = @ExampleObject(name = "GUID_NOT_FOUND", value = """
+                            {"error":"GUID_NOT_FOUND","error_message":"가이드를 찾을 수 없어요.","response":null}
+                            """)))
+    public ResponseVo delete(@Parameter(description = "등록 응답의 guid_id", required = true,
             schema = @Schema(type = "integer", format = "int64")) long documentId);
 
     /**
@@ -282,7 +310,7 @@ public interface GuidDocs {
         private GuidCreateResponse response;
     }
 
-    /** OpenAPI에 표시할 수정 성공 응답의 구조다. */
+    /** OpenAPI에 표시할 수정과 삭제의 공통 성공 응답 구조다. */
     @Getter
     public static final class GuidUpdateEnvelope {
         @Schema(types = "null", requiredMode = Schema.RequiredMode.REQUIRED)
