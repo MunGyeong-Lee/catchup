@@ -15,14 +15,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessException;
-import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 현재 원본 템플릿을 사용하는 가이드 수정과 PostgreSQL 트랜잭션을 검증한다. */
+/** 저장된 템플릿 복사본을 사용하는 가이드 수정과 PostgreSQL 트랜잭션을 검증한다. */
 @SpringBootTest
 @Transactional
 public class GuidUpdateIntegrationTest {
@@ -57,16 +56,18 @@ public class GuidUpdateIntegrationTest {
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private JsonMapper jsonMapper;
 
-    /** 원본 블록이 바뀌면 최신 작성 설정과 템플릿 복사본을 함께 저장한다. */
+    /** 원본 블록이 바뀌어도 복사본의 블록 순서와 기존 JSONB 필드를 보존한다. */
     @Test
-    public void updatesGridAndSnapshotAfterOriginalTemplateChanges() {
+    public void updatesGridSettingsAfterOriginalTemplateChanges() {
         long templateId = this.insertTemplate("RESUME", GRID_STRUCTURE);
         long guidId = this.insertGuide("RESUME", templateId, """
-                {"templateStructure":%s,"pages":[
+                {"templateStructure":%s,"savedMetadata":{"revision":1},"pages":[
                   {"pageNumber":1,"blocks":[{"blockId":7},{"blockId":3}]},
                   {"pageNumber":2,"blocks":[{"blockId":9}]}
                 ]}
-                """.formatted(GRID_STRUCTURE));
+                """.formatted(GRID_STRUCTURE.replace("\"orientation\":\"PORTRAIT\"",
+                        "\"orientation\":\"PORTRAIT\",\"savedLabel\":\"기존 페이지\"")));
+        JsonNode before = this.jsonMapper.valueToTree(this.reload(guidId).getContent());
         String currentStructure = GRID_STRUCTURE.replace("\"id\":9", "\"id\":11");
         this.jdbcTemplate.update("UPDATE templates SET structure = CAST(? AS jsonb) WHERE template_id = ?",
                 currentStructure, templateId);
@@ -75,7 +76,7 @@ public class GuidUpdateIntegrationTest {
 
         this.update(guidId, """
                 {"guid_type":"RESUME","title":"  새 그리드 제목  ","pages":[
-                  {"page_number":2,"blocks":[{"block_id":11}]},
+                  {"page_number":2,"blocks":[{"block_id":9}]},
                   {"page_number":1,"blocks":[{"block_id":3},{"block_id":7,
                     "materials":{"source_ids":[%d],"direct_input":"직접 소재"},
                     "writing_style":{"source_id":%d},"example":"수정한 예시"}]}
@@ -88,10 +89,11 @@ public class GuidUpdateIntegrationTest {
         assertThat(guid.getTemplateId()).isEqualTo(templateId);
         assertThat(guid.getCreatedAt()).isEqualTo(Instant.parse("2026-01-01T00:00:00Z"));
         assertThat(guid.getUpdatedAt()).isAfter(PREVIOUS_UPDATE);
-        assertThat(content.path("templateStructure")).isEqualTo(this.jsonMapper.readTree(currentStructure));
+        assertThat(content.path("templateStructure")).isEqualTo(before.path("templateStructure"));
+        assertThat(content.path("savedMetadata")).isEqualTo(before.path("savedMetadata"));
         JsonNode pages = content.path("pages");
         assertThat(pages.valueStream().map(page -> page.path("pageNumber").asInt())).containsExactly(1, 2);
-        assertThat(pages.get(1).path("blocks").get(0).path("blockId").asInt()).isEqualTo(11);
+        assertThat(pages.get(1).path("blocks").get(0).path("blockId").asInt()).isEqualTo(9);
         JsonNode blocks = pages.get(0).path("blocks");
         assertThat(blocks.valueStream().map(block -> block.path("blockId").asInt())).containsExactly(7, 3);
         assertThat(blocks.get(0).path("materials").path("sourceIds").get(0).asLong()).isEqualTo(materialId);
@@ -101,7 +103,7 @@ public class GuidUpdateIntegrationTest {
 
     /** 자기소개서의 기존 작성 설정을 교체하고 문단 순서와 빈 지침을 유지한다. */
     @Test
-    public void updatesCoverLetterSettingsInOriginalTemplateOrder() {
+    public void updatesCoverLetterSettingsInSnapshotOrder() {
         long templateId = this.insertTemplate("COVER_LETTER", COVER_STRUCTURE);
         long guidId = this.insertGuide("COVER_LETTER", templateId, COVER_CONTENT);
         String currentStructure = COVER_STRUCTURE.replace("[3,1]", "[1,3]");
@@ -114,15 +116,15 @@ public class GuidUpdateIntegrationTest {
         JsonNode content = this.jsonMapper.valueToTree(guid.getContent());
         assertThat(guid.getTitle()).isEqualTo("수정한 제목");
         assertThat(guid.getUpdatedAt()).isAfter(PREVIOUS_UPDATE);
-        assertThat(content.path("templateStructure")).isEqualTo(this.jsonMapper.readTree(currentStructure));
+        assertThat(content.path("templateStructure")).isEqualTo(this.jsonMapper.readTree(COVER_STRUCTURE));
         JsonNode page = content.path("pages").get(0);
         assertThat(page.path("question").asString()).isEqualTo("수정한 문항");
         assertThat(page.path("guidelines").asString()).isEqualTo("700자 이내");
         JsonNode paragraphs = page.path("paragraphs");
         assertThat(paragraphs.valueStream().map(paragraph -> paragraph.path("paragraphId").asInt()))
-                .containsExactly(1, 3);
+                .containsExactly(3, 1);
         assertThat(paragraphs.valueStream().map(paragraph -> paragraph.path("guidelines").asString()))
-                .containsExactly("", "수정한 지침");
+                .containsExactly("수정한 지침", "");
     }
 
     /** 같은 설정을 다시 저장해도 기존 소재와 문체 객체의 표현과 수정 시각을 보존한다. */
@@ -156,9 +158,9 @@ public class GuidUpdateIntegrationTest {
         assertThat(content).isEqualTo(this.jsonMapper.readTree(legacyContent));
     }
 
-    /** 제목과 작성 설정이 같아도 원본 구조가 변경되면 복사본과 수정 시각을 갱신한다. */
+    /** 원본 구조만 바뀐 뒤 동일한 요청을 저장하면 기존 JSONB와 수정 시각을 보존한다. */
     @Test
-    public void refreshesSnapshotWhenOnlyOriginalStructureChanges() {
+    public void preservesStoredGuideWhenOnlyOriginalStructureChanges() {
         long templateId = this.insertTemplate("COVER_LETTER", COVER_STRUCTURE);
         long guidId = this.insertGuide("COVER_LETTER", templateId, COVER_CONTENT);
         String currentStructure = COVER_STRUCTURE.replace("\"headingId\":1", "\"headingId\":2");
@@ -170,38 +172,37 @@ public class GuidUpdateIntegrationTest {
                  "paragraphs":[{"paragraph_id":3,"guidelines":"기존 지침"},{"paragraph_id":1,"guidelines":""}]}]}
                 """);
 
-        GuidEntity guid = this.reload(guidId);
-        JsonNode content = this.jsonMapper.valueToTree(guid.getContent());
-        assertThat(guid.getTitle()).isEqualTo("기존 제목");
-        assertThat(content.path("pages")).isEqualTo(this.jsonMapper.readTree(COVER_CONTENT).path("pages"));
-        assertThat(content.path("templateStructure")).isEqualTo(this.jsonMapper.readTree(currentStructure));
-        assertThat(guid.getUpdatedAt()).isAfter(PREVIOUS_UPDATE);
+        this.assertOriginalCoverGuide(guidId);
     }
 
-    /** 삭제된 원본을 가리키는 가이드의 수정은 404 오류로 거부한다. */
+    /** 원본 템플릿을 삭제한 뒤에도 저장한 문단의 작성 설정을 수정한다. */
     @Test
-    public void rejectsUpdateAfterOriginalTemplateDeletion() {
+    public void updatesGuideAfterOriginalTemplateDeletion() {
         long templateId = this.insertTemplate("COVER_LETTER", COVER_STRUCTURE);
         long guidId = this.insertGuide("COVER_LETTER", templateId, COVER_CONTENT);
         this.jdbcTemplate.update("DELETE FROM templates WHERE template_id = ?", templateId);
 
-        assertThatThrownBy(() -> this.update(guidId, COVER_UPDATE))
-                .isInstanceOfSatisfying(ApiException.class, exception -> {
-                    assertThat(exception.getCode()).isEqualTo(ErrorCode.TEMPLATE_NOT_FOUND);
-                    assertThat(exception.getCode().getStatus()).isEqualTo(HttpStatus.NOT_FOUND);
-                });
-        this.assertOriginalCoverGuide(guidId);
+        this.update(guidId, COVER_UPDATE);
+
+        GuidEntity guid = this.reload(guidId);
+        JsonNode content = this.jsonMapper.valueToTree(guid.getContent());
+        assertThat(guid.getTitle()).isEqualTo("수정한 제목");
+        assertThat(guid.getTemplateId()).isEqualTo(templateId);
+        assertThat(guid.getUpdatedAt()).isAfter(PREVIOUS_UPDATE);
+        assertThat(content.path("templateStructure")).isEqualTo(this.jsonMapper.readTree(COVER_STRUCTURE));
+        assertThat(content.at("/pages/0/paragraphs/0/guidelines").asString()).isEqualTo("수정한 지침");
     }
 
-    /** 원본에서 사라진 문단을 요청하면 이전 템플릿 복사본과 작성 설정을 보존한다. */
+    /** 원본에만 추가된 문단을 거부하고 저장된 가이드를 보존한다. */
     @Test
-    public void rejectsSettingsForRemovedParagraph() {
+    public void rejectsParagraphAddedOnlyToOriginalTemplate() {
         long templateId = this.insertTemplate("COVER_LETTER", COVER_STRUCTURE);
         long guidId = this.insertGuide("COVER_LETTER", templateId, COVER_CONTENT);
         this.jdbcTemplate.update("UPDATE templates SET structure = CAST(? AS jsonb) WHERE template_id = ?",
                 COVER_STRUCTURE.replace("[3,1]", "[4,1]"), templateId);
 
-        assertThatThrownBy(() -> this.update(guidId, COVER_UPDATE))
+        String invalidUpdate = COVER_UPDATE.replace("\"paragraph_id\":3", "\"paragraph_id\":4");
+        assertThatThrownBy(() -> this.update(guidId, invalidUpdate))
                 .isInstanceOfSatisfying(ApiException.class, exception -> {
                     assertThat(exception.getCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
                     assertThat(exception.getFieldErrors()).containsOnlyKeys("paragraphList");
@@ -237,8 +238,7 @@ public class GuidUpdateIntegrationTest {
         long guidId = this.insertGuide("COVER_LETTER", templateId, COVER_CONTENT);
         try {
             // PostgreSQL text 컬럼은 NUL 문자를 저장할 수 없다.
-            String rejectedUpdate = COVER_UPDATE.replace("수정한 제목", "수정한\\u0000제목")
-                    .replace("\"paragraph_id\":3", "\"paragraph_id\":4");
+            String rejectedUpdate = COVER_UPDATE.replace("수정한 제목", "수정한\\u0000제목");
             assertThatThrownBy(() -> this.update(guidId, rejectedUpdate))
                     .isInstanceOf(DataAccessException.class)
                     .hasStackTraceContaining("0x00");

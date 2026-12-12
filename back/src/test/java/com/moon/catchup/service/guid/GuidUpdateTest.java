@@ -16,8 +16,6 @@ import com.moon.catchup.domain.guid.GuidEntity;
 import com.moon.catchup.domain.guid.GuidType;
 import com.moon.catchup.domain.source.SourceEntity;
 import com.moon.catchup.domain.source.SourceType;
-import com.moon.catchup.domain.template.TemplateDocumentType;
-import com.moon.catchup.domain.template.TemplateEntity;
 import com.moon.catchup.repository.guid.GuidRepository;
 import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.repository.template.TemplateRepository;
@@ -42,7 +40,6 @@ public class GuidUpdateTest {
     @Mock private TemplateRepository templateRepository;
     @Mock private SourceRepository sourceRepository;
     @Mock private SourceEntity source;
-    @Mock private TemplateEntity template;
     @InjectMocks private GuidServiceImpl guidService;
 
     /** 없는 가이드에는 상세 조회와 같은 오류를 반환한다. */
@@ -63,33 +60,30 @@ public class GuidUpdateTest {
         verifyNoInteractions(this.templateRepository, this.sourceRepository);
     }
 
-    /** 원본 템플릿이 없으면 가이드 등록과 같은 오류를 반환한다. */
+    /** 원본을 조회하지 않고 저장된 복사본의 블록에 작성 설정을 반영한다. */
     @Test
-    public void rejectsMissingOriginalTemplate() {
-        this.prepareStoredGridGuide();
-        when(this.templateRepository.findById(7L)).thenReturn(Optional.empty());
+    public void updatesGuideWithoutLookingUpOriginalTemplate() {
+        GuidEntity guid = this.prepareStoredGridGuide();
+        GuidUpdateRequest req = JsonMapper.shared().readValue("""
+                {"guid_type":"RESUME","title":"수정한 제목","pages":[
+                  {"page_number":1,"blocks":[{"block_id":3,"example":"수정한 예시"}]}]}
+                """, GuidUpdateRequest.class);
 
-        this.assertFailure(GuidType.RESUME, "[]", ErrorCode.TEMPLATE_NOT_FOUND, null);
-        verifyNoInteractions(this.sourceRepository);
+        this.guidService.update(GUID_ID, req);
+
+        assertThat(guid.getTitle()).isEqualTo("수정한 제목");
+        assertThat(guid.getContent()).containsEntry("templateStructure", GRID_STRUCTURE)
+                .containsEntry("pages", List.of(Map.of("pageNumber", 1,
+                        "blocks", List.of(Map.of("blockId", 3, "example", "수정한 예시")))));
+        verifyNoInteractions(this.templateRepository, this.sourceRepository);
     }
 
-    /** 원본 템플릿 유형이 가이드 유형과 다르면 수정을 거부한다. */
-    @Test
-    public void rejectsDifferentOriginalTemplateType() {
-        this.prepareStoredGridGuide();
-        when(this.templateRepository.findById(7L)).thenReturn(Optional.of(this.template));
-        when(this.template.getDocumentType()).thenReturn(TemplateDocumentType.PORTFOLIO);
-
-        this.assertFailure(GuidType.RESUME, "[]", ErrorCode.VALIDATION_FAILED, "guidType");
-        verifyNoInteractions(this.sourceRepository);
-    }
-
-    /** 원본의 페이지 번호 누락, 중복과 범위 초과를 거부한다. */
+    /** 복사본의 페이지 번호 누락, 중복과 범위 초과를 거부한다. */
     @ParameterizedTest
     @ValueSource(strings = {"[]", "[{\"page_number\":1,\"blocks\":[]},{\"page_number\":1,\"blocks\":[]}]",
             "[{\"page_number\":2,\"blocks\":[]}]"})
     public void rejectsInvalidPages(String pageListJson) {
-        this.prepareGridGuide();
+        this.prepareStoredGridGuide();
 
         this.assertFailure(GuidType.RESUME, pageListJson, ErrorCode.VALIDATION_FAILED, "pageList");
     }
@@ -98,7 +92,7 @@ public class GuidUpdateTest {
     @ParameterizedTest
     @ValueSource(strings = {"[]", "[{\"block_id\":3},{\"block_id\":3}]", "[{\"block_id\":4}]"})
     public void rejectsInvalidBlocks(String blockListJson) {
-        this.prepareGridGuide();
+        this.prepareStoredGridGuide();
 
         this.assertFailure(GuidType.RESUME, """
                 [{"page_number":1,"blocks":%s}]
@@ -116,7 +110,6 @@ public class GuidUpdateTest {
                 "pages", List.of(Map.of("pageNumber", 1, "paragraphs",
                         List.of(Map.of("paragraphId", 5, "guidelines", ""))))));
         when(this.guidRepository.findById(GUID_ID)).thenReturn(Optional.of(guid));
-        this.prepareTemplate(TemplateDocumentType.COVER_LETTER, structure);
 
         this.assertFailure(GuidType.COVER_LETTER, """
                 [{"page_number":1,"paragraphs":%s}]
@@ -127,7 +120,7 @@ public class GuidUpdateTest {
     @ParameterizedTest
     @ValueSource(strings = {"\"materials\":{\"source_ids\":[20]}", "\"writing_style\":{\"source_id\":20}"})
     public void rejectsMissingSources(String settingJson) {
-        this.prepareGridGuide();
+        this.prepareStoredGridGuide();
         when(this.sourceRepository.findById(20L)).thenReturn(Optional.empty());
 
         this.assertFailure(GuidType.RESUME, """
@@ -138,7 +131,7 @@ public class GuidUpdateTest {
     /** 문체에는 문체 및 어투 유형의 소스만 허용한다. */
     @Test
     public void rejectsNonWritingStyleSource() {
-        this.prepareGridGuide();
+        this.prepareStoredGridGuide();
         when(this.sourceRepository.findById(20L)).thenReturn(Optional.of(this.source));
         when(this.source.getType()).thenReturn(SourceType.TARGET_COMPANY);
 
@@ -147,30 +140,17 @@ public class GuidUpdateTest {
                 """, ErrorCode.VALIDATION_FAILED, "sourceId");
     }
 
-    /** 그리드 가이드와 같은 구조의 원본 템플릿을 준비한다. */
-    private void prepareGridGuide() {
-        this.prepareStoredGridGuide();
-        this.prepareTemplate(TemplateDocumentType.RESUME, GRID_STRUCTURE);
-    }
-
-    /** 원본 식별자를 기록한 그리드 가이드를 준비한다. */
-    private void prepareStoredGridGuide() {
+    /**
+     * 템플릿 복사본을 가진 그리드 가이드를 준비한다.
+     *
+     * @return 저장된 그리드 가이드
+     */
+    private GuidEntity prepareStoredGridGuide() {
         GuidEntity guid = new GuidEntity(GuidType.RESUME, 7L, "기존 제목", Map.of(
                 "templateStructure", GRID_STRUCTURE,
                 "pages", List.of(Map.of("pageNumber", 1, "blocks", List.of(Map.of("blockId", 3))))));
         when(this.guidRepository.findById(GUID_ID)).thenReturn(Optional.of(guid));
-    }
-
-    /**
-     * 저장된 가이드가 참조하는 원본 템플릿을 준비한다.
-     *
-     * @param type 원본 템플릿 유형
-     * @param structure 원본 템플릿 구조
-     */
-    private void prepareTemplate(TemplateDocumentType type, Map<String, Object> structure) {
-        when(this.templateRepository.findById(7L)).thenReturn(Optional.of(this.template));
-        when(this.template.getDocumentType()).thenReturn(type);
-        when(this.template.getStructure()).thenReturn(structure);
+        return guid;
     }
 
     /**

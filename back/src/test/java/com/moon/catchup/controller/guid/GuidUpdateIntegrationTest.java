@@ -70,7 +70,7 @@ public class GuidUpdateIntegrationTest {
         }
     }
 
-    /** 두 OpenAPI 예시로 등록, 상세, 수정과 재조회를 수행한다. */
+    /** 두 OpenAPI 예시로 등록하고 원본 변경 또는 삭제 후 수정과 재조회를 수행한다. */
     @ParameterizedTest
     @ValueSource(strings = {"GRID", "COVER_LETTER"})
     public void updatesGuideUsingOpenApiExample(String exampleName) throws Exception {
@@ -103,6 +103,12 @@ public class GuidUpdateIntegrationTest {
         }
         long guidId = this.create(createPayload);
         JsonNode before = this.detail(guidId);
+        if (cover) {
+            this.jdbcTemplate.update("DELETE FROM templates WHERE template_id = ?", templateId);
+        } else {
+            this.jdbcTemplate.update("UPDATE templates SET structure = CAST(? AS jsonb) WHERE template_id = ?",
+                    GRID_STRUCTURE.replace("\"id\":1", "\"id\":2"), templateId);
+        }
 
         JsonNode result = this.read(this.put(Long.toString(guidId), this.jsonMapper.writeValueAsString(payload)), 200);
         assertThat(result).isEqualTo(this.jsonMapper.readTree("""
@@ -156,15 +162,18 @@ public class GuidUpdateIntegrationTest {
             "{\"guid_type\":\"RESUME\",\"title\":\"수정\",\"pages\":[{\"page_number\":1,\"blocks\":[{\"block_id\":2}]}]} | blockList"
     })
     public void preservesGuideOnValidationFailure(String payload, String field) throws Exception {
-        long guidId = this.createGridGuide(this.insertTemplate("RESUME", GRID_STRUCTURE));
+        long templateId = this.insertTemplate("RESUME", GRID_STRUCTURE);
+        long guidId = this.createGridGuide(templateId);
         JsonNode before = this.detail(guidId);
+        this.jdbcTemplate.update("UPDATE templates SET structure = CAST(? AS jsonb) WHERE template_id = ?",
+                GRID_STRUCTURE.replace("\"id\":1", "\"id\":2"), templateId);
 
         JsonNode error = this.assertError(this.put(Long.toString(guidId), payload), 400, "VALIDATION_FAILED");
         assertThat(error.path("field_errors").propertyNames()).containsExactly(field);
         assertThat(this.detail(guidId)).isEqualTo(before);
     }
 
-    /** 없는 가이드, 원본 템플릿과 소재를 각 오류 코드로 구분한다. */
+    /** 없는 가이드와 소재는 수정에서, 없는 원본 템플릿은 등록에서 각각 오류를 반환한다. */
     @Test
     public void returnsNotFoundErrors() throws Exception {
         this.assertError(this.put(Long.toString(Long.MAX_VALUE), GRID_UPDATE), 404, "GUID_NOT_FOUND");
@@ -179,7 +188,9 @@ public class GuidUpdateIntegrationTest {
         assertThat(this.detail(guidId)).isEqualTo(before);
 
         this.jdbcTemplate.update("DELETE FROM templates WHERE template_id = ?", templateId);
-        this.assertError(this.put(Long.toString(guidId), GRID_UPDATE), 404, "TEMPLATE_NOT_FOUND");
+        ObjectNode createPayload = (ObjectNode) this.jsonMapper.readTree(GRID_UPDATE);
+        createPayload.put("template_id", templateId);
+        this.assertError(this.post(createPayload), 404, "TEMPLATE_NOT_FOUND");
         assertThat(this.detail(guidId)).isEqualTo(before);
     }
 
@@ -254,15 +265,19 @@ public class GuidUpdateIntegrationTest {
 
     /** 등록 응답에서 가이드 식별자를 읽어 정리 목록에 기록한다. */
     private long create(ObjectNode payload) throws Exception {
-        HttpRequest request = this.request(GUID_PATH).header("Content-Type", JSON)
-                .POST(HttpRequest.BodyPublishers.ofString(this.jsonMapper.writeValueAsString(payload))).build();
-        long guidId = this.read(request, 201).path("response").path("guid_id").asLong();
+        long guidId = this.read(this.post(payload), 201).path("response").path("guid_id").asLong();
         assertThat(guidId).isPositive();
         this.guidIdList.add(guidId);
         return guidId;
     }
 
-    /** 등록과 수정에 사용할 원본 템플릿을 저장한다. */
+    /** 등록 요청에 JSON 본문을 연결한다. */
+    private HttpRequest post(ObjectNode payload) {
+        return this.request(GUID_PATH).header("Content-Type", JSON)
+                .POST(HttpRequest.BodyPublishers.ofString(this.jsonMapper.writeValueAsString(payload))).build();
+    }
+
+    /** 등록에 사용할 원본 템플릿을 저장한다. */
     private long insertTemplate(String guidType, String structure) {
         Long templateId = this.jdbcTemplate.queryForObject("""
                 INSERT INTO templates (document_type, title, structure)
