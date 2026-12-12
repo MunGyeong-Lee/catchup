@@ -40,7 +40,7 @@ public class GuidVoTest {
                 GuidWritingStyleVo.of(305L, null), "작성 예시");
         GridGuidContentVo content = GridGuidContentVo.of(GridTemplateStructureVo.of(List.of(templatePage)),
                 List.of(GridGuidPageVo.of(1, List.of(settings))));
-        GuidVo draft = GuidVo.of(GuidType.RESUME, 42L, "이력서 가이드", content);
+        GuidVo draft = GuidVo.of(GuidType.RESUME, "이력서 가이드", content);
 
         assertThat(draft.getGuidId()).isNull();
         assertThat(draft.getCreatedAt()).isNull();
@@ -50,7 +50,6 @@ public class GuidVoTest {
         GuidEntity stored = this.guidRepository.findById(saved.getGuidId()).orElseThrow();
         GuidVo restored = GuidVo.from(stored, GridGuidContentVo.from(stored.getContent()));
         assertThat(restored.getGuidId()).isEqualTo(saved.getGuidId());
-        assertThat(restored.getTemplateId()).isEqualTo(42L);
         assertThat(restored.getStatus()).isEqualTo(GuidStatus.DRAFT);
         assertThat(restored.getCreatedAt()).isNotNull();
         assertThat(restored.getUpdatedAt()).isEqualTo(restored.getCreatedAt());
@@ -71,7 +70,7 @@ public class GuidVoTest {
                 List.of(CoverLetterParagraphVo.of(12, ""), CoverLetterParagraphVo.of(11, "경험을 구체적으로 설명한다.")));
         CoverLetterGuidContentVo content = CoverLetterGuidContentVo.of(template, List.of(page));
         GuidEntity saved = this.guidRepository.saveAndFlush(
-                GuidVo.of(GuidType.COVER_LETTER, 57L, "자기소개서 가이드", content).convertToGuidEntity());
+                GuidVo.of(GuidType.COVER_LETTER, "자기소개서 가이드", content).convertToGuidEntity());
         this.entityManager.clear();
 
         GuidEntity stored = this.guidRepository.findById(saved.getGuidId()).orElseThrow();

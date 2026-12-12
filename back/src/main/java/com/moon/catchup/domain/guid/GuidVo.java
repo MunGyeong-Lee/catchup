@@ -11,7 +11,6 @@ import lombok.Getter;
 public final class GuidVo {
     private final Long guidId;
     private final GuidType guidType;
-    private final Long templateId;
     private final String title;
     private final GuidStatus status;
     private final Instant createdAt;
@@ -22,14 +21,12 @@ public final class GuidVo {
      * 등록할 가이드의 값을 초기화한다.
      *
      * @param guidType 가이드 유형
-     * @param templateId 원본 템플릿 식별자
      * @param title 검증한 제목
      * @param content 유형별 콘텐츠
      */
-    private GuidVo(GuidType guidType, Long templateId, String title, GuidContentVo content) {
+    private GuidVo(GuidType guidType, String title, GuidContentVo content) {
         this.guidId = null;
         this.guidType = guidType;
-        this.templateId = templateId;
         this.title = title;
         this.status = GuidStatus.DRAFT;
         this.createdAt = null;
@@ -46,7 +43,6 @@ public final class GuidVo {
     private GuidVo(GuidEntity guid, GuidContentVo content) {
         this.guidId = guid.getGuidId();
         this.guidType = guid.getGuidType();
-        this.templateId = guid.getTemplateId();
         this.title = guid.getTitle();
         this.status = guid.getStatus();
         this.createdAt = guid.getCreatedAt();
@@ -58,14 +54,13 @@ public final class GuidVo {
      * 등록할 가이드를 작성 중 상태로 만든다.
      *
      * @param guidType 가이드 유형
-     * @param templateId 유효한 원본 템플릿 식별자
      * @param title 검증한 가이드 제목
      * @param content 가이드 유형에 맞는 콘텐츠
      * @return 등록할 가이드
      */
-    public static GuidVo of(GuidType guidType, Long templateId, String title, GuidContentVo content) {
+    public static GuidVo of(GuidType guidType, String title, GuidContentVo content) {
         return new GuidVo(Objects.requireNonNull(guidType, "guidType"),
-                Objects.requireNonNull(templateId, "templateId"), Objects.requireNonNull(title, "title"),
+                Objects.requireNonNull(title, "title"),
                 Objects.requireNonNull(content, "content"));
     }
 
@@ -90,6 +85,6 @@ public final class GuidVo {
         if (this.guidId != null) {
             throw new IllegalStateException("Only a new guid can be converted to a new entity");
         }
-        return new GuidEntity(this.guidType, this.templateId, this.title, this.content.toStoredFields());
+        return new GuidEntity(this.guidType, this.title, this.content.toStoredFields());
     }
 }

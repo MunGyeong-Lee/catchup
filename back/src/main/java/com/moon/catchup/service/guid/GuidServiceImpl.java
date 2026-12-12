@@ -112,7 +112,7 @@ public class GuidServiceImpl implements GuidService {
             case CoverLetterGuidCreateRequest coverLetterRequest -> this.createCoverLetterContent(
                     coverLetterRequest.getPageList(), ParagraphTemplateStructureVo.from(template.getStructure()));
         };
-        GuidVo guid = GuidVo.of(req.getGuidType(), template.getId(), req.getTitle().strip(), content);
+        GuidVo guid = GuidVo.of(req.getGuidType(), req.getTitle().strip(), content);
         return this.guidRepository.save(guid.convertToGuidEntity()).getGuidId();
     }
 

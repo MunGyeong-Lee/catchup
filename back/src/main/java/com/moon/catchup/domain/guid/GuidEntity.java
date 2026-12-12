@@ -26,7 +26,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * 가이드의 공통 정보와 작성 구조를 DB에 매핑한다.
  *
- * <p>원본 템플릿을 삭제한 뒤에도 작성 구조를 복원할 수 있도록 템플릿 식별자와 구조 복사본을 보관한다.
+ * <p>원본 템플릿을 삭제한 뒤에도 작성 구조를 복원할 수 있도록 템플릿 구조 복사본과 작성 설정을 보관한다.
  */
 @Entity
 @Table(name = "guids")
@@ -50,9 +50,6 @@ public class GuidEntity extends BaseEntity {
     @Column(name = "guid_type", nullable = false)
     private GuidType guidType;
 
-    @Column(name = "template_id", nullable = false)
-    private Long templateId;
-
     @Column(name = "title", nullable = false)
     private String title;
 
@@ -72,13 +69,11 @@ public class GuidEntity extends BaseEntity {
      * 최초 저장할 가이드의 작성 상태를 초기화한다.
      *
      * @param guidType 검증한 가이드 유형
-     * @param templateId 작성에 사용한 원본 템플릿 식별자
      * @param title 검증한 가이드 제목
      * @param content 복사한 템플릿 구조와 작성 설정의 저장 필드
      */
-    public GuidEntity(GuidType guidType, Long templateId, String title, Map<String, Object> content) {
+    public GuidEntity(GuidType guidType, String title, Map<String, Object> content) {
         this.guidType = guidType;
-        this.templateId = templateId;
         this.title = title;
         this.status = GuidStatus.DRAFT;
         this.content = normalizeContent(content);
