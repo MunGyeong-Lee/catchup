@@ -204,6 +204,31 @@
   overflow: auto;
 }
 
+.guid-discard-dialog {
+  width: min(28rem, calc(100% - 2rem));
+  padding: 1.25rem;
+  border: 1px solid #b9c8bf;
+  border-radius: 0.85rem;
+  color: #18251e;
+}
+
+.guid-discard-dialog::backdrop {
+  background: #18251e66;
+}
+
+.guid-discard-dialog h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.guid-discard-dialog .guid-actions {
+  flex-wrap: wrap;
+}
+
+.guid-discard-dialog button {
+  padding: 0.5rem 0.75rem;
+}
+
 .guid-actions {
   display: flex;
   justify-content: flex-end;
