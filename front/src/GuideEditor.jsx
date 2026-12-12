@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import ListPagination from './ListPagination.jsx'
 import SourceDetail from './SourceDetail.jsx'
-import { buildGuideRequest, fetchSourcePage } from './careerRequests.js'
+import { buildGuideRequest, fetchGuideDraft, fetchSourcePage } from './careerRequests.js'
 import { sourceTypeLabels } from './sourceTypeLabels.js'
 import { isParagraphTemplate, restoreTemplateDraft, templateDocumentTypes } from './templateDraft.js'
 import './GuideEditor.css'
@@ -141,9 +141,18 @@ function loadSources(key, signal) {
 function TextArea({ label, value, onChange }) {
   return (
     <label className="guid-field">{label}
-      <textarea value={value ?? ''} rows={3} onChange={event => onChange(event.target.value)} />
+      <textarea value={value ?? ''} rows={3} readOnly={!onChange}
+        onChange={onChange ? event => onChange(event.target.value) : undefined} />
     </label>
   )
+}
+
+function SavedSources({ sources }) {
+  return sources.length ? (
+    <ul className="guid-selected" aria-label="저장된 소스">
+      {sources.map(({ sourceId }, index) => <li key={`${sourceId}:${index}`}>소스 ID {sourceId}</li>)}
+    </ul>
+  ) : null
 }
 
 function MaterialsSettings({ settings, update, sourceTypes }) {
@@ -158,24 +167,28 @@ function MaterialsSettings({ settings, update, sourceTypes }) {
   return (
     <fieldset className="guid-settings-group">
       <legend>소재</legend>
-      <SourcePicker mode="materials" sourceTypes={sourceTypes} selected={materialList} onSelect={toggleSource} />
-      <TextArea label="직접 입력 소재" value={settings.directMaterial} onChange={directMaterial => update({ directMaterial })} />
+      {update ? <SourcePicker mode="materials" sourceTypes={sourceTypes} selected={materialList} onSelect={toggleSource} />
+        : <SavedSources sources={materialList} />}
+      <TextArea label="직접 입력 소재" value={settings.directMaterial}
+        onChange={update && (directMaterial => update({ directMaterial }))} />
     </fieldset>
   )
 }
 
 function GridSettings({ settings, update, sourceTypes }) {
+  const styleSources = settings.styleSource ? [settings.styleSource] : []
   return (
     <>
       <MaterialsSettings settings={settings} update={update} sourceTypes={sourceTypes} />
       <fieldset className="guid-settings-group">
         <legend>문체 및 어투</legend>
-        <SourcePicker mode="writing" sourceTypes={sourceTypes}
-          selected={settings.styleSource ? [settings.styleSource] : []}
+        {update ? <SourcePicker mode="writing" sourceTypes={sourceTypes} selected={styleSources}
           onSelect={source => update({ styleSource: settings.styleSource?.sourceId === source.sourceId ? null : source })} />
-        <TextArea label="직접 입력 문체" value={settings.directStyle} onChange={directStyle => update({ directStyle })} />
+          : <SavedSources sources={styleSources} />}
+        <TextArea label="직접 입력 문체" value={settings.directStyle}
+          onChange={update && (directStyle => update({ directStyle }))} />
       </fieldset>
-      <TextArea label="작성 예시" value={settings.example} onChange={example => update({ example })} />
+      <TextArea label="작성 예시" value={settings.example} onChange={update && (example => update({ example }))} />
     </>
   )
 }
@@ -221,16 +234,17 @@ function TemplatePreview({ page, paragraphMode, activeId, onSelect }) {
   )
 }
 
-function GuideDraft({ templateId, template, sourceTypes, onBusy, onSaved }) {
+function GuideDraft({ templateId, template, sourceTypes, onBusy, onSaved, onOpenGuide, savedPageEdits }) {
   const [title, setTitle] = useState(template.title)
   const [pageNumber, setPageNumber] = useState(1)
   const [activeId, setActiveId] = useState(null)
-  const [pageEdits, setPageEdits] = useState({})
+  const [pageEdits, setPageEdits] = useState(savedPageEdits ?? {})
   const [submitting, setSubmitting] = useState(false)
   const [guidId, setGuidId] = useState(null)
   const [error, setError] = useState(null)
   const [fieldErrors, setFieldErrors] = useState({})
   const inFlight = useRef(false)
+  const readOnly = savedPageEdits !== undefined
   const paragraphMode = isParagraphTemplate(template.documentType)
   const page = template.pages[pageNumber - 1]
   const pageSettings = pageEdits[pageNumber] ?? {}
@@ -258,7 +272,7 @@ function GuideDraft({ templateId, template, sourceTypes, onBusy, onSaved }) {
 
   async function submitGuide(event) {
     event.preventDefault()
-    if (inFlight.current || guidId !== null) return
+    if (readOnly || inFlight.current || guidId !== null) return
     if (!title.trim()) {
       setError('가이드 제목을 입력해 주세요.')
       return
@@ -297,7 +311,7 @@ function GuideDraft({ templateId, template, sourceTypes, onBusy, onSaved }) {
     <form className="guid-draft" onSubmit={submitGuide}>
       <fieldset className="guid-draft-fields" disabled={submitting || guidId !== null}>
         <label className="guid-field guid-title">가이드 제목
-          <input required value={title} onChange={event => setTitle(event.target.value)} />
+          <input required value={title} readOnly={readOnly} onChange={event => setTitle(event.target.value)} />
         </label>
         <div className="guid-workspace">
           <section className="guid-preview" aria-label="템플릿 미리 보기">
@@ -313,17 +327,21 @@ function GuideDraft({ templateId, template, sourceTypes, onBusy, onSaved }) {
             {paragraphMode ? paragraphPending ? (
               <TextArea label={`문단 ${paragraphIndex + 1} 작성 가이드 및 주의사항`}
                 value={pageSettings.paragraphs?.[activeId]}
-                onChange={guidelines => updatePage({ paragraphs: { ...pageSettings.paragraphs, [activeId]: guidelines } })} />
+                onChange={!readOnly && (guidelines => updatePage({
+                  paragraphs: { ...pageSettings.paragraphs, [activeId]: guidelines },
+                }))} />
             ) : (
               <>
-                <TextArea label="문항" value={pageSettings.question} onChange={question => updatePage({ question })} />
-                <MaterialsSettings key={pageNumber} settings={pageSettings} update={updatePage} sourceTypes={sourceTypes} />
+                <TextArea label="문항" value={pageSettings.question}
+                  onChange={!readOnly && (question => updatePage({ question }))} />
+                <MaterialsSettings key={pageNumber} settings={pageSettings}
+                  update={readOnly ? undefined : updatePage} sourceTypes={sourceTypes} />
                 <TextArea label="문항 작성 가이드 및 주의사항" value={pageSettings.guidelines}
-                  onChange={guidelines => updatePage({ guidelines })} />
+                  onChange={!readOnly && (guidelines => updatePage({ guidelines }))} />
               </>
             ) : (
               <GridSettings key={`${pageNumber}:${blockId}`} settings={pageSettings.blocks?.[blockId] ?? {}}
-                update={updateBlock} sourceTypes={sourceTypes} />
+                update={readOnly ? undefined : updateBlock} sourceTypes={sourceTypes} />
             )}
           </section>
         </div>
@@ -336,67 +354,113 @@ function GuideDraft({ templateId, template, sourceTypes, onBusy, onSaved }) {
         </div>
       )}
       {guidId !== null && <p role="status" className="guid-success">가이드를 저장했어요. 가이드 ID {guidId}</p>}
-      <div className="guid-actions">
-        <button className="guid-save" type="submit" disabled={submitting || guidId !== null}>
-          {submitting ? '저장 중…' : '가이드 저장'}
-        </button>
-      </div>
+      {!readOnly && (
+        <div className="guid-actions">
+          {guidId !== null && <button type="button" onClick={() => onOpenGuide(guidId)}>저장한 가이드 열기</button>}
+          <button className="guid-save" type="submit" disabled={submitting || guidId !== null}>
+            {submitting ? '저장 중…' : '가이드 저장'}
+          </button>
+        </div>
+      )}
     </form>
   )
 }
 
-export default function GuideEditor({ onBack, sourceTypes }) {
-  const [documentType, setDocumentType] = useState('RESUME')
-  const [templateId, setTemplateId] = useState(null)
-  const [submitting, setSubmitting] = useState(false)
-  const [saved, setSaved] = useState(false)
-  const [templates, retryTemplates] = useLoad(loadTemplates, 'templates')
-  const [detail, retryDetail] = useLoad(loadTemplate, templateId)
+function GuideScreen({ title, closeLabel, onBack, busy, children }) {
   const backButton = useRef(null)
   useEffect(() => { backButton.current.focus() }, [])
-
-  const availableTemplates = templates?.data?.filter(template => template.document_type === documentType) ?? []
-  const detailTemplate = detail?.data?.documentType === documentType ? detail.data : null
 
   return (
     <div className="career-library career-editor guid-editor">
       <CareerLibraryHeader />
       <main className="guid-main">
         <header className="guid-header">
-          <button ref={backButton} type="button" className="career-editor-back" disabled={submitting} onClick={onBack}>
-            ← 가이드 작성 닫기
+          <button ref={backButton} type="button" className="career-editor-back" disabled={busy} onClick={onBack}>
+            ← {closeLabel}
           </button>
-          <h1>가이드 만들기</h1>
+          <h1>{title}</h1>
         </header>
-        <fieldset className="guid-template-fields" disabled={submitting || saved}>
-          <label className="guid-field">가이드 유형
-            <select value={documentType} onChange={event => { setDocumentType(event.target.value); setTemplateId(null) }}>
-              {Object.entries(templateDocumentTypes).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
-            </select>
-          </label>
-          <label className="guid-field">템플릿
-            <select value={templateId ?? ''} onChange={event => setTemplateId(Number(event.target.value) || null)}
-              disabled={!availableTemplates.length}>
-              <option value="">템플릿 선택</option>
-              {availableTemplates.map(template => (
-                <option key={template.template_id} value={template.template_id}>{template.title}</option>
-              ))}
-            </select>
-          </label>
-        </fieldset>
-        {!templates && <p role="status">템플릿 목록을 불러오는 중이에요.</p>}
-        {templates?.error && (
-          <p role="alert">템플릿 목록을 불러오지 못했어요. <button type="button" onClick={retryTemplates}>다시 시도</button></p>
-        )}
-        {templates?.data && !availableTemplates.length && <p>이 유형의 템플릿이 없어요.</p>}
-        {templateId !== null && !detail && <p role="status">템플릿을 불러오는 중이에요.</p>}
-        {detail?.error && <p role="alert">{detail.error} <button type="button" onClick={retryDetail}>다시 시도</button></p>}
-        {detail?.data && !detailTemplate && <p role="alert">가이드 유형과 템플릿의 유형이 달라요.</p>}
-        {detailTemplate && (
-          <GuideDraft key={templateId} templateId={templateId} template={detailTemplate} sourceTypes={sourceTypes}
-            onBusy={setSubmitting} onSaved={setSaved} />
-        )}
+        {children}
       </main>
     </div>
   )
+}
+
+function SavedGuide({ guideId, onBack }) {
+  const [result, retry] = useLoad(fetchGuideDraft, guideId)
+
+  return (
+    <GuideScreen title="저장된 가이드" closeLabel="가이드 상세 닫기" onBack={onBack}>
+      {!result && <p role="status">가이드를 불러오는 중이에요.</p>}
+      {result?.data === null && <p role="alert">가이드를 찾을 수 없어요.</p>}
+      {result?.error && (
+        <p role="alert">가이드를 불러오지 못했어요. <button type="button" onClick={retry}>다시 시도</button></p>
+      )}
+      {result?.data && (
+        <>
+          <p>가이드 유형 {templateDocumentTypes[result.data.template.documentType]}</p>
+          <GuideDraft key={guideId} template={result.data.template} savedPageEdits={result.data.pageEdits} />
+        </>
+      )}
+    </GuideScreen>
+  )
+}
+
+function NewGuide({ onBack, sourceTypes, onOpenGuide }) {
+  const [documentType, setDocumentType] = useState('RESUME')
+  const [templateId, setTemplateId] = useState(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [templates, retryTemplates] = useLoad(loadTemplates, 'templates')
+  const [detail, retryDetail] = useLoad(loadTemplate, templateId)
+  const availableTemplates = templates?.data?.filter(template => template.document_type === documentType) ?? []
+  const detailTemplate = detail?.data?.documentType === documentType ? detail.data : null
+
+  return (
+    <GuideScreen title="가이드 만들기" closeLabel="가이드 작성 닫기" onBack={onBack} busy={submitting}>
+      <form className="guid-open" onSubmit={event => {
+        event.preventDefault()
+        onOpenGuide(new FormData(event.currentTarget).get('guideId'))
+      }}>
+        <label className="guid-field">저장된 가이드 ID
+          <input name="guideId" inputMode="numeric" pattern="[1-9][0-9]{0,18}" required disabled={submitting} />
+        </label>
+        <button type="submit" disabled={submitting}>가이드 열기</button>
+      </form>
+      <fieldset className="guid-template-fields" disabled={submitting || saved}>
+        <label className="guid-field">가이드 유형
+          <select value={documentType} onChange={event => { setDocumentType(event.target.value); setTemplateId(null) }}>
+            {Object.entries(templateDocumentTypes).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
+          </select>
+        </label>
+        <label className="guid-field">템플릿
+          <select value={templateId ?? ''} onChange={event => setTemplateId(Number(event.target.value) || null)}
+            disabled={!availableTemplates.length}>
+            <option value="">템플릿 선택</option>
+            {availableTemplates.map(template => (
+              <option key={template.template_id} value={template.template_id}>{template.title}</option>
+            ))}
+          </select>
+        </label>
+      </fieldset>
+      {!templates && <p role="status">템플릿 목록을 불러오는 중이에요.</p>}
+      {templates?.error && (
+        <p role="alert">템플릿 목록을 불러오지 못했어요. <button type="button" onClick={retryTemplates}>다시 시도</button></p>
+      )}
+      {templates?.data && !availableTemplates.length && <p>이 유형의 템플릿이 없어요.</p>}
+      {templateId !== null && !detail && <p role="status">템플릿을 불러오는 중이에요.</p>}
+      {detail?.error && <p role="alert">{detail.error} <button type="button" onClick={retryDetail}>다시 시도</button></p>}
+      {detail?.data && !detailTemplate && <p role="alert">가이드 유형과 템플릿의 유형이 달라요.</p>}
+      {detailTemplate && (
+        <GuideDraft key={templateId} templateId={templateId} template={detailTemplate} sourceTypes={sourceTypes}
+          onBusy={setSubmitting} onSaved={setSaved} onOpenGuide={onOpenGuide} />
+      )}
+    </GuideScreen>
+  )
+}
+
+export default function GuideEditor({ guideId, onBack, sourceTypes, onOpenGuide }) {
+  return guideId === null
+    ? <NewGuide onBack={onBack} sourceTypes={sourceTypes} onOpenGuide={onOpenGuide} />
+    : <SavedGuide guideId={guideId} onBack={onBack} />
 }

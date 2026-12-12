@@ -29,6 +29,18 @@
   margin-top: 1rem;
 }
 
+.guid-open {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.guid-open button {
+  padding: 0.65rem 0.75rem;
+}
+
 .guid-field {
   display: grid;
   gap: 0.45rem;
@@ -195,6 +207,7 @@
 .guid-actions {
   display: flex;
   justify-content: flex-end;
+  gap: 0.5rem;
   margin-top: 1rem;
 }
 

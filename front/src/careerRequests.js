@@ -1,4 +1,43 @@
-import { isParagraphTemplate } from './templateDraft.js'
+import { isParagraphTemplate, restoreTemplateDraft } from './templateDraft.js'
+
+function restoreMaterials(materials) {
+  return { materialList: materials?.source_ids.map(sourceId => ({ sourceId })) ?? [],
+    directMaterial: materials?.direct_input }
+}
+
+export function restoreGuideDraft(guide) {
+  const template = restoreTemplateDraft({
+    document_type: guide.guid_type,
+    title: guide.title,
+    structure: guide.template_structure,
+  })
+  const paragraphMode = isParagraphTemplate(template.documentType)
+  const pageEdits = Object.fromEntries(guide.pages.map(page => [
+    page.page_number,
+    paragraphMode ? {
+      question: page.question,
+      ...restoreMaterials(page.materials),
+      guidelines: page.guidelines,
+      paragraphs: Object.fromEntries(page.paragraphs.map(paragraph => [paragraph.paragraph_id, paragraph.guidelines])),
+    } : {
+      blocks: Object.fromEntries(page.blocks.map(block => [block.block_id, {
+        ...restoreMaterials(block.materials),
+        styleSource: block.writing_style?.source_id == null ? null : { sourceId: block.writing_style.source_id },
+        directStyle: block.writing_style?.direct_input,
+        example: block.example,
+      }])),
+    },
+  ]))
+  return { template, pageEdits }
+}
+
+export async function fetchGuideDraft(guideId, signal) {
+  const response = await fetch(`/api/documents/${encodeURIComponent(guideId)}`, { signal, cache: 'no-store' })
+  const body = await response.json()
+  if (response.status === 404 && body.error === 'GUID_NOT_FOUND') return null
+  if (!response.ok || body.error !== null || !body.response) throw new Error('Guide detail failed')
+  return restoreGuideDraft(body.response)
+}
 
 function materialsPayload({ materialList = [], directMaterial } = {}) {
   if (!materialList.length && directMaterial === undefined) return undefined
