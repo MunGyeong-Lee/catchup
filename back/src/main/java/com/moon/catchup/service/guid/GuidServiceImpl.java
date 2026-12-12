@@ -24,6 +24,7 @@ import com.moon.catchup.domain.guid.GridGuidContentVo;
 import com.moon.catchup.domain.guid.GridGuidPageVo;
 import com.moon.catchup.domain.guid.GuidBlockVo;
 import com.moon.catchup.domain.guid.GuidContentVo;
+import com.moon.catchup.domain.guid.GuidEntity;
 import com.moon.catchup.domain.guid.GuidMaterialsVo;
 import com.moon.catchup.domain.guid.GuidSummaryVo;
 import com.moon.catchup.domain.guid.GuidVo;
@@ -49,7 +50,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 가이드 등록 요청을 검증해 저장하고 목록 요약을 조회한다.
+ * 가이드 등록 요청을 검증해 저장하고 목록과 상세 내용을 조회한다.
  *
  * <p>페이지와 작성 위치의 식별자를 각각 검증하며, 템플릿 순서대로 복사본과 작성 설정을 한 트랜잭션에 저장한다.
  */
@@ -59,6 +60,20 @@ public class GuidServiceImpl implements GuidService {
     private final GuidRepository guidRepository;
     private final TemplateRepository templateRepository;
     private final SourceRepository sourceRepository;
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional(readOnly = true)
+    public GuidVo get(long guidId) {
+        GuidEntity guid = this.guidRepository.findById(guidId)
+                .orElseThrow(() -> new ApiException(ErrorCode.GUID_NOT_FOUND));
+
+        GuidContentVo content = switch (guid.getGuidType()) {
+            case RESUME, CAREER_DESCRIPTION, PORTFOLIO -> GridGuidContentVo.from(guid.getContent());
+            case COVER_LETTER -> CoverLetterGuidContentVo.from(guid.getContent());
+        };
+        return GuidVo.from(guid, content);
+    }
 
     /**
      * {@inheritDoc}
