@@ -7,7 +7,7 @@ import com.moon.catchup.domain.guid.GuidSummaryVo;
 import com.moon.catchup.domain.guid.GuidVo;
 import org.springframework.data.domain.Page;
 
-/** 가이드 등록, 조회와 수정을 제공한다. */
+/** 가이드 등록, 조회, 수정과 삭제를 제공한다. */
 public interface GuidService {
     /**
      * 가이드 식별자로 저장된 상세 내용을 조회한다.
@@ -57,4 +57,15 @@ public interface GuidService {
      * @throws ApiException 가이드, 원본 템플릿 또는 선택한 소스가 없거나 유형과 작성 위치가 유효하지 않은 경우
      */
     public void update(long guidId, GuidUpdateRequest req);
+
+    /**
+     * 식별자로 대상 가이드를 삭제한다.
+     *
+     * <p>쓰기 트랜잭션에서 대상 가이드 행만 삭제하여 원본 템플릿, 참조 소스와 첨부파일,
+     * 다른 가이드를 보존한다. 같은 가이드에 대한 동시 삭제는 한 건만 성공한다.
+     *
+     * @param guidId 삭제할 가이드 식별자
+     * @throws ApiException 대상이 처음부터 없거나 이미 삭제된 경우 (GUID_NOT_FOUND)
+     */
+    public void delete(long guidId);
 }
