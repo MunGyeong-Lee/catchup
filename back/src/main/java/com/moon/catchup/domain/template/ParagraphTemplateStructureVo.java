@@ -34,7 +34,7 @@ public final class ParagraphTemplateStructureVo implements TemplateStructureVo {
      *
      * @param fields 템플릿의 저장 필드
      */
-    private ParagraphTemplateStructureVo(Map<String, Object> fields) {
+    private ParagraphTemplateStructureVo(Map<?, ?> fields) {
         List<?> storedPageList = (List<?>) fields.get("pages");
         this.pages = storedPageList.stream()
                 .map(page -> ParagraphTemplatePageVo.from((Map<?, ?>) page))
@@ -47,7 +47,7 @@ public final class ParagraphTemplateStructureVo implements TemplateStructureVo {
      * @param fields 템플릿의 저장 필드
      * @return 저장된 편집 구조
      */
-    public static ParagraphTemplateStructureVo from(Map<String, Object> fields) {
+    public static ParagraphTemplateStructureVo from(Map<?, ?> fields) {
         return new ParagraphTemplateStructureVo(fields);
     }
 
