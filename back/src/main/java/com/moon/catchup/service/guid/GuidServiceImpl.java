@@ -57,7 +57,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 가이드 등록과 수정 요청을 검증해 저장하고 가이드 조회와 삭제를 처리한다.
  *
- * <p>페이지와 작성 위치의 식별자를 각각 검증하며, 템플릿 순서대로 복사본과 작성 설정을 한 트랜잭션에 저장한다.
+ * <p>등록은 원본 템플릿 구조를 복사하고, 수정은 저장된 복사본의 순서에 따라 작성 설정을 저장한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -126,20 +126,23 @@ public class GuidServiceImpl implements GuidService {
                     Map.of("guidType", "저장된 가이드와 요청한 가이드 유형이 일치해야 합니다."));
         }
 
-        TemplateEntity template = this.getTemplate(guid.getTemplateId(), guid.getGuidType());
+        Map<?, ?> templateStructure = (Map<?, ?>) guid.getContent().get("templateStructure");
         GuidContentVo updatedContent = switch (req) {
             case GridGuidUpdateRequest gridRequest -> this.createGridContent(
-                    gridRequest.getPageList(), GridTemplateStructureVo.from(template.getStructure()));
+                    gridRequest.getPageList(), GridTemplateStructureVo.from(templateStructure));
             case CoverLetterGuidUpdateRequest coverLetterRequest -> this.createCoverLetterContent(
-                    coverLetterRequest.getPageList(), ParagraphTemplateStructureVo.from(template.getStructure()));
+                    coverLetterRequest.getPageList(), ParagraphTemplateStructureVo.from(templateStructure));
         };
         GuidUpdateVo update = GuidUpdateVo.of(req.getTitle(), updatedContent);
-        Map<String, Object> updatedFields = update.getContent().toStoredFields();
-        if (restoreContent(guid).toStoredFields().equals(updatedFields)) {
-            guid.update(update.getTitle(), guid.getContent());
+        Object updatedPages = update.getContent().toStoredFields().get("pages");
+        Map<String, Object> storedFields = guid.getContent();
+        if (restoreContent(guid).toStoredFields().get("pages").equals(updatedPages)) {
+            guid.update(update.getTitle(), storedFields);
             return;
         }
 
+        Map<String, Object> updatedFields = new HashMap<>(storedFields);
+        updatedFields.put("pages", updatedPages);
         guid.update(update.getTitle(), updatedFields);
     }
 
@@ -217,7 +220,7 @@ public class GuidServiceImpl implements GuidService {
      * 한 페이지에 속한 블록의 작성 설정을 조립한다.
      *
      * @param pageRequest 페이지 작성 설정
-     * @param templatePage 페이지의 원본 템플릿 블록
+     * @param templatePage 페이지의 템플릿 블록
      * @return 검증한 페이지 설정
      */
     private GridGuidPageVo createGridPage(GridGuidPageRequest pageRequest, GridTemplatePageVo templatePage) {
@@ -252,7 +255,7 @@ public class GuidServiceImpl implements GuidService {
      * 한 문항의 문단 작성 설정과 소재를 조립한다.
      *
      * @param pageRequest 문항별 작성 설정
-     * @param templatePage 페이지의 원본 템플릿 문단
+     * @param templatePage 페이지의 템플릿 문단
      * @return 검증한 문항 설정
      */
     private CoverLetterPageVo createCoverLetterPage(CoverLetterPageRequest pageRequest,
