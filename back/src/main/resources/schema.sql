@@ -51,14 +51,10 @@ CREATE TABLE IF NOT EXISTS guids (
     template_id bigint NOT NULL,
     title text NOT NULL,
     status text NOT NULL,
-    edit_version bigint NOT NULL DEFAULT 0,
     content jsonb NOT NULL CHECK (jsonb_typeof(content) = 'object'),
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
-
--- 기존 가이드의 편집 버전을 0으로 초기화하고 이미 기록된 버전을 보존한다.
-ALTER TABLE guids ADD COLUMN IF NOT EXISTS edit_version bigint NOT NULL DEFAULT 0;
 
 -- 기존 가이드의 JSONB와 공통 정보를 보존하면서 사용하지 않는 구조 버전 컬럼을 제거한다.
 ALTER TABLE guids DROP COLUMN IF EXISTS structure_version;
