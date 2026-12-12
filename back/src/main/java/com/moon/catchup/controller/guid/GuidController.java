@@ -1,26 +1,30 @@
 package com.moon.catchup.controller.guid;
 
 import com.moon.catchup.common.http.ApiException;
+import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.common.http.PageResponse;
 import com.moon.catchup.common.http.ResponseVo;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateResponse;
 import com.moon.catchup.controller.guid.dto.GuidDetailsResponse;
 import com.moon.catchup.controller.guid.dto.GuidListResponse;
+import com.moon.catchup.controller.guid.dto.GuidUpdateRequest;
 import com.moon.catchup.service.guid.GuidService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 가이드 등록과 목록·상세 조회 HTTP 요청을 처리한다. */
+/** 가이드 등록, 목록·상세 조회와 수정 HTTP 요청을 처리한다. */
 @RestController
 @RequiredArgsConstructor
 public class GuidController implements GuidDocs {
@@ -37,6 +41,44 @@ public class GuidController implements GuidDocs {
     @GetMapping("/api/documents/{documentId}")
     public ResponseVo get(@PathVariable("documentId") long documentId) {
         return ResponseVo.buildResponse(GuidDetailsResponse.from(this.guidService.get(documentId)));
+    }
+
+    /**
+     * 가이드 수정
+     *
+     * @param documentId 수정할 가이드 식별자
+     * @param req 가이드 유형, 제목과 페이지별 작성 설정
+     * @return 응답 데이터가 없는 공통 성공 응답
+     * @throws ApiException 가이드, 원본 템플릿 또는 소스가 없거나 작성 설정이 유효하지 않은 경우
+     */
+    @Override
+    @PutMapping(path = "/api/documents/{documentId}", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseVo update(@PathVariable("documentId") long documentId, @Valid @RequestBody GuidUpdateRequest req) {
+        try {
+            this.guidService.update(documentId, req);
+        } catch (OptimisticLockingFailureException updateFailure) {
+            throw this.resolveUpdateFailure(documentId, updateFailure);
+        }
+        return ResponseVo.buildResponse();
+    }
+
+    /**
+     * 수정 트랜잭션이 종료된 뒤 삭제된 가이드에 한해 대상 없음 오류를 반환한다.
+     *
+     * @param documentId 수정할 가이드 식별자
+     * @param updateFailure 저장 시 발생한 잠금 예외
+     * @return 대상 없음 오류 또는 원래 잠금 예외
+     */
+    private RuntimeException resolveUpdateFailure(long documentId, OptimisticLockingFailureException updateFailure) {
+        try {
+            this.guidService.get(documentId);
+        } catch (RuntimeException lookupFailure) {
+            if (lookupFailure instanceof ApiException apiException && apiException.getCode() == ErrorCode.GUID_NOT_FOUND) {
+                return new ApiException(ErrorCode.GUID_NOT_FOUND, updateFailure);
+            }
+            updateFailure.addSuppressed(lookupFailure);
+        }
+        return updateFailure;
     }
 
     /**
