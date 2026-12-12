@@ -90,12 +90,15 @@ public class GuidGetIntegrationTest {
 
         JsonNode actual = this.readJson(this.request(GUID_PATH + "/" + guidId).GET().build(), 200);
         JsonNode actualDetail = actual.path("response");
+        assertThat(actualDetail.has("template_id")).isFalse();
+        assertThat(actualDetail.path("template_structure")).isEqualTo(detail.path("template_structure"));
+        assertThat(actualDetail.path("pages")).isEqualTo(detail.path("pages"));
         for (String field : List.of("created_at", "updated_at")) {
             String timestamp = actualDetail.path(field).asString();
             Instant.parse(timestamp);
             detail.put(field, timestamp);
         }
-        detail.put("guid_id", guidId).put("guid_type", guidType).put("template_id", templateId)
+        detail.put("guid_id", guidId).put("guid_type", guidType)
                 .put("title", "상세 조회 검증");
 
         // 전체 응답을 비교해 저장 순서와 값뿐 아니라 공개 필드 집합도 확인한다.
@@ -140,9 +143,24 @@ public class GuidGetIntegrationTest {
         assertThat(responses.path("200").path("content").path(JSON).path("schema").path("$ref").asString())
                 .endsWith("/GuidDetailsEnvelope");
 
+        JsonNode examples = responses.path("200").path("content").path(JSON).path("examples");
+        assertThat(examples.propertyNames()).containsExactlyInAnyOrder("GRID", "COVER_LETTER");
+        for (String exampleName : List.of("GRID", "COVER_LETTER")) {
+            JsonNode exampleDetail = examples.path(exampleName).path("value").path("response");
+            assertThat(exampleDetail.propertyNames()).contains("template_structure", "pages")
+                    .doesNotContain("template_id");
+        }
+
         JsonNode schemas = openApi.path("components").path("schemas");
         assertThat(schemas.path("GuidDetailsEnvelope").path("properties").path("response").path("$ref").asString())
                 .endsWith("/GuidDetailsResponse");
+        for (String schemaName : List.of("GuidDetailsResponse", "GridGuidDetailsResponse",
+                "CoverLetterGuidDetailsResponse")) {
+            JsonNode schema = schemas.path(schemaName);
+            assertThat(schema.isObject()).isTrue();
+            assertThat(schema.path("properties").has("template_id")).isFalse();
+            assertThat(schema.path("required").valueStream().map(JsonNode::asString)).doesNotContain("template_id");
+        }
         JsonNode detailSchema = schemas.path("GuidDetailsResponse");
         assertThat(detailSchema.path("oneOf").size()).isEqualTo(2);
         JsonNode discriminator = detailSchema.path("discriminator");

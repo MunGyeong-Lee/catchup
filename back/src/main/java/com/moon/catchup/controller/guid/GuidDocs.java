@@ -36,7 +36,7 @@ public interface GuidDocs {
                     examples = {
                             @ExampleObject(name = "GRID", value = """
                                     {"error":null,"error_message":null,"response":{
-                                      "guid_id":42,"guid_type":"RESUME","template_id":5,"title":"이력서 가이드",
+                                      "guid_id":42,"guid_type":"RESUME","title":"이력서 가이드",
                                       "status":"DRAFT","created_at":"2026-11-22T10:00:00Z",
                                       "updated_at":"2026-11-22T10:00:00Z",
                                       "template_structure":{"pages":[{"orientation":"PORTRAIT","blocks":[
@@ -52,7 +52,7 @@ public interface GuidDocs {
                                     """),
                             @ExampleObject(name = "COVER_LETTER", value = """
                                     {"error":null,"error_message":null,"response":{
-                                      "guid_id":43,"guid_type":"COVER_LETTER","template_id":6,"title":"자기소개서 가이드",
+                                      "guid_id":43,"guid_type":"COVER_LETTER","title":"자기소개서 가이드",
                                       "status":"DRAFT","created_at":"2026-11-22T10:00:00Z",
                                       "updated_at":"2026-11-22T10:00:00Z",
                                       "template_structure":{"pages":[{"heading_id":1,"paragraph_ids":[2,1]},
