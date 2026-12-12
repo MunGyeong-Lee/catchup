@@ -9,13 +9,16 @@ import java.util.stream.IntStream;
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.controller.guid.dto.CoverLetterGuidCreateRequest;
+import com.moon.catchup.controller.guid.dto.CoverLetterGuidUpdateRequest;
 import com.moon.catchup.controller.guid.dto.CoverLetterPageRequest;
 import com.moon.catchup.controller.guid.dto.CoverLetterParagraphRequest;
 import com.moon.catchup.controller.guid.dto.GridGuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GridGuidPageRequest;
+import com.moon.catchup.controller.guid.dto.GridGuidUpdateRequest;
 import com.moon.catchup.controller.guid.dto.GuidBlockRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidMaterialsRequest;
+import com.moon.catchup.controller.guid.dto.GuidUpdateRequest;
 import com.moon.catchup.controller.guid.dto.GuidWritingStyleRequest;
 import com.moon.catchup.domain.guid.CoverLetterGuidContentVo;
 import com.moon.catchup.domain.guid.CoverLetterPageVo;
@@ -27,6 +30,8 @@ import com.moon.catchup.domain.guid.GuidContentVo;
 import com.moon.catchup.domain.guid.GuidEntity;
 import com.moon.catchup.domain.guid.GuidMaterialsVo;
 import com.moon.catchup.domain.guid.GuidSummaryVo;
+import com.moon.catchup.domain.guid.GuidType;
+import com.moon.catchup.domain.guid.GuidUpdateVo;
 import com.moon.catchup.domain.guid.GuidVo;
 import com.moon.catchup.domain.guid.GuidWritingStyleVo;
 import com.moon.catchup.domain.source.SourceEntity;
@@ -50,7 +55,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 가이드 등록 요청을 검증해 저장하고 목록과 상세 내용을 조회한다.
+ * 가이드 등록과 수정 요청을 검증해 저장하고 목록과 상세 내용을 조회한다.
  *
  * <p>페이지와 작성 위치의 식별자를 각각 검증하며, 템플릿 순서대로 복사본과 작성 설정을 한 트랜잭션에 저장한다.
  */
@@ -65,14 +70,8 @@ public class GuidServiceImpl implements GuidService {
     @Override
     @Transactional(readOnly = true)
     public GuidVo get(long guidId) {
-        GuidEntity guid = this.guidRepository.findById(guidId)
-                .orElseThrow(() -> new ApiException(ErrorCode.GUID_NOT_FOUND));
-
-        GuidContentVo content = switch (guid.getGuidType()) {
-            case RESUME, CAREER_DESCRIPTION, PORTFOLIO -> GridGuidContentVo.from(guid.getContent());
-            case COVER_LETTER -> CoverLetterGuidContentVo.from(guid.getContent());
-        };
-        return GuidVo.from(guid, content);
+        GuidEntity guid = this.getGuide(guidId);
+        return GuidVo.from(guid, restoreContent(guid));
     }
 
     /**
@@ -105,33 +104,99 @@ public class GuidServiceImpl implements GuidService {
     @Override
     @Transactional
     public long create(GuidCreateRequest req) {
-        TemplateEntity template = this.templateRepository.findById(req.getTemplateId())
-                .orElseThrow(() -> new ApiException(ErrorCode.TEMPLATE_NOT_FOUND));
-        if (!template.getDocumentType().name().equals(req.getGuidType().name())) {
-            throw new ApiException(ErrorCode.VALIDATION_FAILED,
-                    Map.of("guidType", "선택한 템플릿과 가이드 유형이 일치해야 합니다."));
-        }
+        TemplateEntity template = this.getTemplate(req.getTemplateId(), req.getGuidType());
 
         GuidContentVo content = switch (req) {
             case GridGuidCreateRequest gridRequest -> this.createGridContent(
-                    gridRequest, GridTemplateStructureVo.from(template.getStructure()));
+                    gridRequest.getPageList(), GridTemplateStructureVo.from(template.getStructure()));
             case CoverLetterGuidCreateRequest coverLetterRequest -> this.createCoverLetterContent(
-                    coverLetterRequest, ParagraphTemplateStructureVo.from(template.getStructure()));
+                    coverLetterRequest.getPageList(), ParagraphTemplateStructureVo.from(template.getStructure()));
         };
         GuidVo guid = GuidVo.of(req.getGuidType(), template.getId(), req.getTitle().strip(), content);
         return this.guidRepository.save(guid.convertToGuidEntity()).getGuidId();
     }
 
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public void update(long guidId, GuidUpdateRequest req) {
+        GuidEntity guid = this.getGuide(guidId);
+        if (guid.getGuidType() != req.getGuidType()) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED,
+                    Map.of("guidType", "저장된 가이드와 요청한 가이드 유형이 일치해야 합니다."));
+        }
+
+        TemplateEntity template = this.getTemplate(guid.getTemplateId(), guid.getGuidType());
+        GuidContentVo updatedContent = switch (req) {
+            case GridGuidUpdateRequest gridRequest -> this.createGridContent(
+                    gridRequest.getPageList(), GridTemplateStructureVo.from(template.getStructure()));
+            case CoverLetterGuidUpdateRequest coverLetterRequest -> this.createCoverLetterContent(
+                    coverLetterRequest.getPageList(), ParagraphTemplateStructureVo.from(template.getStructure()));
+        };
+        GuidUpdateVo update = GuidUpdateVo.of(req.getTitle(), updatedContent);
+        Map<String, Object> updatedFields = update.getContent().toStoredFields();
+        if (restoreContent(guid).toStoredFields().equals(updatedFields)) {
+            guid.update(update.getTitle(), guid.getContent());
+            return;
+        }
+
+        guid.update(update.getTitle(), updatedFields);
+    }
+
+    /**
+     * 원본 템플릿을 조회하고 가이드 유형과 일치하는지 확인한다.
+     *
+     * @param templateId 원본 템플릿 식별자
+     * @param guidType 가이드 유형
+     * @return 검증한 원본 템플릿
+     * @throws ApiException 원본 템플릿이 없거나 가이드와 유형이 다른 경우
+     */
+    private TemplateEntity getTemplate(long templateId, GuidType guidType) {
+        TemplateEntity template = this.templateRepository.findById(templateId)
+                .orElseThrow(() -> new ApiException(ErrorCode.TEMPLATE_NOT_FOUND));
+        if (!template.getDocumentType().name().equals(guidType.name())) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED,
+                    Map.of("guidType", "선택한 템플릿과 가이드 유형이 일치해야 합니다."));
+        }
+        return template;
+    }
+
+    /**
+     * 저장된 가이드를 조회한다.
+     *
+     * @param guidId 가이드 식별자
+     * @return 저장된 가이드
+     * @throws ApiException 가이드가 없는 경우
+     */
+    private GuidEntity getGuide(long guidId) {
+        return this.guidRepository.findById(guidId)
+                .orElseThrow(() -> new ApiException(ErrorCode.GUID_NOT_FOUND));
+    }
+
+    /**
+     * 저장된 템플릿 복사본과 작성 설정을 가이드 유형에 맞게 복원한다.
+     *
+     * @param guid 저장된 가이드
+     * @return 기존 소스 객체를 식별자로 정규화한 콘텐츠
+     */
+    private static GuidContentVo restoreContent(GuidEntity guid) {
+        return switch (guid.getGuidType()) {
+            case RESUME, CAREER_DESCRIPTION, PORTFOLIO -> GridGuidContentVo.from(guid.getContent());
+            case COVER_LETTER -> CoverLetterGuidContentVo.from(guid.getContent());
+        };
+    }
+
     /**
      * 페이지와 그리드 블록을 템플릿 순서대로 연결한다.
      *
-     * @param req 그리드형 등록 요청
-     * @param templateStructure 복사할 템플릿 구조
+     * @param requestedPageList 그리드형 페이지 작성 설정 요청 목록
+     * @param templateStructure 작성 위치를 검증할 템플릿 구조
      * @return 검증한 그리드형 콘텐츠
      */
-    private GridGuidContentVo createGridContent(GridGuidCreateRequest req, GridTemplateStructureVo templateStructure) {
+    private GridGuidContentVo createGridContent(List<GridGuidPageRequest> requestedPageList,
+                                               GridTemplateStructureVo templateStructure) {
         List<GridTemplatePageVo> templatePageList = templateStructure.getPages();
-        List<GridGuidPageRequest> pageRequestList = inTemplateOrder(req.getPageList(),
+        List<GridGuidPageRequest> pageRequestList = inTemplateOrder(requestedPageList,
                 pageNumbers(templatePageList.size()), GridGuidPageRequest::getPageNumber, "pageList");
         List<GridGuidPageVo> pageList = pageRequestList.stream()
                 .map(page -> this.createGridPage(page, templatePageList.get(page.getPageNumber() - 1)))
@@ -159,14 +224,14 @@ public class GuidServiceImpl implements GuidService {
     /**
      * 페이지와 자기소개서 문단을 템플릿 순서대로 연결한다.
      *
-     * @param req 자기소개서 등록 요청
-     * @param templateStructure 복사할 템플릿 구조
+     * @param requestedPageList 자기소개서 페이지 작성 설정 요청 목록
+     * @param templateStructure 작성 위치를 검증할 템플릿 구조
      * @return 검증한 자기소개서 콘텐츠
      */
-    private CoverLetterGuidContentVo createCoverLetterContent(CoverLetterGuidCreateRequest req,
+    private CoverLetterGuidContentVo createCoverLetterContent(List<CoverLetterPageRequest> requestedPageList,
                                                                ParagraphTemplateStructureVo templateStructure) {
         List<ParagraphTemplatePageVo> templatePageList = templateStructure.getPages();
-        List<CoverLetterPageRequest> pageRequestList = inTemplateOrder(req.getPageList(),
+        List<CoverLetterPageRequest> pageRequestList = inTemplateOrder(requestedPageList,
                 pageNumbers(templatePageList.size()), CoverLetterPageRequest::getPageNumber, "pageList");
         List<CoverLetterPageVo> pageList = pageRequestList.stream()
                 .map(page -> this.createCoverLetterPage(page, templatePageList.get(page.getPageNumber() - 1)))
