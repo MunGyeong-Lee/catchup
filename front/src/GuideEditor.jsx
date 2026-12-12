@@ -231,7 +231,7 @@ function TemplatePreview({ page, paragraphMode, activeId, onSelect }) {
 }
 
 function GuideDraft({
-  templateId, template: initialTemplate, sourceTypes, onBusy, onSaved, onOpenGuide, savedPageEdits, documentId, onBack,
+  templateId, template: initialTemplate, sourceTypes, onBusy, onSaved, onOpenGuide, savedPageEdits, documentId, onBack, onRequestDelete,
 }) {
   const editing = documentId !== undefined
   const [template, setTemplate] = useState(initialTemplate)
@@ -327,6 +327,7 @@ function GuideDraft({
       if (editing) {
         const payload = buildGuideUpdateRequest(template, title, pageEdits)
         await saveGuideUpdate(documentId, payload)
+        setTemplate(previous => ({ ...previous, title: payload.title }))
         setTitle(payload.title)
         setBaseline(currentKey)
         setUpdateSaved(true)
@@ -413,6 +414,8 @@ function GuideDraft({
         </div>
       )}
       <div className="guid-actions">
+        {editing && <button type="button" disabled={submitting}
+          onClick={() => onRequestDelete(documentId, template.title)}>가이드 삭제</button>}
         {guidId !== null && <button type="button" onClick={() => onOpenGuide(guidId)}>저장한 가이드 열기</button>}
         <button className="guid-save" type="submit" disabled={submitting || guidId !== null || (editing && !dirty)}>
           {submitting ? '저장 중…' : '가이드 저장'}
@@ -489,11 +492,11 @@ function GuideScreen({ title, closeLabel, onBack, busy, children }) {
   )
 }
 
-function SavedGuide({ guideId, onBack, sourceTypes, onOpenGuide }) {
+function SavedGuide({ guideId, onBack, sourceTypes, onOpenGuide, onRequestDelete }) {
   const [result, retry] = useLoad(fetchGuideDraft, guideId)
 
   if (result?.data) {
-    return <GuideDraft documentId={guideId} template={result.data.template} savedPageEdits={result.data.pageEdits}
+    return <GuideDraft onRequestDelete={onRequestDelete} documentId={guideId} template={result.data.template} savedPageEdits={result.data.pageEdits}
       sourceTypes={sourceTypes} onBack={onBack} onOpenGuide={onOpenGuide} />
   }
 
@@ -553,8 +556,8 @@ function NewGuide({ onBack, sourceTypes, onOpenGuide }) {
   )
 }
 
-export default function GuideEditor({ guideId, onBack, sourceTypes, onOpenGuide }) {
+export default function GuideEditor({ guideId, onBack, sourceTypes, onOpenGuide, onRequestDelete }) {
   return guideId === null
     ? <NewGuide onBack={onBack} sourceTypes={sourceTypes} onOpenGuide={onOpenGuide} />
-    : <SavedGuide guideId={guideId} onBack={onBack} sourceTypes={sourceTypes} onOpenGuide={onOpenGuide} />
+    : <SavedGuide onRequestDelete={onRequestDelete} guideId={guideId} onBack={onBack} sourceTypes={sourceTypes} onOpenGuide={onOpenGuide} />
 }
