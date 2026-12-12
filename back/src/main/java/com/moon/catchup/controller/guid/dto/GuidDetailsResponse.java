@@ -33,11 +33,6 @@ public abstract sealed class GuidDetailsResponse permits GridGuidDetailsResponse
     @Schema(description = "가이드 유형", requiredMode = Schema.RequiredMode.REQUIRED)
     private final GuidType guidType;
 
-    /** 등록 시 선택한 원본 템플릿 식별자 */
-    @JsonProperty("template_id")
-    @Schema(description = "등록 시 선택한 원본 템플릿 식별자", requiredMode = Schema.RequiredMode.REQUIRED)
-    private final long templateId;
-
     /** 가이드 제목 */
     @Schema(description = "가이드 제목", requiredMode = Schema.RequiredMode.REQUIRED)
     private final String title;
@@ -66,7 +61,6 @@ public abstract sealed class GuidDetailsResponse permits GridGuidDetailsResponse
     protected GuidDetailsResponse(GuidVo guid) {
         this.guidId = guid.getGuidId();
         this.guidType = guid.getGuidType();
-        this.templateId = guid.getTemplateId();
         this.title = guid.getTitle();
         this.status = guid.getStatus();
         this.createdAt = guid.getCreatedAt();

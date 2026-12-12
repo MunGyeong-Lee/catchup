@@ -132,7 +132,9 @@ public class GuidUpdateIntegrationTest {
         assertThat(after.path("title").asString()).isEqualTo(payload.path("title").asString());
         assertThat(after.path("title")).isNotEqualTo(before.path("title"));
         assertThat(after.path("pages")).isNotEqualTo(before.path("pages"));
-        for (String field : List.of("guid_id", "guid_type", "template_id", "template_structure", "created_at", "status")) {
+        assertThat(before.has("template_id")).isFalse();
+        assertThat(after.has("template_id")).isFalse();
+        for (String field : List.of("guid_id", "guid_type", "template_structure", "created_at", "status")) {
             assertThat(after.path(field)).isEqualTo(before.path(field));
         }
         JsonNode updatedPage = after.path("pages").get(0);

@@ -8,7 +8,7 @@
 | 400 | 경로 값을 64비트 정수로 해석할 수 없으면 `INVALID_REQUEST`와 `response: null`을 반환한다. |
 | 404 | 해당 식별자의 가이드가 없으면 `GUID_NOT_FOUND`와 `response: null`을 반환한다. |
 
-상세 응답은 `guid_id`, `guid_type`, `template_id`, `title`, `status`, `created_at`, `updated_at`, `template_structure`, `pages`를 포함한다. 일시는 UTC ISO 8601 형식이다.
+상세 응답은 `guid_id`, `guid_type`, `title`, `status`, `created_at`, `updated_at`, `template_structure`, `pages`를 포함한다. 일시는 UTC ISO 8601 형식이다.
 
 - `RESUME`, `CAREER_DESCRIPTION`, `PORTFOLIO`의 각 페이지는 `page_number`와 `blocks`를 제공한다. 블록에는 `block_id`, `materials`, `writing_style`, `example`이 포함된다.
 - `COVER_LETTER`의 각 페이지는 `page_number`, `question`, `materials`, `guidelines`, `paragraphs`를 제공한다. 문단에는 `paragraph_id`와 `guidelines`가 포함된다.
