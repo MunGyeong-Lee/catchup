@@ -15,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -24,7 +25,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 가이드 등록, 목록·상세 조회와 수정 HTTP 요청을 처리한다. */
+/** 가이드 등록, 목록·상세 조회, 수정과 삭제 HTTP 요청을 처리한다. */
 @RestController
 @RequiredArgsConstructor
 public class GuidController implements GuidDocs {
@@ -41,6 +42,20 @@ public class GuidController implements GuidDocs {
     @GetMapping("/api/documents/{documentId}")
     public ResponseVo get(@PathVariable("documentId") long documentId) {
         return ResponseVo.buildResponse(GuidDetailsResponse.from(this.guidService.get(documentId)));
+    }
+
+    /**
+     * 가이드 삭제
+     *
+     * @param documentId 삭제할 가이드 식별자
+     * @return 응답 데이터가 없는 공통 성공 응답
+     * @throws ApiException 해당 식별자의 가이드가 없거나 이미 삭제된 경우
+     */
+    @Override
+    @DeleteMapping("/api/documents/{documentId}")
+    public ResponseVo delete(@PathVariable("documentId") long documentId) {
+        this.guidService.delete(documentId);
+        return ResponseVo.buildResponse();
     }
 
     /**
