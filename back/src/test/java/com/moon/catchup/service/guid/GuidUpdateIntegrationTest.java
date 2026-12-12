@@ -60,7 +60,7 @@ public class GuidUpdateIntegrationTest {
     @Test
     public void updatesGridSettingsAfterOriginalTemplateChanges() {
         long templateId = this.insertTemplate("RESUME", GRID_STRUCTURE);
-        long guidId = this.insertGuide("RESUME", templateId, """
+        long guidId = this.insertGuide("RESUME", """
                 {"templateStructure":%s,"savedMetadata":{"revision":1},"pages":[
                   {"pageNumber":1,"blocks":[{"blockId":7},{"blockId":3}]},
                   {"pageNumber":2,"blocks":[{"blockId":9}]}
@@ -104,7 +104,7 @@ public class GuidUpdateIntegrationTest {
     @Test
     public void updatesCoverLetterSettingsInSnapshotOrder() {
         long templateId = this.insertTemplate("COVER_LETTER", COVER_STRUCTURE);
-        long guidId = this.insertGuide("COVER_LETTER", templateId, COVER_CONTENT);
+        long guidId = this.insertGuide("COVER_LETTER", COVER_CONTENT);
         String currentStructure = COVER_STRUCTURE.replace("[3,1]", "[1,3]");
         this.jdbcTemplate.update("UPDATE templates SET structure = CAST(? AS jsonb) WHERE template_id = ?",
                 currentStructure, templateId);
@@ -139,8 +139,7 @@ public class GuidUpdateIntegrationTest {
                   {"pageNumber":2,"blocks":[{"blockId":9}]}
                 ]}
                 """.formatted(GRID_STRUCTURE, materialId, styleId);
-        long templateId = this.insertTemplate("RESUME", GRID_STRUCTURE);
-        long guidId = this.insertGuide("RESUME", templateId, legacyContent);
+        long guidId = this.insertGuide("RESUME", legacyContent);
 
         this.update(guidId, """
                 {"guid_type":"RESUME","title":" 기존 제목 ","pages":[
@@ -161,7 +160,7 @@ public class GuidUpdateIntegrationTest {
     @Test
     public void preservesStoredGuideWhenOnlyOriginalStructureChanges() {
         long templateId = this.insertTemplate("COVER_LETTER", COVER_STRUCTURE);
-        long guidId = this.insertGuide("COVER_LETTER", templateId, COVER_CONTENT);
+        long guidId = this.insertGuide("COVER_LETTER", COVER_CONTENT);
         String currentStructure = COVER_STRUCTURE.replace("\"headingId\":1", "\"headingId\":2");
         this.jdbcTemplate.update("UPDATE templates SET structure = CAST(? AS jsonb) WHERE template_id = ?",
                 currentStructure, templateId);
@@ -178,7 +177,7 @@ public class GuidUpdateIntegrationTest {
     @Test
     public void updatesGuideAfterOriginalTemplateDeletion() {
         long templateId = this.insertTemplate("COVER_LETTER", COVER_STRUCTURE);
-        long guidId = this.insertGuide("COVER_LETTER", templateId, COVER_CONTENT);
+        long guidId = this.insertGuide("COVER_LETTER", COVER_CONTENT);
         this.jdbcTemplate.update("DELETE FROM templates WHERE template_id = ?", templateId);
 
         this.update(guidId, COVER_UPDATE);
@@ -195,7 +194,7 @@ public class GuidUpdateIntegrationTest {
     @Test
     public void rejectsParagraphAddedOnlyToOriginalTemplate() {
         long templateId = this.insertTemplate("COVER_LETTER", COVER_STRUCTURE);
-        long guidId = this.insertGuide("COVER_LETTER", templateId, COVER_CONTENT);
+        long guidId = this.insertGuide("COVER_LETTER", COVER_CONTENT);
         this.jdbcTemplate.update("UPDATE templates SET structure = CAST(? AS jsonb) WHERE template_id = ?",
                 COVER_STRUCTURE.replace("[3,1]", "[4,1]"), templateId);
 
@@ -212,8 +211,7 @@ public class GuidUpdateIntegrationTest {
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void preservesStoredGuideOnValidationFailure() {
-        long templateId = this.insertTemplate("COVER_LETTER", COVER_STRUCTURE);
-        long guidId = this.insertGuide("COVER_LETTER", templateId, COVER_CONTENT);
+        long guidId = this.insertGuide("COVER_LETTER", COVER_CONTENT);
         try {
             String invalidUpdate = COVER_UPDATE.replace("\"question\":", """
                     "materials":{"source_ids":[9223372036854775807]},"question":
@@ -224,7 +222,6 @@ public class GuidUpdateIntegrationTest {
             this.assertOriginalCoverGuide(guidId);
         } finally {
             this.jdbcTemplate.update("DELETE FROM guids WHERE guid_id = ?", guidId);
-            this.jdbcTemplate.update("DELETE FROM templates WHERE template_id = ?", templateId);
         }
     }
 
@@ -232,8 +229,7 @@ public class GuidUpdateIntegrationTest {
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void preservesStoredGuideOnPersistenceFailure() {
-        long templateId = this.insertTemplate("COVER_LETTER", COVER_STRUCTURE.replace("[3,1]", "[4,1]"));
-        long guidId = this.insertGuide("COVER_LETTER", templateId, COVER_CONTENT);
+        long guidId = this.insertGuide("COVER_LETTER", COVER_CONTENT);
         try {
             // PostgreSQL text 컬럼은 NUL 문자를 저장할 수 없다.
             String rejectedUpdate = COVER_UPDATE.replace("수정한 제목", "수정한\\u0000제목");
@@ -243,7 +239,6 @@ public class GuidUpdateIntegrationTest {
             this.assertOriginalCoverGuide(guidId);
         } finally {
             this.jdbcTemplate.update("DELETE FROM guids WHERE guid_id = ?", guidId);
-            this.jdbcTemplate.update("DELETE FROM templates WHERE template_id = ?", templateId);
         }
     }
 
@@ -286,20 +281,19 @@ public class GuidUpdateIntegrationTest {
      * 수정 대상 가이드를 기존 시각과 함께 저장한다.
      *
      * @param type 저장할 가이드 유형
-     * @param templateId 원본 템플릿 식별자
      * @param content 저장 형식의 콘텐츠 JSON
      * @return 저장한 가이드 식별자
      */
-    private long insertGuide(String type, long templateId, String content) {
+    private long insertGuide(String type, String content) {
         return this.jdbcTemplate.queryForObject("""
-                INSERT INTO guids (guid_type, template_id, title, status, content, created_at, updated_at)
-                VALUES (?, ?, '기존 제목', 'DRAFT', CAST(? AS jsonb), '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z')
+                INSERT INTO guids (guid_type, title, status, content, created_at, updated_at)
+                VALUES (?, '기존 제목', 'DRAFT', CAST(? AS jsonb), '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z')
                 RETURNING guid_id
-                """, Long.class, type, templateId, content);
+                """, Long.class, type, content);
     }
 
     /**
-     * 수정 시 조회할 원본 템플릿을 저장한다.
+     * 구조 변경 또는 삭제에 사용할 원본 템플릿을 저장한다.
      *
      * @param type 원본 템플릿 유형
      * @param structure 템플릿 구조 JSON

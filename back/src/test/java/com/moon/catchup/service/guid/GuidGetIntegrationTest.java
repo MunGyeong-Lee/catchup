@@ -44,7 +44,7 @@ public class GuidGetIntegrationTest {
                 VALUES ('RESUME', '원본 템플릿', CAST(? AS jsonb))
                 RETURNING template_id
                 """, Long.class, structure);
-        long guidId = this.insertGuide(GuidType.RESUME, templateId, """
+        long guidId = this.insertGuide(GuidType.RESUME, """
                 {"templateStructure": %s, "pages":[
                   {"pageNumber":1,"blocks":[
                     {"blockId":7,"materials":{"sources":[{"sourceId":9000000001},{"sourceId":21}],
@@ -82,7 +82,7 @@ public class GuidGetIntegrationTest {
     /** 자기소개서의 문항과 문단 순서, 직접 입력값 및 빈 지침을 복원한다. */
     @Test
     public void restoresCoverLetterSnapshot() {
-        long guidId = this.insertGuide(GuidType.COVER_LETTER, Long.MAX_VALUE, """
+        long guidId = this.insertGuide(GuidType.COVER_LETTER, """
                 {"templateStructure":{"pages":[{"headingId":1,"paragraphIds":[3,1]},
                                                {"headingId":2,"paragraphIds":[5]}]},
                  "pages":[
@@ -114,15 +114,14 @@ public class GuidGetIntegrationTest {
      * 조회할 가이드 스냅샷을 PostgreSQL에 저장한다.
      *
      * @param guidType 가이드 유형
-     * @param templateId 원본 템플릿 식별자
      * @param content 저장 형식의 콘텐츠 JSON
      * @return 저장한 가이드 식별자
      */
-    private long insertGuide(GuidType guidType, long templateId, String content) {
+    private long insertGuide(GuidType guidType, String content) {
         return this.jdbcTemplate.queryForObject("""
-                INSERT INTO guids (guid_type, template_id, title, status, content)
-                VALUES (?, ?, '저장된 가이드', 'DRAFT', CAST(? AS jsonb))
+                INSERT INTO guids (guid_type, title, status, content)
+                VALUES (?, '저장된 가이드', 'DRAFT', CAST(? AS jsonb))
                 RETURNING guid_id
-                """, Long.class, guidType.name(), templateId, content);
+                """, Long.class, guidType.name(), content);
     }
 }
