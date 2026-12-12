@@ -52,7 +52,11 @@ CREATE TABLE IF NOT EXISTS guids (
     title text NOT NULL,
     status text NOT NULL,
     structure_version integer NOT NULL CHECK (structure_version > 0),
+    edit_version bigint NOT NULL DEFAULT 0,
     content jsonb NOT NULL CHECK (jsonb_typeof(content) = 'object'),
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- 기존 가이드의 편집 버전을 0으로 초기화하고 이미 기록된 버전을 보존한다.
+ALTER TABLE guids ADD COLUMN IF NOT EXISTS edit_version bigint NOT NULL DEFAULT 0;
