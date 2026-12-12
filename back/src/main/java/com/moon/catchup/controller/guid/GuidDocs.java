@@ -1,9 +1,12 @@
 package com.moon.catchup.controller.guid;
 
+import com.moon.catchup.common.http.PageResponse;
 import com.moon.catchup.common.http.ResponseVo;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateResponse;
+import com.moon.catchup.controller.guid.dto.GuidListResponse;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -12,9 +15,57 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.Getter;
 
-/** 가이드 등록 API의 요청과 응답을 문서화한다. */
+/** 가이드 등록과 목록 조회 API의 요청과 응답을 문서화한다. */
 @Tag(name = "Guides")
 public interface GuidDocs {
+    /**
+     * 가이드 목록 조회의 페이지 입력과 응답을 문서화한다.
+     *
+     * @param pageNumber 1부터 시작하는 페이지 번호
+     * @param pageSize 페이지당 항목 수
+     * @return 가이드 목록 페이지를 담은 공통 응답
+     */
+    @Operation(summary = "가이드 목록 조회",
+            description = "등록 시각 내림차순으로 조회합니다. 등록 시각이 같으면 가이드 ID 내림차순입니다. "
+                    + "조회 결과가 없거나 마지막 페이지를 넘으면 빈 items 배열과 페이지 정보를 반환합니다.")
+    @ApiResponse(responseCode = "200", description = "가이드 목록 페이지",
+            content = @Content(mediaType = "application/json",
+                    schema = @Schema(implementation = GuidPageEnvelope.class),
+                    examples = {
+                            @ExampleObject(name = "LIST", value = """
+                                    {"error":null,"error_message":null,"response":{
+                                      "items":[{"guid_id":42,"guid_type":"RESUME","title":"이력서 가이드",
+                                                "status":"DRAFT","updated_at":"2026-11-22T10:00:00Z"}],
+                                      "pageNumber":1,"pageSize":20,"totalPages":1,"totalElements":1}}
+                                    """),
+                            @ExampleObject(name = "EMPTY", value = """
+                                    {"error":null,"error_message":null,"response":{
+                                      "items":[],"pageNumber":1,"pageSize":20,"totalPages":0,"totalElements":0}}
+                                    """)
+                    }))
+    @ApiResponse(responseCode = "400",
+            description = "페이지 입력을 정수로 변환할 수 없으면 INVALID_REQUEST, "
+                    + "허용 범위를 벗어나면 VALIDATION_FAILED와 field_errors를 반환합니다.",
+            content = @Content(mediaType = "application/json",
+                    schema = @Schema(implementation = ResponseVo.class),
+                    examples = {
+                            @ExampleObject(name = "INVALID_REQUEST", value = """
+                                    {"error":"INVALID_REQUEST","error_message":"요청 형식을 확인해 주세요.","response":null}
+                                    """),
+                            @ExampleObject(name = "VALIDATION_FAILED", value = """
+                                    {"error":"VALIDATION_FAILED","error_message":"입력한 내용을 확인해 주세요.",
+                                     "response":null,"field_errors":{"page_size":"페이지 크기는 1~100이어야 합니다."}}
+                                    """)
+                    }))
+    public ResponseVo list(
+            @Parameter(description = "1부터 시작하는 페이지 번호",
+                    schema = @Schema(type = "integer", format = "int32", defaultValue = "1", minimum = "1"))
+            int pageNumber,
+            @Parameter(description = "페이지당 항목 수",
+                    schema = @Schema(type = "integer", format = "int32", defaultValue = "20",
+                            minimum = "1", maximum = "100"))
+            int pageSize);
+
     /**
      * 유형별 가이드 등록 요청과 성공·실패 응답을 문서화한다.
      *
@@ -65,6 +116,17 @@ public interface GuidDocs {
             description = "템플릿이 없으면 TEMPLATE_NOT_FOUND, 선택한 소스가 없으면 SOURCE_NOT_FOUND를 반환합니다.",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
     public ResponseVo create(GuidCreateRequest req);
+
+    /** OpenAPI에 표시할 정상 목록 응답의 구조다. */
+    @Getter
+    public static final class GuidPageEnvelope {
+        @Schema(types = "null", requiredMode = Schema.RequiredMode.REQUIRED)
+        private String error;
+        @Schema(name = "error_message", types = "null", requiredMode = Schema.RequiredMode.REQUIRED)
+        private String errorMessage;
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+        private PageResponse<GuidListResponse> response;
+    }
 
     /** OpenAPI에 표시할 정상 등록 응답의 구조다. */
     @Getter
