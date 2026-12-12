@@ -3,10 +3,24 @@ package com.moon.catchup.service.guid;
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.domain.guid.GuidSummaryVo;
+import com.moon.catchup.domain.guid.GuidVo;
 import org.springframework.data.domain.Page;
 
-/** 가이드 등록과 목록 조회를 제공한다. */
+/** 가이드 등록과 조회를 제공한다. */
 public interface GuidService {
+    /**
+     * 가이드 식별자로 저장된 상세 내용을 조회한다.
+     *
+     * <p>읽기 전용 트랜잭션에서 저장된 템플릿 복사본과 작성 설정을
+     * 가이드 유형에 맞게 저장 순서대로 복원한다. 기존 소스 객체에서는 식별자만
+     * 읽으며, 원본 템플릿과 소스를 다시 조회하지 않는다.
+     *
+     * @param guidId 조회할 가이드 식별자
+     * @return 저장된 가이드 메타데이터와 복원한 콘텐츠
+     * @throws ApiException 가이드가 존재하지 않는 경우 (GUID_NOT_FOUND)
+     */
+    public GuidVo get(long guidId);
+
     /**
      * 가이드 요약을 생성 시각 내림차순으로 페이지 조회한다.
      *
