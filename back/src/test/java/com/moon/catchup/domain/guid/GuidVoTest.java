@@ -52,7 +52,6 @@ public class GuidVoTest {
         assertThat(restored.getGuidId()).isEqualTo(saved.getGuidId());
         assertThat(restored.getTemplateId()).isEqualTo(42L);
         assertThat(restored.getStatus()).isEqualTo(GuidStatus.DRAFT);
-        assertThat(restored.getStructureVersion()).isEqualTo(1);
         assertThat(restored.getCreatedAt()).isNotNull();
         assertThat(restored.getUpdatedAt()).isEqualTo(restored.getCreatedAt());
         assertThat(restored.getContent().toStoredFields()).isEqualTo(content.toStoredFields());

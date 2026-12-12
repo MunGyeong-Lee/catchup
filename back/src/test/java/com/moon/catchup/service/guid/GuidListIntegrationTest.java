@@ -74,8 +74,8 @@ public class GuidListIntegrationTest {
      */
     private long insertGuide(String title, String createdAt) {
         return this.jdbcTemplate.queryForObject("""
-                INSERT INTO guids (guid_type, template_id, title, status, structure_version, content, created_at, updated_at)
-                VALUES ('RESUME', 1, ?, 'DRAFT', 1, '{}', CAST(? AS timestamptz), '2026-11-22T10:00:00Z')
+                INSERT INTO guids (guid_type, template_id, title, status, content, created_at, updated_at)
+                VALUES ('RESUME', 1, ?, 'DRAFT', '{}', CAST(? AS timestamptz), '2026-11-22T10:00:00Z')
                 RETURNING guid_id
                 """, Long.class, title, createdAt);
     }
