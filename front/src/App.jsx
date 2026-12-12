@@ -500,7 +500,7 @@ export default function App() {
   const [editingId, setEditingId] = useState(null)
   const [detailId, setDetailId] = useState(null)
   const [showTemplateEditor, setShowTemplateEditor] = useState(false)
-  const [showGuideEditor, setShowGuideEditor] = useState(false)
+  const [guideEditor, setGuideEditor] = useState(null)
   const [templateId, setTemplateId] = useState(null)
   const [templateListRevision, setTemplateListRevision] = useState(0)
   const [templateToDelete, setTemplateToDelete] = useState(null)
@@ -535,8 +535,8 @@ export default function App() {
   }, [templateId])
 
   useEffect(() => {
-    if (!showGuideEditor) guideTrigger.current?.focus()
-  }, [showGuideEditor])
+    if (!guideEditor) guideTrigger.current?.focus()
+  }, [guideEditor])
 
   useEffect(() => {
     if (!templateToDelete) {
@@ -596,6 +596,11 @@ export default function App() {
     setDetailId(sourceId)
   }
 
+  function openGuide(guideId, trigger) {
+    if (trigger) guideTrigger.current = trigger
+    setGuideEditor({ guideId })
+  }
+
   return (
     <>
       <div className="toast-stack" aria-label="알림">
@@ -613,13 +618,10 @@ export default function App() {
             onSaved={() => setEditingId(null)} notify={notify} />
         </div>
       ) : showList && (
-        <div hidden={detailId !== null || showTemplateEditor || templateId !== null || showGuideEditor}>
+        <div hidden={detailId !== null || showTemplateEditor || templateId !== null || guideEditor !== null}>
           <SourceList notify={notify} onDetail={openDetail} onEdit={setEditingId} templateEditorOpen={showTemplateEditor}
             onRegister={() => setShowList(false)} onCreateTemplate={() => setShowTemplateEditor(true)}
-            onCreateGuide={trigger => {
-              guideTrigger.current = trigger
-              setShowGuideEditor(true)
-            }}
+            onCreateGuide={trigger => openGuide(null, trigger)}
             onOpenTemplate={openTemplate} templateListRevision={templateListRevision}
             onRequestTemplateDelete={requestTemplateDeletion} templateListHeading={templateListHeading} />
         </div>
@@ -627,7 +629,10 @@ export default function App() {
       {detailId !== null && (
         <SourceDetail key={detailId} sourceId={detailId} sourceTypes={sourceTypes} onList={() => setDetailId(null)} />
       )}
-      {showGuideEditor && <GuideEditor sourceTypes={sourceTypes} onBack={() => setShowGuideEditor(false)} />}
+      {guideEditor && (
+        <GuideEditor key={guideEditor.guideId ?? 'new'} guideId={guideEditor.guideId} sourceTypes={sourceTypes}
+          onOpenGuide={openGuide} onBack={() => setGuideEditor(null)} />
+      )}
       {showTemplateEditor && <TemplateEditor onBack={() => setShowTemplateEditor(false)} notify={notify} />}
       {templateId !== null && (
         <TemplateEditor key={templateId} templateId={templateId} onBack={() => setTemplateId(null)}
