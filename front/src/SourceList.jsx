@@ -76,7 +76,7 @@ function DeleteConfirmation({ source, deleting, onCancel, onDelete }) {
 
 export default function SourceList({
   onRegister, onDetail, onEdit, onCreateTemplate, onOpenTemplate, onRequestTemplateDelete, onCreateGuide,
-  templateEditorOpen, templateListRevision, templateListHeading, notify,
+  onGuideList, templateEditorOpen, templateListRevision, templateListHeading, notify,
 }) {
   const timeZone = localStorage.getItem('catchup.timeZone')
   const [result, setResult] = useState(null)
@@ -188,6 +188,10 @@ export default function SourceList({
               setCategoriesOpen(false)
             }}>
             템플릿
+          </button>
+          <button className="career-category-toggle" type="button"
+            onClick={event => onGuideList(event.currentTarget)}>
+            가이드 목록
           </button>
           <button className="career-category-toggle" type="button"
             onClick={event => onCreateGuide(event.currentTarget)}>
