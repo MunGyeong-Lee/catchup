@@ -1,0 +1,74 @@
+.guide-list {
+  margin-inline: auto;
+  width: min(100% - clamp(2rem, 6vw, 5rem), 58rem);
+}
+
+.guide-list .guide-list-back {
+  border: 1px solid var(--career-border);
+  border-radius: 0.5rem;
+  padding: 0.55rem 0.85rem;
+  background: white;
+  color: var(--career-ink);
+  cursor: pointer;
+}
+
+.guide-list-items {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.guide-list-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6rem 4rem 10rem;
+  align-items: center;
+  gap: 0.75rem;
+  border-bottom: 1px solid var(--career-border);
+  padding: 0.9rem 0.5rem;
+}
+
+.guide-list-item h2 {
+  margin: 0;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.guide-list-item .career-card-detail {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.guide-list-item .career-card-detail:hover {
+  text-decoration: underline;
+}
+
+.guide-list-status {
+  color: var(--career-muted);
+  font-size: 0.875rem;
+}
+
+.guide-list-item time {
+  grid-column: -2;
+  justify-self: end;
+}
+
+@media (max-width: 600px) {
+  .guide-list-item {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    justify-items: start;
+    gap: 0.35rem 0.75rem;
+  }
+
+  .guide-list-item h2 {
+    grid-column: 1 / -1;
+  }
+
+  .guide-list-item time {
+    justify-self: start;
+  }
+}

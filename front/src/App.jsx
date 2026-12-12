@@ -4,6 +4,7 @@ import SourceDetail from './SourceDetail.jsx'
 import SourceList from './SourceList.jsx'
 import TemplateEditor from './TemplateEditor.jsx'
 import GuideEditor from './GuideEditor.jsx'
+import GuideList from './GuideList.jsx'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import ToastBar from './ToastBar.jsx'
 import { sourceTypeLabels } from './sourceTypeLabels.js'
@@ -501,6 +502,7 @@ export default function App() {
   const [detailId, setDetailId] = useState(null)
   const [showTemplateEditor, setShowTemplateEditor] = useState(false)
   const [guideEditor, setGuideEditor] = useState(null)
+  const [showGuideList, setShowGuideList] = useState(false)
   const [templateId, setTemplateId] = useState(null)
   const [templateListRevision, setTemplateListRevision] = useState(0)
   const [templateToDelete, setTemplateToDelete] = useState(null)
@@ -512,6 +514,7 @@ export default function App() {
   const templateTrigger = useRef(null)
   const detailTrigger = useRef(null)
   const guideTrigger = useRef(null)
+  const guideListTrigger = useRef(null)
   const [toasts, setToasts] = useState([])
   const nextToastId = useRef(0)
 
@@ -537,6 +540,10 @@ export default function App() {
   useEffect(() => {
     if (!guideEditor) guideTrigger.current?.focus()
   }, [guideEditor])
+
+  useEffect(() => {
+    if (!showGuideList) guideListTrigger.current?.focus()
+  }, [showGuideList])
 
   useEffect(() => {
     if (!templateToDelete) {
@@ -618,16 +625,25 @@ export default function App() {
             onSaved={() => setEditingId(null)} notify={notify} />
         </div>
       ) : showList && (
-        <div hidden={detailId !== null || showTemplateEditor || templateId !== null || guideEditor !== null}>
+        <div hidden={detailId !== null || showTemplateEditor || templateId !== null || showGuideList || guideEditor !== null}>
           <SourceList notify={notify} onDetail={openDetail} onEdit={setEditingId} templateEditorOpen={showTemplateEditor}
             onRegister={() => setShowList(false)} onCreateTemplate={() => setShowTemplateEditor(true)}
             onCreateGuide={trigger => openGuide(null, trigger)}
+            onGuideList={trigger => {
+              guideListTrigger.current = trigger
+              setShowGuideList(true)
+            }}
             onOpenTemplate={openTemplate} templateListRevision={templateListRevision}
             onRequestTemplateDelete={requestTemplateDeletion} templateListHeading={templateListHeading} />
         </div>
       )}
       {detailId !== null && (
         <SourceDetail key={detailId} sourceId={detailId} sourceTypes={sourceTypes} onList={() => setDetailId(null)} />
+      )}
+      {showGuideList && (
+        <div hidden={guideEditor !== null}>
+          <GuideList active={guideEditor === null} onOpenGuide={openGuide} onBack={() => setShowGuideList(false)} />
+        </div>
       )}
       {guideEditor && (
         <GuideEditor key={guideEditor.guideId ?? 'new'} guideId={guideEditor.guideId} sourceTypes={sourceTypes}
