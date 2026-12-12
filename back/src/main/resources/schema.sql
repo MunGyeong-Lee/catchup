@@ -48,7 +48,6 @@ CREATE TABLE IF NOT EXISTS guids (
     guid_type text NOT NULL CHECK (
         guid_type IN ('RESUME', 'CAREER_DESCRIPTION', 'PORTFOLIO', 'COVER_LETTER')
     ),
-    template_id bigint,
     title text NOT NULL,
     status text NOT NULL,
     content jsonb NOT NULL CHECK (jsonb_typeof(content) = 'object'),
@@ -59,4 +58,5 @@ CREATE TABLE IF NOT EXISTS guids (
 -- 기존 가이드의 JSONB와 공통 정보를 보존하면서 사용하지 않는 구조 버전 컬럼을 제거한다.
 ALTER TABLE guids DROP COLUMN IF EXISTS structure_version;
 
-ALTER TABLE guids ALTER COLUMN template_id DROP NOT NULL;
+-- guids.template_id를 매핑하는 기존 앱 인스턴스를 모두 교체한 뒤 적용한다.
+ALTER TABLE guids DROP COLUMN IF EXISTS template_id;
