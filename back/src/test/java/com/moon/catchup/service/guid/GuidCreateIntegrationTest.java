@@ -65,7 +65,6 @@ public class GuidCreateIntegrationTest {
         assertThat(guid.getTemplateId()).isEqualTo(templateId);
         assertThat(guid.getTitle()).isEqualTo("이력서 가이드");
         assertThat(guid.getStatus()).isEqualTo(GuidStatus.DRAFT);
-        assertThat(guid.getStructureVersion()).isEqualTo(1);
         assertThat(content.path("templateStructure")).isEqualTo(this.jsonMapper.readTree(structure));
         JsonNode page = content.path("pages").get(0);
         assertThat(page.path("pageNumber").asInt()).isEqualTo(1);

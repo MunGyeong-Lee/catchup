@@ -28,7 +28,7 @@ import tools.jackson.databind.json.JsonMapper;
  * 가이드의 공통 정보와 작성 구조를 DB에 매핑한다.
  *
  * <p>원본 템플릿을 삭제한 뒤에도 작성 구조를 복원할 수 있도록 템플릿 식별자와 구조 복사본을 보관한다.
- * <p>구조 버전은 JSONB 형식을 나타내며, 편집 버전은 0부터 시작해 JPA에서 저장 충돌을 감지한다.
+ * <p>편집 버전은 0부터 시작해 JPA에서 저장 충돌을 감지한다.
  */
 @Entity
 @Table(name = "guids")
@@ -62,9 +62,6 @@ public class GuidEntity extends BaseEntity {
     @Column(name = "status", nullable = false)
     private GuidStatus status;
 
-    @Column(name = "structure_version", nullable = false)
-    private int structureVersion;
-
     @Version
     @Column(name = "edit_version", nullable = false)
     private long editVersion;
@@ -78,7 +75,7 @@ public class GuidEntity extends BaseEntity {
     private Instant updatedAt;
 
     /**
-     * 최초 저장할 가이드의 작성 상태와 구조 버전을 초기화한다. 편집 버전은 0에서 시작한다.
+     * 최초 저장할 가이드의 작성 상태를 초기화한다. 편집 버전은 0에서 시작한다.
      *
      * @param guidType 검증한 가이드 유형
      * @param templateId 작성에 사용한 원본 템플릿 식별자
@@ -90,7 +87,6 @@ public class GuidEntity extends BaseEntity {
         this.templateId = templateId;
         this.title = title;
         this.status = GuidStatus.DRAFT;
-        this.structureVersion = 1;
         this.content = normalizeContent(content);
     }
 

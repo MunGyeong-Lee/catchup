@@ -9,14 +9,11 @@ import lombok.Getter;
 /** 검증한 가이드의 공통 정보와 유형별 콘텐츠를 담는다. */
 @Getter
 public final class GuidVo {
-    private static final int INITIAL_STRUCTURE_VERSION = 1;
-
     private final Long guidId;
     private final GuidType guidType;
     private final Long templateId;
     private final String title;
     private final GuidStatus status;
-    private final int structureVersion;
     private final Instant createdAt;
     private final Instant updatedAt;
     private final GuidContentVo content;
@@ -35,7 +32,6 @@ public final class GuidVo {
         this.templateId = templateId;
         this.title = title;
         this.status = GuidStatus.DRAFT;
-        this.structureVersion = INITIAL_STRUCTURE_VERSION;
         this.createdAt = null;
         this.updatedAt = null;
         this.content = content;
@@ -45,7 +41,7 @@ public final class GuidVo {
      * 저장된 가이드의 공통 정보와 복원한 콘텐츠를 초기화한다.
      *
      * @param guid 저장된 가이드 엔티티
-     * @param content 유형과 구조 버전에 맞게 복원한 콘텐츠
+     * @param content 유형에 맞게 복원한 콘텐츠
      */
     private GuidVo(GuidEntity guid, GuidContentVo content) {
         this.guidId = guid.getGuidId();
@@ -53,14 +49,13 @@ public final class GuidVo {
         this.templateId = guid.getTemplateId();
         this.title = guid.getTitle();
         this.status = guid.getStatus();
-        this.structureVersion = guid.getStructureVersion();
         this.createdAt = guid.getCreatedAt();
         this.updatedAt = guid.getUpdatedAt();
         this.content = content;
     }
 
     /**
-     * 등록할 가이드를 작성 중 상태와 초기 구조 버전으로 만든다.
+     * 등록할 가이드를 작성 중 상태로 만든다.
      *
      * @param guidType 가이드 유형
      * @param templateId 유효한 원본 템플릿 식별자
@@ -78,7 +73,7 @@ public final class GuidVo {
      * 저장된 공통 정보와 이미 복원한 콘텐츠를 결합한다.
      *
      * @param guid 저장된 가이드 엔티티
-     * @param content 저장된 유형과 구조 버전에 맞는 콘텐츠
+     * @param content 저장된 유형에 맞는 콘텐츠
      * @return 복원한 가이드
      */
     public static GuidVo from(GuidEntity guid, GuidContentVo content) {

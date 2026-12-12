@@ -54,13 +54,12 @@ public class GuidRepositoryTest {
         assertThat(restored.getGuidType()).isEqualTo(GuidType.RESUME);
         assertThat(restored.getContent()).isEqualTo(content);
         assertThat(restored.getStatus()).isEqualTo(GuidStatus.DRAFT);
-        assertThat(restored.getStructureVersion()).isEqualTo(1);
         assertThat(restored.getEditVersion()).isZero();
         assertThat(restored.getCreatedAt()).isNotNull();
         assertThat(restored.getUpdatedAt()).isEqualTo(restored.getCreatedAt());
     }
 
-    /** 기존 가이드를 이관하고 스키마를 다시 적용해도 문단 순서와 편집 버전을 유지한다. */
+    /** 기존 구조 버전 컬럼을 제거하고 스키마를 다시 적용해도 가이드 데이터와 편집 버전을 보존한다. */
     @Test
     public void preservesParagraphGuideAndExistingDataOnSchemaReapplication() {
         Long templateId = this.insertTemplate();
@@ -76,6 +75,9 @@ public class GuidRepositoryTest {
                         "paragraphs", List.of(Map.of("paragraphId", 12, "guidelines", ""),
                                 Map.of("paragraphId", 11, "guidelines", "경험을 구체적으로 설명한다.")))));
         this.jdbcTemplate.execute("ALTER TABLE guids DROP COLUMN edit_version");
+        this.jdbcTemplate.execute("""
+                ALTER TABLE guids ADD COLUMN structure_version integer NOT NULL CHECK (structure_version > 0)
+                """);
         Long guidId = this.jdbcTemplate.queryForObject("""
                 INSERT INTO guids (guid_type, template_id, title, status, structure_version,
                                    content, created_at, updated_at)
@@ -91,13 +93,13 @@ public class GuidRepositoryTest {
         this.applySchema();
 
         GuidEntity restored = this.guidRepository.findById(guidId).orElseThrow();
+        assertThat(restored.getGuidId()).isEqualTo(guidId);
         assertThat(restored.getEditVersion()).isZero();
         assertThat(restored.getCreatedAt()).isEqualTo(Instant.parse("2026-01-01T00:00:00Z"));
         assertThat(restored.getUpdatedAt()).isEqualTo(Instant.parse("2026-01-02T00:00:00Z"));
         assertThat(restored.getTitle()).isEqualTo("자기소개서 가이드");
         assertThat(restored.getTemplateId()).isEqualTo(templateId);
         assertThat(restored.getStatus()).isEqualTo(GuidStatus.DRAFT);
-        assertThat(restored.getStructureVersion()).isEqualTo(1);
         assertThat(restored.getGuidType()).isEqualTo(GuidType.COVER_LETTER);
         assertThat(restored.getContent()).isEqualTo(content);
 
@@ -106,10 +108,19 @@ public class GuidRepositoryTest {
         this.applySchema();
         this.entityManager.clear();
 
+        assertThat(this.jdbcTemplate.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = current_schema() AND table_name = 'guids' AND column_name = 'structure_version'
+                )
+                """, Boolean.class)).isFalse();
         GuidEntity reapplied = this.guidRepository.findById(guidId).orElseThrow();
         assertThat(reapplied.getEditVersion()).isEqualTo(1);
         assertThat(reapplied.getTitle()).isEqualTo("수정한 자기소개서 가이드");
         assertThat(reapplied.getContent()).isEqualTo(content);
+        GuidEntity newGuide = this.guidRepository.saveAndFlush(
+                new GuidEntity(GuidType.COVER_LETTER, templateId, "새 자기소개서 가이드", content));
+        assertThat(newGuide.getGuidId()).isGreaterThan(guidId);
         assertThat(this.jdbcTemplate.queryForObject("SELECT title FROM templates WHERE template_id = ?",
                 String.class, templateId)).isEqualTo("기존 템플릿");
         assertThat(this.jdbcTemplate.queryForObject("SELECT name FROM sources WHERE source_id = ?",
@@ -172,7 +183,6 @@ public class GuidRepositoryTest {
         assertThat(updated.getEditVersion()).isEqualTo(2);
         assertThat(updated.getUpdatedAt()).isAfter(previousUpdatedAt.toInstant());
         assertThat(updated.getCreatedAt()).isEqualTo(createdAt);
-        assertThat(updated.getStructureVersion()).isEqualTo(1);
     }
 
     /** 먼저 커밋한 변경을 보존하고 이전 버전을 읽은 트랜잭션의 저장을 거부한다. */
