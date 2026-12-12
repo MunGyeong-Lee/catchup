@@ -87,8 +87,22 @@ public class GuidUpdateIntegrationTest {
         assertThat(examples.propertyNames()).containsExactlyInAnyOrder("GRID", "COVER_LETTER");
         JsonNode responses = operation.path("responses");
         assertThat(responses.propertyNames()).containsExactlyInAnyOrder("200", "400", "404", "500");
-        assertThat(responses.path("404").path("content").path(JSON).path("examples").propertyNames())
-                .containsExactlyInAnyOrder("GUID_NOT_FOUND", "TEMPLATE_NOT_FOUND", "SOURCE_NOT_FOUND");
+        JsonNode updateNotFoundResponse = responses.path("404");
+        assertThat(updateNotFoundResponse.path("description").asString())
+                .contains("GUID_NOT_FOUND", "SOURCE_NOT_FOUND")
+                .doesNotContain("TEMPLATE_NOT_FOUND");
+        assertThat(updateNotFoundResponse.path("content").path(JSON).path("examples").propertyNames())
+                .containsExactlyInAnyOrder("GUID_NOT_FOUND", "SOURCE_NOT_FOUND");
+
+        JsonNode createOperation = openApi.path("paths").path(GUID_PATH).path("post");
+        assertThat(createOperation.path("responses").path("404").path("description").asString())
+                .contains("TEMPLATE_NOT_FOUND", "SOURCE_NOT_FOUND");
+        JsonNode createExample = createOperation.path("requestBody").path("content").path(JSON)
+                .path("examples").path(exampleName).path("value");
+        assertThat(createExample.path("template_id").isIntegralNumber()).isTrue();
+        JsonNode createRequestSchema = openApi.path("components").path("schemas").path("GuidCreateRequest");
+        assertThat(createRequestSchema.path("required").valueStream().map(JsonNode::asString))
+                .contains("template_id");
 
         ObjectNode payload = (ObjectNode) examples.path(exampleName).path("value");
         assertThat(payload.propertyNames()).containsExactlyInAnyOrder("guid_type", "title", "pages");

@@ -118,10 +118,12 @@ public interface GuidDocs {
      */
     @Operation(summary = "가이드 수정",
             description = "제목과 기존 작성 설정을 수정합니다. guid_type은 저장된 유형과 일치해야 합니다. "
-                    + "현재 원본 템플릿의 모든 페이지와 블록 또는 문단을 한 번씩 보내면 템플릿 순서로 저장합니다. "
+                    + "저장된 JSONB 템플릿 복사본의 모든 페이지와 각 페이지의 블록 또는 문단을 한 번씩 보내야 하며, "
+                    + "작성 위치는 복사본을 기준으로 검증하고 작성 설정은 복사본 순서로 저장합니다. "
+                    + "원본 템플릿이 변경되거나 삭제된 뒤에도 저장된 복사본을 기준으로 수정할 수 있습니다. "
                     + "자기소개서 문단별 guidelines는 빈 문자열을 허용합니다. "
                     + "저장 실패 시 기존 가이드가 남아 있다면 직전에 저장한 값을 유지합니다. "
-                    + "제목, 구조와 작성 설정이 같으면 수정 시각을 유지합니다.",
+                    + "제목과 작성 설정이 같으면 수정 시각을 유지합니다.",
             requestBody = @RequestBody(required = true, content = @Content(mediaType = "application/json",
                     schema = @Schema(implementation = GuidUpdateRequest.class),
                     examples = {
@@ -160,14 +162,11 @@ public interface GuidDocs {
                     }))
     @ApiResponse(responseCode = "404",
             description = "가이드가 없거나 저장 중 가이드 삭제가 확인되면 GUID_NOT_FOUND, "
-                    + "원본 템플릿이 없으면 TEMPLATE_NOT_FOUND, 선택한 소스가 없으면 SOURCE_NOT_FOUND를 반환합니다.",
+                    + "선택한 소스가 없으면 SOURCE_NOT_FOUND를 반환합니다.",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class),
                     examples = {
                             @ExampleObject(name = "GUID_NOT_FOUND", value = """
                                     {"error":"GUID_NOT_FOUND","error_message":"가이드를 찾을 수 없어요.","response":null}
-                                    """),
-                            @ExampleObject(name = "TEMPLATE_NOT_FOUND", value = """
-                                    {"error":"TEMPLATE_NOT_FOUND","error_message":"템플릿을 찾을 수 없어요.","response":null}
                                     """),
                             @ExampleObject(name = "SOURCE_NOT_FOUND", value = """
                                     {"error":"SOURCE_NOT_FOUND","error_message":"소스를 찾을 수 없어요.","response":null}
