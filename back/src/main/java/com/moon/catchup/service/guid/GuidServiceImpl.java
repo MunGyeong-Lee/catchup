@@ -25,6 +25,7 @@ import com.moon.catchup.domain.guid.GridGuidPageVo;
 import com.moon.catchup.domain.guid.GuidBlockVo;
 import com.moon.catchup.domain.guid.GuidContentVo;
 import com.moon.catchup.domain.guid.GuidMaterialsVo;
+import com.moon.catchup.domain.guid.GuidSummaryVo;
 import com.moon.catchup.domain.guid.GuidVo;
 import com.moon.catchup.domain.guid.GuidWritingStyleVo;
 import com.moon.catchup.domain.source.SourceEntity;
@@ -39,11 +40,16 @@ import com.moon.catchup.repository.guid.GuidRepository;
 import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.repository.template.TemplateRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 등록 요청을 템플릿에 대조하고 가이드 저장을 담당한다.
+ * 가이드 등록 요청을 검증해 저장하고 목록 요약을 조회한다.
  *
  * <p>페이지와 작성 위치의 식별자를 각각 검증하며, 템플릿 순서대로 복사본과 작성 설정을 한 트랜잭션에 저장한다.
  */
@@ -53,6 +59,32 @@ public class GuidServiceImpl implements GuidService {
     private final GuidRepository guidRepository;
     private final TemplateRepository templateRepository;
     private final SourceRepository sourceRepository;
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>목록과 전체 건수를 같은 읽기 트랜잭션에서 조회한다.
+     * JPA가 지원하는 오프셋을 넘으면 전체 건수와 빈 항목을 반환한다.
+     */
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Page<GuidSummaryVo> list(int pageNumber, int pageSize) {
+        if (pageNumber < 1) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED,
+                    Map.of("page_number", "페이지 번호는 1 이상이어야 합니다."));
+        }
+        if (pageSize < 1 || pageSize > 100) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED,
+                    Map.of("page_size", "페이지 크기는 1~100이어야 합니다."));
+        }
+
+        PageRequest pageRequest = PageRequest.of(pageNumber - 1, pageSize,
+                Sort.by(Sort.Direction.DESC, "createdAt", "guidId"));
+        if (pageRequest.getOffset() > Integer.MAX_VALUE) {
+            return new PageImpl<>(List.of(), pageRequest, this.guidRepository.count());
+        }
+        return this.guidRepository.findAll(pageRequest).map(GuidSummaryVo::from);
+    }
 
     /** {@inheritDoc} */
     @Override
