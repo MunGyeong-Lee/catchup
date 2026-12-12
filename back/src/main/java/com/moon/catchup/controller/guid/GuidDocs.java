@@ -6,6 +6,7 @@ import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateResponse;
 import com.moon.catchup.controller.guid.dto.GuidDetailsResponse;
 import com.moon.catchup.controller.guid.dto.GuidListResponse;
+import com.moon.catchup.controller.guid.dto.GuidUpdateRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -16,7 +17,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.Getter;
 
-/** 가이드 등록과 목록·상세 조회 API의 요청과 응답을 문서화한다. */
+/** 가이드 등록, 목록·상세 조회와 수정 API의 요청과 응답을 문서화한다. */
 @Tag(name = "Guides")
 public interface GuidDocs {
     /**
@@ -79,6 +80,75 @@ public interface GuidDocs {
                             """)))
     public ResponseVo get(@Parameter(description = "등록 응답의 guid_id", required = true,
             schema = @Schema(type = "integer", format = "int64")) long documentId);
+
+    /**
+     * 유형별 가이드 수정 요청과 성공·실패 응답을 문서화한다.
+     *
+     * @param documentId 수정할 가이드 식별자
+     * @param req 가이드 유형, 제목과 페이지별 작성 설정
+     * @return 응답 데이터가 없는 공통 성공 응답
+     */
+    @Operation(summary = "가이드 수정",
+            description = "제목과 기존 작성 설정을 수정합니다. guid_type은 저장된 유형과 일치해야 합니다. "
+                    + "현재 원본 템플릿의 모든 페이지와 블록 또는 문단을 한 번씩 보내면 템플릿 순서로 저장합니다. "
+                    + "자기소개서 문단별 guidelines는 빈 문자열을 허용합니다. "
+                    + "저장 실패 시 기존 가이드가 남아 있다면 직전에 저장한 값을 유지합니다. "
+                    + "제목, 구조와 작성 설정이 같으면 수정 시각을 유지합니다.",
+            requestBody = @RequestBody(required = true, content = @Content(mediaType = "application/json",
+                    schema = @Schema(implementation = GuidUpdateRequest.class),
+                    examples = {
+                            @ExampleObject(name = "GRID", value = """
+                                    {"guid_type":"RESUME","title":"수정한 이력서 가이드","pages":[
+                                      {"page_number":1,"blocks":[{"block_id":1,
+                                        "materials":{"direct_input":"정산 배치 개선 경험"},
+                                        "writing_style":{"direct_input":"결과를 먼저 제시"},
+                                        "example":"정산 배치 처리 시간을 40% 단축했습니다."}]}]}
+                                    """),
+                            @ExampleObject(name = "COVER_LETTER", value = """
+                                    {"guid_type":"COVER_LETTER","title":"수정한 자기소개서 가이드","pages":[
+                                      {"page_number":1,"question":"지원 동기는 무엇인가요?",
+                                       "guidelines":"700자 이내",
+                                       "paragraphs":[{"paragraph_id":1,"guidelines":""},
+                                                     {"paragraph_id":2,"guidelines":"기여한 점을 구체적으로 설명"}]}]}
+                                    """)
+                    })))
+    @ApiResponse(responseCode = "200", description = "가이드 수정 완료",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = GuidUpdateEnvelope.class),
+                    examples = @ExampleObject(value = """
+                            {"error":null,"error_message":null,"response":null}
+                            """)))
+    @ApiResponse(responseCode = "400",
+            description = "경로 식별자 또는 요청 본문을 해석할 수 없으면 INVALID_REQUEST, "
+                    + "필수값이나 유형·작성 위치·소스 규칙을 위반하면 VALIDATION_FAILED와 field_errors를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class),
+                    examples = {
+                            @ExampleObject(name = "INVALID_REQUEST", value = """
+                                    {"error":"INVALID_REQUEST","error_message":"요청 형식을 확인해 주세요.","response":null}
+                                    """),
+                            @ExampleObject(name = "VALIDATION_FAILED", value = """
+                                    {"error":"VALIDATION_FAILED","error_message":"입력한 내용을 확인해 주세요.",
+                                     "response":null,"field_errors":{"guidType":"저장된 가이드와 요청한 가이드 유형이 일치해야 합니다."}}
+                                    """)
+                    }))
+    @ApiResponse(responseCode = "404",
+            description = "가이드가 없거나 저장 중 가이드 삭제가 확인되면 GUID_NOT_FOUND, "
+                    + "원본 템플릿이 없으면 TEMPLATE_NOT_FOUND, 선택한 소스가 없으면 SOURCE_NOT_FOUND를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class),
+                    examples = {
+                            @ExampleObject(name = "GUID_NOT_FOUND", value = """
+                                    {"error":"GUID_NOT_FOUND","error_message":"가이드를 찾을 수 없어요.","response":null}
+                                    """),
+                            @ExampleObject(name = "TEMPLATE_NOT_FOUND", value = """
+                                    {"error":"TEMPLATE_NOT_FOUND","error_message":"템플릿을 찾을 수 없어요.","response":null}
+                                    """),
+                            @ExampleObject(name = "SOURCE_NOT_FOUND", value = """
+                                    {"error":"SOURCE_NOT_FOUND","error_message":"소스를 찾을 수 없어요.","response":null}
+                                    """)
+                    }))
+    @ApiResponse(responseCode = "500", description = "예상하지 못한 저장 오류는 INTERNAL_ERROR를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
+    public ResponseVo update(@Parameter(description = "등록 응답의 guid_id", required = true,
+            schema = @Schema(type = "integer", format = "int64")) long documentId, GuidUpdateRequest req);
 
     /**
      * 가이드 목록 조회의 페이지 입력과 응답을 문서화한다.
@@ -210,5 +280,16 @@ public interface GuidDocs {
         private String errorMessage;
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED)
         private GuidCreateResponse response;
+    }
+
+    /** OpenAPI에 표시할 수정 성공 응답의 구조다. */
+    @Getter
+    public static final class GuidUpdateEnvelope {
+        @Schema(types = "null", requiredMode = Schema.RequiredMode.REQUIRED)
+        private String error;
+        @Schema(name = "error_message", types = "null", requiredMode = Schema.RequiredMode.REQUIRED)
+        private String errorMessage;
+        @Schema(types = "null", requiredMode = Schema.RequiredMode.REQUIRED)
+        private Object response;
     }
 }
