@@ -5,6 +5,7 @@ import com.moon.catchup.common.http.PageResponse;
 import com.moon.catchup.common.http.ResponseVo;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateResponse;
+import com.moon.catchup.controller.guid.dto.GuidDetailsResponse;
 import com.moon.catchup.controller.guid.dto.GuidListResponse;
 import com.moon.catchup.service.guid.GuidService;
 import jakarta.validation.Valid;
@@ -12,17 +13,31 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 가이드 등록과 목록 조회 HTTP 요청을 처리한다. */
+/** 가이드 등록과 목록·상세 조회 HTTP 요청을 처리한다. */
 @RestController
 @RequiredArgsConstructor
 public class GuidController implements GuidDocs {
     private final GuidService guidService;
+
+    /**
+     * 가이드 상세 조회
+     *
+     * @param documentId 저장된 가이드 식별자
+     * @return 저장된 템플릿 복사본과 작성 설정을 담은 공통 응답
+     * @throws ApiException 해당 식별자의 가이드가 없는 경우
+     */
+    @Override
+    @GetMapping("/api/documents/{documentId}")
+    public ResponseVo get(@PathVariable("documentId") long documentId) {
+        return ResponseVo.buildResponse(GuidDetailsResponse.from(this.guidService.get(documentId)));
+    }
 
     /**
      * 가이드 목록 조회

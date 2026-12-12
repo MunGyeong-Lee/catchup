@@ -4,6 +4,7 @@ import com.moon.catchup.common.http.PageResponse;
 import com.moon.catchup.common.http.ResponseVo;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateResponse;
+import com.moon.catchup.controller.guid.dto.GuidDetailsResponse;
 import com.moon.catchup.controller.guid.dto.GuidListResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -15,9 +16,70 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.Getter;
 
-/** 가이드 등록과 목록 조회 API의 요청과 응답을 문서화한다. */
+/** 가이드 등록과 목록·상세 조회 API의 요청과 응답을 문서화한다. */
 @Tag(name = "Guides")
 public interface GuidDocs {
+    /**
+     * 가이드 상세 조회의 경로 식별자와 유형별 응답을 문서화한다.
+     *
+     * @param documentId 저장된 가이드 식별자
+     * @return 저장된 템플릿 복사본과 작성 설정을 담은 공통 응답
+     */
+    @Operation(summary = "가이드 상세 조회",
+            description = "등록 응답의 guid_id로 가이드를 조회합니다. "
+                    + "가이드에 저장된 템플릿 복사본과 작성 설정을 저장 순서대로 반환합니다. "
+                    + "원본 템플릿을 삭제한 뒤에도 조회할 수 있습니다.")
+    @ApiResponse(responseCode = "200", description = "유형별 가이드 상세",
+            content = @Content(mediaType = "application/json",
+                    schema = @Schema(implementation = GuidDetailsEnvelope.class),
+                    examples = {
+                            @ExampleObject(name = "GRID", value = """
+                                    {"error":null,"error_message":null,"response":{
+                                      "guid_id":42,"guid_type":"RESUME","template_id":5,"title":"이력서 가이드",
+                                      "status":"DRAFT","created_at":"2026-11-22T10:00:00Z",
+                                      "updated_at":"2026-11-22T10:00:00Z",
+                                      "template_structure":{"pages":[{"orientation":"PORTRAIT","blocks":[
+                                        {"id":2,"type":"TEXT","title":"경력",
+                                         "placement":{"row":1,"column":1,"column_span":12,"row_span":1}},
+                                        {"id":1,"type":"TEXT","title":null,
+                                         "placement":{"row":2,"column":1,"column_span":12,"row_span":1}}]}]},
+                                      "pages":[{"page_number":1,"blocks":[
+                                        {"block_id":2,"materials":{"source_ids":[],"direct_input":"정산 배치 개선 경험"},
+                                         "writing_style":{"source_id":null,"direct_input":"결과를 먼저 제시"},
+                                         "example":"정산 배치 처리 시간을 40% 단축했습니다."},
+                                        {"block_id":1,"materials":null,"writing_style":null,"example":null}]}]}}
+                                    """),
+                            @ExampleObject(name = "COVER_LETTER", value = """
+                                    {"error":null,"error_message":null,"response":{
+                                      "guid_id":43,"guid_type":"COVER_LETTER","template_id":6,"title":"자기소개서 가이드",
+                                      "status":"DRAFT","created_at":"2026-11-22T10:00:00Z",
+                                      "updated_at":"2026-11-22T10:00:00Z",
+                                      "template_structure":{"pages":[{"heading_id":1,"paragraph_ids":[2,1]},
+                                                                     {"heading_id":2,"paragraph_ids":[1]}]},
+                                      "pages":[{"page_number":1,"question":"지원 동기는 무엇인가요?",
+                                        "materials":null,"guidelines":"700자 이내","paragraphs":[
+                                          {"paragraph_id":2,"guidelines":""},
+                                          {"paragraph_id":1,"guidelines":"기여한 점을 구체적으로 설명"}]},
+                                        {"page_number":2,"question":"협업 경험은 무엇인가요?",
+                                         "materials":null,"guidelines":null,
+                                         "paragraphs":[{"paragraph_id":1,"guidelines":"역할을 설명"}]}]}}
+                                    """)
+                    }))
+    @ApiResponse(responseCode = "400",
+            description = "경로 식별자를 64비트 정수로 변환할 수 없으면 INVALID_REQUEST를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class),
+                    examples = @ExampleObject(name = "INVALID_REQUEST", value = """
+                            {"error":"INVALID_REQUEST","error_message":"요청 형식을 확인해 주세요.","response":null}
+                            """)))
+    @ApiResponse(responseCode = "404",
+            description = "해당 가이드가 없으면 GUID_NOT_FOUND를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class),
+                    examples = @ExampleObject(name = "GUID_NOT_FOUND", value = """
+                            {"error":"GUID_NOT_FOUND","error_message":"가이드를 찾을 수 없어요.","response":null}
+                            """)))
+    public ResponseVo get(@Parameter(description = "등록 응답의 guid_id", required = true,
+            schema = @Schema(type = "integer", format = "int64")) long documentId);
+
     /**
      * 가이드 목록 조회의 페이지 입력과 응답을 문서화한다.
      *
@@ -116,6 +178,17 @@ public interface GuidDocs {
             description = "템플릿이 없으면 TEMPLATE_NOT_FOUND, 선택한 소스가 없으면 SOURCE_NOT_FOUND를 반환합니다.",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
     public ResponseVo create(GuidCreateRequest req);
+
+    /** OpenAPI에 표시할 정상 상세 응답의 구조다. */
+    @Getter
+    public static final class GuidDetailsEnvelope {
+        @Schema(types = "null", requiredMode = Schema.RequiredMode.REQUIRED)
+        private String error;
+        @Schema(name = "error_message", types = "null", requiredMode = Schema.RequiredMode.REQUIRED)
+        private String errorMessage;
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+        private GuidDetailsResponse response;
+    }
 
     /** OpenAPI에 표시할 정상 목록 응답의 구조다. */
     @Getter
