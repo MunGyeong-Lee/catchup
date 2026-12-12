@@ -1,0 +1,51 @@
+package com.moon.catchup.controller.guid.dto;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonSubTypes;
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import com.moon.catchup.domain.guid.GuidType;
+import io.swagger.v3.oas.annotations.media.DiscriminatorMapping;
+import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import lombok.Getter;
+
+/** 가이드 등록 공통 필드를 받고 가이드 유형에 맞는 하위 요청으로 바인딩한다. */
+@Getter
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY,
+        property = "guid_type", visible = true)
+@JsonSubTypes({
+        @JsonSubTypes.Type(value = GridGuidCreateRequest.class, name = "RESUME"),
+        @JsonSubTypes.Type(value = GridGuidCreateRequest.class, name = "CAREER_DESCRIPTION"),
+        @JsonSubTypes.Type(value = GridGuidCreateRequest.class, name = "PORTFOLIO"),
+        @JsonSubTypes.Type(value = CoverLetterGuidCreateRequest.class, name = "COVER_LETTER")
+})
+@Schema(description = "가이드 유형별 등록 요청", discriminatorProperty = "guid_type",
+        oneOf = {GridGuidCreateRequest.class, CoverLetterGuidCreateRequest.class},
+        discriminatorMapping = {
+                @DiscriminatorMapping(value = "RESUME", schema = GridGuidCreateRequest.class),
+                @DiscriminatorMapping(value = "CAREER_DESCRIPTION", schema = GridGuidCreateRequest.class),
+                @DiscriminatorMapping(value = "PORTFOLIO", schema = GridGuidCreateRequest.class),
+                @DiscriminatorMapping(value = "COVER_LETTER", schema = CoverLetterGuidCreateRequest.class)
+        })
+public abstract sealed class GuidCreateRequest permits GridGuidCreateRequest, CoverLetterGuidCreateRequest {
+    /** 작성할 가이드 유형 */
+    @JsonProperty("guid_type")
+    @Schema(description = "작성할 가이드 유형", requiredMode = Schema.RequiredMode.REQUIRED)
+    @NotNull
+    private GuidType guidType;
+
+    /** 작성 구조를 가져올 템플릿 식별자 */
+    @JsonProperty("template_id")
+    @Schema(description = "작성 구조를 가져올 템플릿 식별자", minimum = "1", requiredMode = Schema.RequiredMode.REQUIRED)
+    @NotNull
+    @Positive
+    private Long templateId;
+
+    /** 가이드 제목 */
+    @JsonProperty
+    @Schema(description = "가이드 제목", requiredMode = Schema.RequiredMode.REQUIRED)
+    @NotBlank
+    private String title;
+}
