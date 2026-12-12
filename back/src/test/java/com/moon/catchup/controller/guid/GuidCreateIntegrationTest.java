@@ -139,26 +139,37 @@ public class GuidCreateIntegrationTest {
     public void rejectsInvalidSettings(String guidType, String pageListJson, String field)
             throws IOException, InterruptedException {
         long templateId = this.insertTemplate("RESUME", GRID_STRUCTURE);
+        String title = TITLE_PREFIX + "invalid";
         JsonNode error = this.readError("""
-                {"guid_type":"%s","template_id":%d,"title":"%sinvalid","pages":%s}
-                """.formatted(guidType, templateId, TITLE_PREFIX, pageListJson), 400, "VALIDATION_FAILED");
+                {"guid_type":"%s","template_id":%d,"title":"%s","pages":%s}
+                """.formatted(guidType, templateId, title, pageListJson), 400, "VALIDATION_FAILED");
         assertThat(error.path("field_errors").propertyNames()).contains(field);
-        this.assertNoGuideFor(templateId);
+        this.assertNoGuideWithTitle(title);
     }
 
-    /** 템플릿 또는 선택한 소재가 없으면 404를 반환한다. */
+    /** 존재하지 않는 템플릿으로 등록하면 404를 반환하고 가이드를 저장하지 않는다. */
     @Test
-    public void rejectsMissingTemplateAndSource() throws IOException, InterruptedException {
+    public void rejectsMissingTemplateWithoutCreatingGuide() throws IOException, InterruptedException {
+        String title = TITLE_PREFIX + "missing-template";
+        long guideCount = this.jdbcTemplate.queryForObject("SELECT count(*) FROM guids", Long.class);
         this.readError("""
-                {"guid_type":"RESUME","template_id":%d,"title":"%smissing-template","pages":[]}
-                """.formatted(Long.MAX_VALUE, TITLE_PREFIX), 404, "TEMPLATE_NOT_FOUND");
+                {"guid_type":"RESUME","template_id":%d,"title":"%s",
+                 "pages":[{"page_number":1,"blocks":[{"block_id":1}]}]}
+                """.formatted(Long.MAX_VALUE, title), 404, "TEMPLATE_NOT_FOUND");
+        this.assertNoGuideWithTitle(title);
+        assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM guids", Long.class)).isEqualTo(guideCount);
+    }
 
+    /** 존재하지 않는 소재로 등록하면 404를 반환하고 가이드를 저장하지 않는다. */
+    @Test
+    public void rejectsMissingSourceWithoutCreatingGuide() throws IOException, InterruptedException {
         long templateId = this.insertTemplate("RESUME", GRID_STRUCTURE);
+        String title = TITLE_PREFIX + "missing-source";
         this.readError("""
-                {"guid_type":"RESUME","template_id":%d,"title":"%smissing-source",
+                {"guid_type":"RESUME","template_id":%d,"title":"%s",
                  "pages":[{"page_number":1,"blocks":[{"block_id":1,"materials":{"source_ids":[%d]}}]}]}
-                """.formatted(templateId, TITLE_PREFIX, Long.MAX_VALUE), 404, "SOURCE_NOT_FOUND");
-        this.assertNoGuideFor(templateId);
+                """.formatted(templateId, title, Long.MAX_VALUE), 404, "SOURCE_NOT_FOUND");
+        this.assertNoGuideWithTitle(title);
     }
 
     /**
@@ -233,10 +244,10 @@ public class GuidCreateIntegrationTest {
     /**
      * 실패한 등록 요청이 가이드를 남기지 않았는지 확인한다.
      *
-     * @param templateId 요청에 사용한 템플릿 식별자
+     * @param title 요청에 사용한 가이드 제목
      */
-    private void assertNoGuideFor(long templateId) {
-        assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM guids WHERE template_id = ?", Long.class, templateId))
+    private void assertNoGuideWithTitle(String title) {
+        assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM guids WHERE title = ?", Long.class, title))
                 .isZero();
     }
 

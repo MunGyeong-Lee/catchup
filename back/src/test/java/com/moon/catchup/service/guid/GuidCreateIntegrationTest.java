@@ -62,7 +62,6 @@ public class GuidCreateIntegrationTest {
         GuidEntity guid = this.reload(guidId);
         JsonNode content = this.jsonMapper.valueToTree(guid.getContent());
         assertThat(guid.getGuidType()).isEqualTo(GuidType.RESUME);
-        assertThat(guid.getTemplateId()).isEqualTo(templateId);
         assertThat(guid.getTitle()).isEqualTo("이력서 가이드");
         assertThat(guid.getStatus()).isEqualTo(GuidStatus.DRAFT);
         assertThat(content.path("templateStructure")).isEqualTo(this.jsonMapper.readTree(structure));
@@ -102,6 +101,8 @@ public class GuidCreateIntegrationTest {
         GuidEntity guid = this.reload(guidId);
         JsonNode content = this.jsonMapper.valueToTree(guid.getContent());
         assertThat(guid.getGuidType()).isEqualTo(GuidType.COVER_LETTER);
+        assertThat(guid.getTitle()).isEqualTo("자기소개서 가이드");
+        assertThat(guid.getStatus()).isEqualTo(GuidStatus.DRAFT);
         assertThat(content.path("templateStructure")).isEqualTo(this.jsonMapper.readTree(structure));
         JsonNode page = content.path("pages").get(0);
         assertThat(page.path("question").asString()).isEqualTo("지원 동기");

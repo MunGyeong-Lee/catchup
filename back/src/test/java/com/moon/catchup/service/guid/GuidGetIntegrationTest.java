@@ -61,7 +61,6 @@ public class GuidGetIntegrationTest {
 
         assertThat(guid.getGuidId()).isEqualTo(guidId);
         assertThat(guid.getGuidType()).isEqualTo(GuidType.RESUME);
-        assertThat(guid.getTemplateId()).isEqualTo(templateId);
         assertThat(guid.getTitle()).isEqualTo("저장된 가이드");
         assertThat(guid.getStatus()).isEqualTo(GuidStatus.DRAFT);
         assertThat(guid.getCreatedAt()).isNotNull();
