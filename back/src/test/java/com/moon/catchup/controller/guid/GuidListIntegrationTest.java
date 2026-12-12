@@ -185,8 +185,8 @@ public class GuidListIntegrationTest {
      */
     private long insertGuide(String title, GuidType guidType, String createdAt) {
         return this.jdbcTemplate.queryForObject("""
-                INSERT INTO guids (title, guid_type, template_id, status, content, created_at, updated_at)
-                VALUES (?, ?, 1, 'DRAFT', '{}'::jsonb, ?, '2026-11-22T10:00:00Z')
+                INSERT INTO guids (title, guid_type, status, content, created_at, updated_at)
+                VALUES (?, ?, 'DRAFT', '{}'::jsonb, ?, '2026-11-22T10:00:00Z')
                 RETURNING guid_id
                 """, Long.class, TITLE_PREFIX + title, guidType.name(), OffsetDateTime.parse(createdAt));
     }

@@ -54,11 +54,11 @@ public class GuidDeleteIntegrationTest {
                 INSERT INTO attachments (attachment_id, source_id, original_name, content_type, size_bytes, object_key)
                 VALUES (?, ?, 'source.pdf', 'application/pdf', 12, ?)
                 """, attachmentId, sourceId, "test/" + attachmentId);
-        long guidId = this.insertGuide(templateId, """
+        long guidId = this.insertGuide("""
                 {"templateStructure":%s,"pages":[{"pageNumber":1,"materials":{"sourceIds":[%d]},
                   "paragraphs":[{"paragraphId":1,"guidelines":""}]}]}
                 """.formatted(TEMPLATE_STRUCTURE, sourceId));
-        long independentGuidId = this.insertGuide(templateId);
+        long independentGuidId = this.insertGuide();
         String independentGuideBefore = this.jdbcTemplate.queryForObject(
                 "SELECT to_jsonb(guids)::text FROM guids WHERE guid_id = ?", String.class, independentGuidId);
 
@@ -83,7 +83,7 @@ public class GuidDeleteIntegrationTest {
     @Test
     public void rejectsMissingAndPreviouslyDeletedGuide() {
         this.assertMissingGuide(Long.MAX_VALUE);
-        long guidId = this.insertGuide(1L);
+        long guidId = this.insertGuide();
         try {
             this.guidService.delete(guidId);
 
@@ -97,7 +97,7 @@ public class GuidDeleteIntegrationTest {
     /** 바깥 트랜잭션이 실패하면 대상 행의 삭제도 롤백한다. */
     @Test
     public void rollsBackDeletion() {
-        long guidId = this.insertGuide(1L);
+        long guidId = this.insertGuide();
         try {
             new TransactionTemplate(this.transactionManager).executeWithoutResult(status -> {
                 this.guidService.delete(guidId);
@@ -118,7 +118,7 @@ public class GuidDeleteIntegrationTest {
      */
     @Test
     public void allowsOnlyOneConcurrentDelete() throws Exception {
-        long guidId = this.insertGuide(1L);
+        long guidId = this.insertGuide();
         CyclicBarrier deleteStart = new CyclicBarrier(2);
         try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
             Future<String> firstDelete = executor.submit(() -> {
@@ -141,8 +141,7 @@ public class GuidDeleteIntegrationTest {
     /** 수정 트랜잭션에서 읽은 행이 먼저 삭제되면 수정이 실패하고 삭제한 행이 되살아나지 않는다. */
     @Test
     public void doesNotRecreateGuideWhenDeleteCommitsAfterUpdateReadsIt() {
-        long templateId = this.insertTemplate();
-        long guidId = this.insertGuide(templateId);
+        long guidId = this.insertGuide();
         GuidUpdateRequest req = this.jsonMapper.readValue("""
                 {"guid_type":"COVER_LETTER","title":"수정한 가이드",
                  "pages":[{"page_number":1,"paragraphs":[{"paragraph_id":1,"guidelines":""}]}]}
@@ -161,7 +160,6 @@ public class GuidDeleteIntegrationTest {
             assertThat(this.guidRepository.existsById(guidId)).isFalse();
         } finally {
             this.guidRepository.deleteById(guidId);
-            this.jdbcTemplate.update("DELETE FROM templates WHERE template_id = ?", templateId);
         }
     }
 
@@ -207,11 +205,10 @@ public class GuidDeleteIntegrationTest {
     /**
      * 기본 자기소개서 가이드를 저장한다.
      *
-     * @param templateId 가이드의 원본 템플릿 식별자
      * @return 저장한 가이드 식별자
      */
-    private long insertGuide(long templateId) {
-        return this.insertGuide(templateId, """
+    private long insertGuide() {
+        return this.insertGuide("""
                 {"templateStructure":%s,"pages":[{"pageNumber":1,
                   "paragraphs":[{"paragraphId":1,"guidelines":""}]}]}
                 """.formatted(TEMPLATE_STRUCTURE));
@@ -220,15 +217,14 @@ public class GuidDeleteIntegrationTest {
     /**
      * 검증용 가이드를 저장한다.
      *
-     * @param templateId 가이드의 원본 템플릿 식별자
      * @param content 가이드 콘텐츠 JSON
      * @return 저장한 가이드 식별자
      */
-    private long insertGuide(long templateId, String content) {
+    private long insertGuide(String content) {
         return this.jdbcTemplate.queryForObject("""
-                INSERT INTO guids (guid_type, template_id, title, status, content)
-                VALUES ('COVER_LETTER', ?, '저장한 가이드', 'DRAFT', CAST(? AS jsonb))
+                INSERT INTO guids (guid_type, title, status, content)
+                VALUES ('COVER_LETTER', '저장한 가이드', 'DRAFT', CAST(? AS jsonb))
                 RETURNING guid_id
-                """, Long.class, templateId, content);
+                """, Long.class, content);
     }
 }

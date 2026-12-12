@@ -62,9 +62,9 @@ public class GuidDeleteIntegrationTest {
                     INSERT INTO attachments (attachment_id, source_id, original_name, content_type, size_bytes, object_key)
                     VALUES (?, ?, 'source.pdf', 'application/pdf', 12, ?)
                     """, attachmentId, sourceId, "test/" + attachmentId);
-            long targetId = this.insertGuide(templateId, sourceId, "삭제할 가이드");
+            long targetId = this.insertGuide(sourceId, "삭제할 가이드");
             guidIdList.add(targetId);
-            long keptId = this.insertGuide(templateId, sourceId, "보존할 가이드");
+            long keptId = this.insertGuide(sourceId, "보존할 가이드");
             guidIdList.add(keptId);
             String targetPath = DOCUMENT_PATH + "/" + targetId;
             String keptPath = DOCUMENT_PATH + "/" + keptId;
@@ -144,21 +144,20 @@ public class GuidDeleteIntegrationTest {
     /**
      * 원본 템플릿과 소스를 참조하는 자기소개서 가이드를 저장한다.
      *
-     * @param templateId 원본 템플릿 식별자
      * @param sourceId 소재로 사용할 소스 식별자
      * @param title 저장할 가이드 제목
      * @return 저장한 가이드 식별자
      */
-    private long insertGuide(long templateId, long sourceId, String title) {
+    private long insertGuide(long sourceId, String title) {
         String content = """
                 {"templateStructure":%s,"pages":[{"pageNumber":1,"materials":{"sourceIds":[%d]},
                   "paragraphs":[{"paragraphId":1,"guidelines":""}]}]}
                 """.formatted(TEMPLATE_STRUCTURE, sourceId);
         return this.jdbcTemplate.queryForObject("""
-                INSERT INTO guids (guid_type, template_id, title, status, content)
-                VALUES ('COVER_LETTER', ?, ?, 'DRAFT', CAST(? AS jsonb))
+                INSERT INTO guids (guid_type, title, status, content)
+                VALUES ('COVER_LETTER', ?, 'DRAFT', CAST(? AS jsonb))
                 RETURNING guid_id
-                """, Long.class, templateId, title, content);
+                """, Long.class, title, content);
     }
 
     /**
