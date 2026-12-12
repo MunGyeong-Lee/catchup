@@ -14,7 +14,6 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
-import jakarta.persistence.Version;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -28,7 +27,6 @@ import tools.jackson.databind.json.JsonMapper;
  * 가이드의 공통 정보와 작성 구조를 DB에 매핑한다.
  *
  * <p>원본 템플릿을 삭제한 뒤에도 작성 구조를 복원할 수 있도록 템플릿 식별자와 구조 복사본을 보관한다.
- * <p>편집 버전은 0부터 시작해 JPA에서 저장 충돌을 감지한다.
  */
 @Entity
 @Table(name = "guids")
@@ -62,10 +60,6 @@ public class GuidEntity extends BaseEntity {
     @Column(name = "status", nullable = false)
     private GuidStatus status;
 
-    @Version
-    @Column(name = "edit_version", nullable = false)
-    private long editVersion;
-
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "content", nullable = false)
     private Map<String, Object> content;
@@ -75,7 +69,7 @@ public class GuidEntity extends BaseEntity {
     private Instant updatedAt;
 
     /**
-     * 최초 저장할 가이드의 작성 상태를 초기화한다. 편집 버전은 0에서 시작한다.
+     * 최초 저장할 가이드의 작성 상태를 초기화한다.
      *
      * @param guidType 검증한 가이드 유형
      * @param templateId 작성에 사용한 원본 템플릿 식별자
@@ -93,8 +87,7 @@ public class GuidEntity extends BaseEntity {
     /**
      * 검증한 제목과 콘텐츠를 적용한다.
      *
-     * <p>제목과 콘텐츠가 모두 같으면 변경하지 않는다. 실제 변경을 저장하면 JPA가
-     * 편집 버전을 올리고 수정 시각을 갱신한다.
+     * <p>제목과 콘텐츠가 모두 같으면 변경하지 않는다. 실제 변경을 저장하면 수정 시각을 갱신한다.
      *
      * @param title 검증한 가이드 제목
      * @param content 복사한 템플릿 구조와 검증한 작성 설정의 저장 필드
