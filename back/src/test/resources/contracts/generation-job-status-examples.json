@@ -1,0 +1,218 @@
+{
+  "queued": {
+    "http_status": 200,
+    "body": {
+      "error": null,
+      "error_message": null,
+      "response": {
+        "job_id": "0fc0ab76-50dd-46ed-a293-38178ac53c56",
+        "document_id": 42,
+        "requested_document_updated_at": "2026-12-12T10:15:30.123456Z",
+        "targets": [
+          {
+            "page_number": 1,
+            "block_id": 7
+          },
+          {
+            "page_number": 2,
+            "block_id": 9
+          }
+        ],
+        "status": "QUEUED"
+      }
+    }
+  },
+  "running": {
+    "http_status": 200,
+    "body": {
+      "error": null,
+      "error_message": null,
+      "response": {
+        "job_id": "0fc0ab76-50dd-46ed-a293-38178ac53c56",
+        "document_id": 42,
+        "requested_document_updated_at": "2026-12-12T10:15:30.123456Z",
+        "targets": [
+          {
+            "page_number": 2,
+            "paragraph_id": 1
+          }
+        ],
+        "status": "RUNNING"
+      }
+    }
+  },
+  "connection_failure": {
+    "http_status": 200,
+    "body": {
+      "error": null,
+      "error_message": null,
+      "response": {
+        "job_id": "0fc0ab76-50dd-46ed-a293-38178ac53c56",
+        "document_id": 42,
+        "requested_document_updated_at": "2026-12-12T10:15:30.123456Z",
+        "targets": [
+          {
+            "page_number": 1,
+            "block_id": 7
+          }
+        ],
+        "status": "FAILED",
+        "failure": {
+          "code": "CONNECTION_UNAVAILABLE",
+          "message": "생성에 필요한 ChatGPT 연결을 확인해 주세요."
+        }
+      }
+    }
+  },
+  "usage_limit_failure": {
+    "http_status": 200,
+    "body": {
+      "error": null,
+      "error_message": null,
+      "response": {
+        "job_id": "0fc0ab76-50dd-46ed-a293-38178ac53c56",
+        "document_id": 42,
+        "requested_document_updated_at": "2026-12-12T10:15:30.123456Z",
+        "targets": [
+          {
+            "page_number": 1,
+            "block_id": 7
+          }
+        ],
+        "status": "FAILED",
+        "failure": {
+          "code": "USAGE_LIMIT_REACHED",
+          "message": "생성 사용 한도에 도달했어요."
+        }
+      }
+    }
+  },
+  "generation_failure": {
+    "http_status": 200,
+    "body": {
+      "error": null,
+      "error_message": null,
+      "response": {
+        "job_id": "0fc0ab76-50dd-46ed-a293-38178ac53c56",
+        "document_id": 42,
+        "requested_document_updated_at": "2026-12-12T10:15:30.123456Z",
+        "targets": [
+          {
+            "page_number": 1,
+            "block_id": 7
+          }
+        ],
+        "status": "FAILED",
+        "failure": {
+          "code": "GENERATION_FAILED",
+          "message": "초안을 생성하지 못했어요."
+        }
+      }
+    }
+  },
+  "applied": {
+    "http_status": 200,
+    "body": {
+      "error": null,
+      "error_message": null,
+      "response": {
+        "job_id": "0fc0ab76-50dd-46ed-a293-38178ac53c56",
+        "document_id": 42,
+        "requested_document_updated_at": "2026-12-12T10:15:30.123456Z",
+        "targets": [
+          {
+            "page_number": 1,
+            "block_id": 7
+          },
+          {
+            "page_number": 2,
+            "block_id": 9
+          }
+        ],
+        "status": "SUCCEEDED",
+        "result": {
+          "application_status": "APPLIED",
+          "drafts": [
+            {
+              "target": {
+                "page_number": 1,
+                "block_id": 7
+              },
+              "content": "반복 작업을 자동화했습니다."
+            },
+            {
+              "target": {
+                "page_number": 2,
+                "block_id": 9
+              },
+              "content": "처리 시간을 단축했습니다."
+            }
+          ]
+        }
+      }
+    }
+  },
+  "edit_conflict": {
+    "http_status": 200,
+    "body": {
+      "error": null,
+      "error_message": null,
+      "response": {
+        "job_id": "0fc0ab76-50dd-46ed-a293-38178ac53c56",
+        "document_id": 42,
+        "requested_document_updated_at": "2026-12-12T10:15:30.123456Z",
+        "targets": [
+          {
+            "page_number": 2,
+            "paragraph_id": 1
+          }
+        ],
+        "status": "SUCCEEDED",
+        "result": {
+          "application_status": "EDIT_CONFLICT",
+          "drafts": [
+            {
+              "target": {
+                "page_number": 2,
+                "paragraph_id": 1
+              },
+              "content": "반복 작업을 자동화했습니다."
+            }
+          ]
+        }
+      }
+    }
+  },
+  "missing": {
+    "http_status": 404,
+    "body": {
+      "error": "GENERATION_JOB_NOT_FOUND",
+      "error_message": "생성 작업을 찾을 수 없어요.",
+      "response": null
+    }
+  },
+  "outside_owner_scope": {
+    "http_status": 404,
+    "body": {
+      "error": "GENERATION_JOB_NOT_FOUND",
+      "error_message": "생성 작업을 찾을 수 없어요.",
+      "response": null
+    }
+  },
+  "invalid_id": {
+    "http_status": 400,
+    "body": {
+      "error": "INVALID_REQUEST",
+      "error_message": "요청 형식을 확인해 주세요.",
+      "response": null
+    }
+  },
+  "internal_error": {
+    "http_status": 500,
+    "body": {
+      "error": "INTERNAL_ERROR",
+      "error_message": "요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.",
+      "response": null
+    }
+  }
+}
