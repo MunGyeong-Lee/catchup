@@ -1,6 +1,10 @@
 package com.moon.catchup.service.ai;
 
 import com.moon.catchup.domain.ai.AiAccountIdentityVo;
+import com.moon.catchup.domain.ai.AiConnectionCredentialsVo;
+import com.moon.catchup.domain.ai.AiConnectionCredentialsVo.State;
+import com.moon.catchup.repository.ai.AiConnectionCredentialRepository;
+import com.moon.catchup.repository.ai.AiConnectionCredentialRepository.LockedConnection;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -9,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Objects;
@@ -29,7 +34,8 @@ import org.springframework.stereotype.Service;
  *
  * <p>콜백은 관리 API와 독립적으로 IPv4 루프백에서만 수신한다. 인증을 시작한
  * 호출자가 시스템 브라우저를 열고 같은 호출에서 검증된 신원을 받는다.
- * 토큰은 교환과 신원 검증에 사용한 뒤 폐기한다.
+ * 검증 후에는 연결 ID별로 자격을 보호 저장소에 보관한다. 최초 로그인과
+ * 재로그인의 브라우저 URI 및 조회 결과에는 토큰을 포함하지 않는다.
  * 설치 식별자는 운영체제 사용자 설정에 저장해 백엔드 재시작 후에도 재사용한다.
  */
 @Service
@@ -38,12 +44,19 @@ import org.springframework.stereotype.Service;
 public class AiAccountConnectionService {
     private static final String HOST_ID_KEY = "ext_agent_host_id";
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final long REFRESH_LEEWAY_SECONDS = 30;
+
+    /** 토큰을 노출하지 않고 호출자에게 전달하는 연결 상태다. */
+    public enum Status {
+        READY, REFRESH_REQUIRED, PLAN_USAGE_DISABLED, SIGN_IN_REQUIRED, REVOCATION_UNCONFIRMED, REVOKED
+    }
 
     private final OpenAiAccountConnector openAiAccountConnector;
     private final OpenAiConnectionSettings openAiConnectionSettings;
+    private final AiConnectionCredentialRepository aiConnectionCredentialRepository;
 
     /**
-     * 시도마다 별도의 리스너를 열고 브라우저 인증 결과를 기다린다.
+     * 새 연결 ID를 발급하고 시스템 브라우저에서 첫 로그인을 시작한다.
      *
      * <p>호출자는 신뢰할 수 있는 현재 사용자 ID를 전달하고, 브라우저 실행 콜백은
      * 사용자 입력을 기다리지 않고 반환해야 한다. 루프백의 GET /auth/callback은
@@ -53,11 +66,147 @@ public class AiAccountConnectionService {
      *
      * @param localUserId 로컬에서 인증된 현재 사용자 식별자
      * @param openBrowser 시스템 브라우저에서 인가 URI를 여는 호출자
-     * @return 이 시도의 로컬 사용자에게 귀속된 검증 신원
+     * @return 보호 저장소에 저장된 연결 ID와 검증 신원
      * @throws IllegalStateException 사용자가 취소하거나 인증을 완료할 수 없는 경우
      * @throws InterruptedException 호출자가 작업을 중단한 경우
      */
     public AiAccountIdentityVo signIn(UUID localUserId, Consumer<URI> openBrowser) throws InterruptedException {
+        UUID connectionId = UUID.randomUUID();
+        AiConnectionCredentialsVo credentials = this.authorize(connectionId, localUserId, null, openBrowser);
+        return this.aiConnectionCredentialRepository.withLock(connectionId, connection -> {
+            if (connection.load().isPresent()) {
+                throw new IllegalStateException("ChatGPT connection ID already exists.");
+            }
+            connection.save(credentials);
+            return credentials.getIdentity();
+        });
+    }
+
+    /**
+     * 저장된 발급 클라이언트 ID로 명시적인 재로그인을 수행한다.
+     *
+     * <p>시도 중 같은 연결의 갱신과 해제를 잠근다. 검증된 계정이 일치할 때만 자격을
+     * 교체한다. ID 토큰을 브라우저에 전달하지 않으므로 제공자가 계정 선택을 요청할 수 있다.
+     *
+     * @param localUserId 신뢰할 수 있는 현재 로컬 사용자
+     * @param connectionId 재로그인할 등록
+     * @param openBrowser 시스템 브라우저에서 인가 URI를 여는 호출자
+     * @return 기존 연결 ID와 다시 검증된 신원
+     * @throws IllegalStateException 등록을 사용할 수 없거나 신원이 일치하지 않는 경우
+     * @throws InterruptedException 호출자가 작업을 중단한 경우
+     */
+    public AiAccountIdentityVo signInAgain(UUID localUserId, UUID connectionId, Consumer<URI> openBrowser)
+            throws InterruptedException {
+        return this.aiConnectionCredentialRepository.withLock(connectionId, connection -> {
+            AiAccountIdentityVo expectedIdentity = loadForUser(connection, localUserId).getIdentity();
+            AiConnectionCredentialsVo credentials = this.authorize(connectionId, localUserId,
+                    expectedIdentity.getClientId(), openBrowser);
+            AiAccountIdentityVo identity = credentials.getIdentity();
+            if (!expectedIdentity.getIssuer().equals(identity.getIssuer())
+                    || !expectedIdentity.getSubject().equals(identity.getSubject())) {
+                throw new IllegalStateException("ChatGPT sign-in returned a different account.");
+            }
+            connection.save(credentials);
+            return identity;
+        });
+    }
+
+    /**
+     * 제공자 요청 없이 저장된 연결의 현재 생성 가능 상태를 확인한다.
+     *
+     * @param localUserId 신뢰할 수 있는 현재 로컬 사용자
+     * @param connectionId 조회할 등록
+     * @return 로컬 자격과 플랜 사용 권한으로 판단한 상태
+     * @throws IllegalStateException 등록 또는 보호 저장소를 사용할 수 없는 경우
+     * @throws InterruptedException 호출자가 작업을 중단한 경우
+     */
+    public Status getStatus(UUID localUserId, UUID connectionId) throws InterruptedException {
+        return this.aiConnectionCredentialRepository.withLock(connectionId,
+                connection -> getStatus(loadForUser(connection, localUserId)));
+    }
+
+    /**
+     * 플랜 권한이 있는 연결의 토큰이 만료에 가까우면 갱신한다.
+     *
+     * <p>잠금 안에서 최신 자격을 조회하고 회전 결과를 한 번에 저장한다. 갱신 토큰을
+     * 영구 거부하면 재로그인 상태를 저장한다. 일시 장애나 응답 검증 실패에는 저장된
+     * 자격을 유지하고 오류를 반환한다.
+     *
+     * @param localUserId 신뢰할 수 있는 현재 로컬 사용자
+     * @param connectionId 갱신할 등록
+     * @return 갱신 이후 또는 갱신 조건에 해당하지 않는 연결의 현재 상태
+     * @throws IllegalStateException 등록·보호 저장소를 사용할 수 없거나 갱신에 실패한 경우
+     * @throws InterruptedException 호출자가 작업을 중단한 경우
+     */
+    public Status refresh(UUID localUserId, UUID connectionId) throws InterruptedException {
+        return this.aiConnectionCredentialRepository.withLock(connectionId, connection -> {
+            AiConnectionCredentialsVo current = loadForUser(connection, localUserId);
+            if (current.getState() != State.ACTIVE || !current.hasDirectScope() || current.getRefreshToken() == null
+                    || current.getExpiresAt().isAfter(Instant.now().plusSeconds(REFRESH_LEEWAY_SECONDS))) {
+                return getStatus(current);
+            }
+
+            AiConnectionCredentialsVo refreshed = this.openAiAccountConnector.refresh(current);
+            if (refreshed == null) {
+                refreshed = AiConnectionCredentialsVo.withoutTokens(current.getIdentity(), State.SIGN_IN_REQUIRED);
+            }
+            connection.save(refreshed);
+            return getStatus(refreshed);
+        });
+    }
+
+    /**
+     * 연결의 로컬 자격을 제거하고 제공자에게 재사용 가능한 세션의 폐기를 요청한다.
+     *
+     * <p>원격 호출 전에 토큰이 없는 미확인 상태를 원자적으로 기록한다. 프로세스 중단
+     * 이후에도 연결은 사용 중단 상태로 복원된다. 폐기 요청에는 잠금 범위에서 읽은
+     * 갱신 토큰을 사용한다. 제공자가 폐기를 확인하면 상태를 갱신한다.
+     *
+     * @param localUserId 신뢰할 수 있는 현재 로컬 사용자
+     * @param connectionId 해제할 등록
+     * @return 폐기 확인 여부를 포함한 해제 상태
+     * @throws IllegalStateException 등록 또는 보호 저장소를 사용할 수 없는 경우
+     * @throws InterruptedException 호출자가 작업을 중단한 경우
+     */
+    public Status disconnect(UUID localUserId, UUID connectionId) throws InterruptedException {
+        return this.aiConnectionCredentialRepository.withLock(connectionId, connection -> {
+            AiConnectionCredentialsVo current = loadForUser(connection, localUserId);
+            if (current.getState() == State.REVOKED || current.getState() == State.REVOCATION_UNCONFIRMED) {
+                return getStatus(current);
+            }
+            connection.save(AiConnectionCredentialsVo.withoutTokens(current.getIdentity(), State.REVOCATION_UNCONFIRMED));
+            if (current.getRefreshToken() != null && this.openAiAccountConnector.revoke(current)) {
+                connection.save(AiConnectionCredentialsVo.withoutTokens(current.getIdentity(), State.REVOKED));
+                return Status.REVOKED;
+            }
+            return Status.REVOCATION_UNCONFIRMED;
+        });
+    }
+
+    private static AiConnectionCredentialsVo loadForUser(LockedConnection connection, UUID localUserId) {
+        return connection.load().filter(saved -> saved.getIdentity().getLocalUserId().equals(localUserId))
+                .orElseThrow(() -> new IllegalStateException("ChatGPT connection is unavailable."));
+    }
+
+    private static Status getStatus(AiConnectionCredentialsVo credentials) {
+        return switch (credentials.getState()) {
+            case ACTIVE -> {
+                if (!credentials.hasDirectScope()) {
+                    yield Status.PLAN_USAGE_DISABLED;
+                }
+                if (credentials.getExpiresAt().isAfter(Instant.now())) {
+                    yield Status.READY;
+                }
+                yield credentials.getRefreshToken() == null ? Status.SIGN_IN_REQUIRED : Status.REFRESH_REQUIRED;
+            }
+            case SIGN_IN_REQUIRED -> Status.SIGN_IN_REQUIRED;
+            case REVOCATION_UNCONFIRMED -> Status.REVOCATION_UNCONFIRMED;
+            case REVOKED -> Status.REVOKED;
+        };
+    }
+
+    private AiConnectionCredentialsVo authorize(UUID connectionId, UUID localUserId, String expectedClientId,
+            Consumer<URI> openBrowser) throws InterruptedException {
         Objects.requireNonNull(localUserId, "A local user is required.");
         Objects.requireNonNull(openBrowser, "A browser launcher is required.");
         String hostId = this.getHostId();
@@ -74,10 +223,10 @@ public class AiAccountConnectionService {
         }
 
         try {
-            listener.createContext(OpenAiAccountConnector.CALLBACK_PATH, request -> this.openAiAccountConnector.handleCallback(request, state, callback));
+            listener.createContext(OpenAiAccountConnector.CALLBACK_PATH, request -> this.openAiAccountConnector.handleCallback(request, state, expectedClientId, callback));
             listener.start();
             URI redirectUri = URI.create("http://" + OpenAiAccountConnector.LOOPBACK_HOST + ":" + listener.getAddress().getPort() + OpenAiAccountConnector.CALLBACK_PATH);
-            URI authorizationUri = this.openAiAccountConnector.authorizationUri(hostId, redirectUri, state, nonce, challenge(verifier));
+            URI authorizationUri = this.openAiAccountConnector.authorizationUri(expectedClientId, hostId, redirectUri, state, nonce, challenge(verifier));
             try {
                 openBrowser.accept(authorizationUri);
             } catch (RuntimeException e) {
@@ -86,9 +235,8 @@ public class AiAccountConnectionService {
 
             Map<String, String> parameters = callback.get(
                     this.openAiConnectionSettings.getCallbackTimeout().toMillis(), TimeUnit.MILLISECONDS);
-            String subject = this.openAiAccountConnector.exchange(parameters.get("client_id"), parameters.get("code"),
-                    verifier, redirectUri, nonce);
-            return AiAccountIdentityVo.of(localUserId, OpenAiAccountConnector.ISSUER, subject, parameters.get("client_id"));
+            return this.openAiAccountConnector.exchange(connectionId, localUserId, parameters.get("client_id"),
+                    parameters.get("code"), verifier, redirectUri, nonce);
         } catch (TimeoutException e) {
             throw new IllegalStateException("ChatGPT sign-in expired.");
         } catch (ExecutionException e) {
