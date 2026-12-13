@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { createServer } from 'vite'
+
+const examples = JSON.parse(readFileSync(new URL(
+  '../../back/src/test/resources/contracts/generation-job-status-examples.json', import.meta.url,
+), 'utf8'))
+
+let vite
+let GenerationStatusPanel
+
+before(async () => {
+  vite = await createServer({
+    root: fileURLToPath(new URL('..', import.meta.url)),
+    server: { middlewareMode: true, ws: false, watch: null },
+  })
+  const panelModule = await vite.ssrLoadModule('/src/GenerationStatusPanel.jsx')
+  GenerationStatusPanel = panelModule.default
+})
+
+after(async () => {
+  await vite?.close()
+})
+
+function renderPanel(job) {
+  return renderToStaticMarkup(createElement(GenerationStatusPanel, { job }))
+}
+
+test('renders nothing before a job is available', () => {
+  assert.equal(renderPanel(null), '')
+})
+
+test('announces queued and running jobs separately', () => {
+  assert.equal(renderPanel(examples.queued.body.response),
+    '<p role="status">초안 생성을 기다리고 있어요.</p>')
+  assert.equal(renderPanel(examples.running.body.response),
+    '<p role="status">초안을 생성하고 있어요.</p>')
+})
+
+for (const [exampleName, message] of [
+  ['connection_failure', '생성에 필요한 ChatGPT 연결을 확인해 주세요.'],
+  ['usage_limit_failure', '생성 사용 한도에 도달했어요.'],
+  ['generation_failure', '초안을 생성하지 못했어요.'],
+]) {
+  test(`announces the ${exampleName} message`, () => {
+    assert.equal(renderPanel(examples[exampleName].body.response), `<p role="alert">${message}</p>`)
+  })
+}
+
+test('announces completion when the job result is applied', () => {
+  assert.equal(renderPanel(examples.applied.body.response),
+    '<p role="status">생성한 초안을 가이드에 반영했어요.</p>')
+})
+
+test('renders a conflict draft alongside the current edit without replacing it', () => {
+  const currentEdit = '사용자가 작성 중인 문단입니다.'
+  const job = examples.edit_conflict.body.response
+  const markup = renderToStaticMarkup(createElement('div', null,
+    createElement('textarea', { defaultValue: currentEdit }),
+    createElement(GenerationStatusPanel, { job }),
+  ))
+
+  assert.ok(markup.includes(`<textarea>${currentEdit}</textarea>`))
+  assert.match(markup, /role="status">생성 중 편집 내용이 바뀌어/)
+  assert.match(markup, /<strong>2페이지 문단 1<\/strong><p>반복 작업을 자동화했습니다\.<\/p>/)
+  assert.doesNotMatch(renderPanel(job), /<(textarea|button|input)\b|contenteditable/i)
+})
+
+test('preserves conflict draft order and renders draft text as text', () => {
+  const appliedJob = examples.applied.body.response
+  const [firstDraft, secondDraft] = appliedJob.result.drafts
+  const job = {
+    ...appliedJob,
+    result: {
+      application_status: 'EDIT_CONFLICT',
+      drafts: [firstDraft, { ...secondDraft, content: '첫 줄\n<strong>둘째 줄</strong>' }],
+    },
+  }
+
+  assert.match(renderPanel(job),
+    /1페이지 블록 7.*2페이지 블록 9.*첫 줄\n&lt;strong&gt;둘째 줄&lt;\/strong&gt;/s)
+})
