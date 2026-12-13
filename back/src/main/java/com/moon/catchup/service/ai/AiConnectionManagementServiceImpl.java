@@ -17,7 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 /**
- * 서버가 선택한 로컬 설치 사용자와 현재 ChatGPT 연결에 관리 작업을 적용한다.
+ * 서버가 선택한 로컬 설치 사용자와 현재 AI 연결에 관리 작업을 적용한다.
  *
  * <p>설치 잠금을 먼저 획득해 로그인, 재인증, 해제의 동시 실행을 막는다.
  * 새 연결은 검증된 자격을 저장한 뒤에 현재 연결이 된다. 조회는 확정된 파일을

@@ -2,7 +2,7 @@ package com.moon.catchup.service.ai;
 
 import com.moon.catchup.domain.ai.AiConnectionManagementVo;
 
-/** 한 로컬 설치에서 공유하는 현재 ChatGPT 연결을 관리한다. */
+/** 한 로컬 설치에서 공유하는 현재 AI 연결을 관리한다. */
 public interface AiConnectionManagementService {
     /**
      * 새 등록의 브라우저 로그인을 접수하고 진행 상태를 반환한다.

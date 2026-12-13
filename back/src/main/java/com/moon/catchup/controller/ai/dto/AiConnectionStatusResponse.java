@@ -6,7 +6,7 @@ import com.moon.catchup.domain.ai.AiConnectionOperationStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Getter;
 
-/** 브라우저에서 표시할 현재 ChatGPT 연결과 작업 상태를 반환한다. */
+/** 브라우저에서 표시할 현재 AI 연결과 작업 상태를 반환한다. */
 @Getter
 @Schema(description = "이 설치에 저장된 현재 ChatGPT 연결 상태")
 public final class AiConnectionStatusResponse {

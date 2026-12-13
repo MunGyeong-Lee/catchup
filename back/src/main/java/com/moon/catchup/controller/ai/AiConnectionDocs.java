@@ -12,7 +12,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
-/** 로컬 Catchup의 ChatGPT 연결 시작, 재인증, 조회, 해제 계약을 문서화한다. */
+/** 로컬 Catchup의 AI 연결 시작, 재인증, 조회, 해제 계약을 문서화한다. */
 @Tag(name = "ChatGPT Connection")
 @ApiResponse(responseCode = "400", description = "본문 또는 쿼리 문자열을 보낸 요청",
         content = @Content(schema = @Schema(implementation = ResponseVo.class)))
