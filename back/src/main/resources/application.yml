@@ -36,6 +36,10 @@ server:
     max-part-count: -1
 
 catchup:
+  ai:
+    openai:
+      preferences-path: '${CATCHUP_OPENAI_PREFERENCES_PATH:com/moon/catchup/ai}'
+      callback-timeout: 5m
   attachments:
     bucket: '${CATCHUP_S3_BUCKET:}'
     region: '${CATCHUP_S3_REGION:ap-southeast-2}'

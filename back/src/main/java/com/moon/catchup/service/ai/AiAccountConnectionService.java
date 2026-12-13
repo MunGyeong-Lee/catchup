@@ -9,7 +9,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
-import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Objects;
@@ -21,7 +20,8 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.prefs.BackingStoreException;
 import java.util.prefs.Preferences;
-import org.springframework.beans.factory.annotation.Value;
+import lombok.RequiredArgsConstructor;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Service;
 
 /**
@@ -33,29 +33,14 @@ import org.springframework.stereotype.Service;
  * 설치 식별자는 운영체제 사용자 설정에 저장해 백엔드 재시작 후에도 재사용한다.
  */
 @Service
+@RequiredArgsConstructor
+@EnableConfigurationProperties(OpenAiConnectionSettings.class)
 public class AiAccountConnectionService {
     private static final String HOST_ID_KEY = "ext_agent_host_id";
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final OpenAiAccountConnector openAiAccountConnector;
-    private final Preferences hostPreferences;
-    private final Duration callbackTimeout;
-
-    /**
-     * 계정 연결에 사용할 커넥터와 로컬 설치 설정을 주입받는다.
-     *
-     * @param openAiAccountConnector OpenAI 계정 연결 커넥터
-     * @param preferencesPath 설치 식별자를 보관하는 운영체제 사용자 설정 경로
-     * @param callbackTimeout 브라우저 콜백을 기다리는 최대 시간
-     */
-    public AiAccountConnectionService(
-            OpenAiAccountConnector openAiAccountConnector,
-            @Value("${catchup.ai.openai.preferences-path:com/moon/catchup/ai}") String preferencesPath,
-            @Value("${catchup.ai.openai.callback-timeout:PT5M}") Duration callbackTimeout) {
-        this.openAiAccountConnector = openAiAccountConnector;
-        this.hostPreferences = Preferences.userRoot().node(preferencesPath);
-        this.callbackTimeout = callbackTimeout;
-    }
+    private final OpenAiConnectionSettings openAiConnectionSettings;
 
     /**
      * 시도마다 별도의 리스너를 열고 브라우저 인증 결과를 기다린다.
@@ -63,6 +48,7 @@ public class AiAccountConnectionService {
      * <p>호출자는 신뢰할 수 있는 현재 사용자 ID를 전달하고, 브라우저 실행 콜백은
      * 사용자 입력을 기다리지 않고 반환해야 한다. 루프백의 GET /auth/callback은
      * state가 일치하는 첫 콜백만 소비한다. 콜백 본문에는 고정된 안내 문구를 반환한다.
+     * 설치 식별자 조회와 콜백 대기에는 {@link OpenAiConnectionSettings}를 사용한다.
      * 취소, 시간 초과, 교환 실패 시 리스너를 닫으며 재시도는 새로운 시도로 시작한다.
      *
      * @param localUserId 로컬에서 인증된 현재 사용자 식별자
@@ -98,7 +84,8 @@ public class AiAccountConnectionService {
                 throw new IllegalStateException("The ChatGPT sign-in browser could not open.");
             }
 
-            Map<String, String> parameters = callback.get(this.callbackTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            Map<String, String> parameters = callback.get(
+                    this.openAiConnectionSettings.getCallbackTimeout().toMillis(), TimeUnit.MILLISECONDS);
             String subject = this.openAiAccountConnector.exchange(parameters.get("client_id"), parameters.get("code"),
                     verifier, redirectUri, nonce);
             return AiAccountIdentityVo.of(localUserId, OpenAiAccountConnector.ISSUER, subject, parameters.get("client_id"));
@@ -111,21 +98,37 @@ public class AiAccountConnectionService {
         }
     }
 
+    /**
+     * 설치 식별자를 조회하고 없으면 같은 사용자 설정 노드에 저장한다.
+     *
+     * @return 현재 설치의 식별자
+     * @throws IllegalStateException 운영체제 사용자 설정과 동기화할 수 없는 경우
+     */
     private String getHostId() {
         synchronized (AiAccountConnectionService.class) {
             try {
-                this.hostPreferences.sync();
-                String hostId = this.hostPreferences.get(HOST_ID_KEY, null);
+                Preferences hostPreferences = this.getHostPreferences();
+                hostPreferences.sync();
+                String hostId = hostPreferences.get(HOST_ID_KEY, null);
                 if (hostId == null) {
                     hostId = "urn:uuid:" + UUID.randomUUID();
-                    this.hostPreferences.put(HOST_ID_KEY, hostId);
-                    this.hostPreferences.flush();
+                    hostPreferences.put(HOST_ID_KEY, hostId);
+                    hostPreferences.flush();
                 }
                 return hostId;
             } catch (BackingStoreException e) {
                 throw new IllegalStateException("ChatGPT installation ID could not be saved.");
             }
         }
+    }
+
+    /**
+     * 설정된 경로의 운영체제 사용자 설정 노드를 가져온다.
+     *
+     * @return 설치 식별자를 보관하는 노드
+     */
+    private Preferences getHostPreferences() {
+        return Preferences.userRoot().node(this.openAiConnectionSettings.getPreferencesPath());
     }
 
     private static String randomValue() {
