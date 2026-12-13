@@ -1,13 +1,17 @@
 package com.moon.catchup.domain.export;
 
 import java.util.List;
-import java.util.Objects;
 
 import com.moon.catchup.domain.template.GridTemplateBlockPlacementVo;
 import com.moon.catchup.domain.template.TemplatePageOrientation;
 import lombok.Getter;
 
-/** 변환기가 사용하는 문서 제목과 순서 있는 페이지를 담는다. */
+/**
+ * 변환기가 사용하는 문서 제목과 순서 있는 페이지를 담는다.
+ *
+ * <p>변환 전 제목과 본문의 필수 여부, 페이지 존재 여부, 이미지 원본과 픽셀 크기의 유효성은
+ * 변환을 요청하는 서비스가 검증한다. 이 값 객체는 전달받은 값을 담고 컬렉션과 바이트 배열을 복사한다.
+ */
 @Getter
 public final class DocumentExportInputVo {
     private final String title;
@@ -28,17 +32,12 @@ public final class DocumentExportInputVo {
      * 전달된 순서대로 페이지를 복사한다. 첫 번째 항목이 첫 페이지다.
      *
      * @param title 문서 제목
-     * @param pageList 한 페이지 이상의 출력 페이지
+     * @param pageList 출력 페이지 목록
      * @return 변환 입력
-     * @throws IllegalArgumentException 페이지가 없는 경우
-     * @throws NullPointerException 제목, 페이지 목록 또는 페이지가 null인 경우
+     * @throws NullPointerException 복사할 페이지 목록 또는 목록의 항목이 null인 경우
      */
     public static DocumentExportInputVo of(String title, List<PageVo> pageList) {
-        List<PageVo> copiedPageList = List.copyOf(pageList);
-        if (copiedPageList.isEmpty()) {
-            throw new IllegalArgumentException("Document export requires at least one page");
-        }
-        return new DocumentExportInputVo(Objects.requireNonNull(title), copiedPageList);
+        return new DocumentExportInputVo(title, List.copyOf(pageList));
     }
 
     /** 페이지의 방향과 읽기 순서에 따른 출력 요소를 담는다. */
@@ -64,7 +63,7 @@ public final class DocumentExportInputVo {
          * @param orientation 입력에 지정된 페이지 방향. 방향 정보가 없으면 null
          * @param elementList 읽기 순서에 따른 요소 목록. 빈 페이지는 빈 목록
          * @return 출력 페이지
-         * @throws NullPointerException 요소 목록 또는 요소가 null인 경우
+         * @throws NullPointerException 복사할 요소 목록 또는 목록의 항목이 null인 경우
          */
         public static PageVo of(TemplatePageOrientation orientation, List<ElementVo> elementList) {
             return new PageVo(orientation, List.copyOf(elementList));
@@ -108,10 +107,9 @@ public final class DocumentExportInputVo {
          * @param text 줄바꿈을 포함할 수 있는 본문
          * @param placement 그리드 배치. 흐름에 따라 배치할 때는 null
          * @return 텍스트 요소
-         * @throws NullPointerException 본문이 null인 경우
          */
         public static TextVo of(String text, GridTemplateBlockPlacementVo placement) {
-            return new TextVo(Objects.requireNonNull(text), placement);
+            return new TextVo(text, placement);
         }
     }
 
@@ -141,7 +139,7 @@ public final class DocumentExportInputVo {
          * @param rowList 본문 행 목록과 각 행의 셀 목록
          * @param placement 그리드 배치. 흐름에 따라 배치할 때는 null
          * @return 표 요소
-         * @throws NullPointerException 목록, 행 또는 셀이 null인 경우
+         * @throws NullPointerException 복사할 목록, 행 또는 셀이 null인 경우
          */
         public static TableVo of(List<String> header, List<List<String>> rowList,
                                  GridTemplateBlockPlacementVo placement) {
@@ -183,14 +181,10 @@ public final class DocumentExportInputVo {
          * @param height 원본의 픽셀 높이
          * @param placement 그리드 배치. 흐름에 따라 배치할 때는 null
          * @return 이미지 요소
-         * @throws IllegalArgumentException 이미지 바이트가 비었거나 픽셀 크기가 양수가 아닌 경우
-         * @throws NullPointerException 이미지 바이트가 null인 경우
+         * @throws NullPointerException 복사할 이미지 바이트 배열이 null인 경우
          */
         public static ImageVo of(byte[] bytes, String alt, int width, int height,
                                  GridTemplateBlockPlacementVo placement) {
-            if (Objects.requireNonNull(bytes).length == 0 || width <= 0 || height <= 0) {
-                throw new IllegalArgumentException("Image bytes and positive pixel dimensions are required");
-            }
             return new ImageVo(bytes.clone(), alt, width, height, placement);
         }
 

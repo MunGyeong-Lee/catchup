@@ -113,13 +113,17 @@ public class DocumentExportModelTest {
     }
 
     @Test
-    public void rejectsMissingPagesAndUnusableImageInputs() {
-        assertThatThrownBy(() -> DocumentExportInputVo.of("표본", List.of()))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> ImageVo.of(new byte[0], null, 1, 1, null))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> ImageVo.of(new byte[] {1}, null, 1, 0, null))
-                .isInstanceOf(IllegalArgumentException.class);
+    public void storesValuesWhoseValidityIsCheckedByTheCallingService() {
+        DocumentExportInputVo input = DocumentExportInputVo.of(null, List.of());
+        TextVo text = TextVo.of(null, null);
+        ImageVo image = ImageVo.of(new byte[0], null, -1, 0, null);
+
+        assertThat(input.getTitle()).isNull();
+        assertThat(input.getPages()).isEmpty();
+        assertThat(text.getText()).isNull();
+        assertThat(image.getBytes()).isEmpty();
+        assertThat(image.getWidth()).isEqualTo(-1);
+        assertThat(image.getHeight()).isZero();
     }
 
     @ParameterizedTest
