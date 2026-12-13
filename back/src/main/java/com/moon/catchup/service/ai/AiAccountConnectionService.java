@@ -50,7 +50,7 @@ public class AiAccountConnectionService {
      */
     public AiAccountConnectionService(
             OpenAiAccountConnector openAiAccountConnector,
-            @Value("${catchup.ai.openai.preferences-path:com/moon/catchup/chatgpt}") String preferencesPath,
+            @Value("${catchup.ai.openai.preferences-path:com/moon/catchup/ai}") String preferencesPath,
             @Value("${catchup.ai.openai.callback-timeout:PT5M}") Duration callbackTimeout) {
         this.openAiAccountConnector = openAiAccountConnector;
         this.hostPreferences = Preferences.userRoot().node(preferencesPath);
