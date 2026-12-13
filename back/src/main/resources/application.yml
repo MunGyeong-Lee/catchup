@@ -37,6 +37,8 @@ server:
 
 catchup:
   ai:
+    management:
+      frontend-port: '${CATCHUP_AI_MANAGEMENT_FRONTEND_PORT:5173}'
     openai:
       preferences-path: '${CATCHUP_OPENAI_PREFERENCES_PATH:com/moon/catchup/ai}'
       callback-timeout: 5m

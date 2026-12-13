@@ -1,0 +1,40 @@
+package com.moon.catchup.controller.ai.dto;
+
+import com.moon.catchup.domain.ai.AiAccountConnectionStatus;
+import com.moon.catchup.domain.ai.AiConnectionManagementVo;
+import com.moon.catchup.domain.ai.AiConnectionOperationStatus;
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Getter;
+
+/** 브라우저에서 표시할 현재 AI 연결과 작업 상태를 반환한다. */
+@Getter
+@Schema(description = "이 설치에 저장된 현재 ChatGPT 연결 상태")
+public final class AiConnectionStatusResponse {
+    /** 현재 연결의 생성 권한과 자격 상태 */
+    @Schema(description = "등록 없음, 플랜 권한 미부여, 갱신 또는 재로그인 필요, 생성 가능, 해제 상태를 구분합니다.")
+    private final AiAccountConnectionStatus connectionStatus;
+
+    /** 이 백엔드에서의 관리 작업 상태 */
+    @Schema(description = "로그인·해제 진행과 마지막 작업 결과입니다. 백엔드 재시작 시 IDLE로 초기화됩니다.")
+    private final AiConnectionOperationStatus operationStatus;
+
+    /** 저장된 자격으로 생성할 수 있는지 여부 */
+    @Schema(description = "저장된 플랜 권한과 아직 유효한 접근 자격이 있으면 true입니다.")
+    private final boolean generationAvailable;
+
+    private AiConnectionStatusResponse(AiConnectionManagementVo status) {
+        this.connectionStatus = status.getConnectionStatus();
+        this.operationStatus = status.getOperationStatus();
+        this.generationAvailable = status.isGenerationAvailable();
+    }
+
+    /**
+     * 내부 연결 상태를 HTTP 응답 데이터로 변환한다.
+     *
+     * @param status 연결 및 관리 작업 상태
+     * @return 브라우저 표시용 데이터
+     */
+    public static AiConnectionStatusResponse from(AiConnectionManagementVo status) {
+        return new AiConnectionStatusResponse(status);
+    }
+}

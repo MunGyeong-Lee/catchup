@@ -4,7 +4,7 @@ import java.util.Objects;
 import java.util.UUID;
 import lombok.Getter;
 
-/** 인증을 시작한 로컬 사용자와 검증된 ChatGPT 계정의 등록 정보를 연결한다. */
+/** 인증을 시작한 로컬 사용자와 검증된 AI 계정의 등록 정보를 연결한다. */
 @Getter
 public final class AiAccountIdentityVo {
     private final UUID connectionId;

@@ -48,16 +48,11 @@ public final class AiConnectionCredentialsVo {
      * @param expiresAt 접근 토큰의 만료 시각
      * @param scopes 제공자가 실제 부여한 권한
      * @return 활성 자격
-     * @throws IllegalArgumentException 필수 토큰이 비어 있는 경우
      */
     public static AiConnectionCredentialsVo of(AiAccountIdentityVo identity, String accessToken,
             String refreshToken, String idToken, Instant expiresAt, Set<String> scopes) {
-        if (accessToken == null || accessToken.isBlank() || idToken == null || idToken.isBlank()
-                || (refreshToken != null && refreshToken.isBlank())) {
-            throw new IllegalArgumentException("ChatGPT credential tokens are incomplete.");
-        }
         return new AiConnectionCredentialsVo(Objects.requireNonNull(identity), State.ACTIVE,
-                accessToken, refreshToken, idToken, Objects.requireNonNull(expiresAt), Set.copyOf(scopes));
+                accessToken, refreshToken, idToken, expiresAt, Set.copyOf(scopes));
     }
 
     /**
@@ -66,13 +61,10 @@ public final class AiConnectionCredentialsVo {
      * @param identity 다시 로그인할 때 사용할 검증된 등록 신원
      * @param state 토큰을 사용할 수 없는 세션 상태
      * @return 자격이 제거된 등록
-     * @throws IllegalArgumentException 활성 상태를 전달한 경우
      */
     public static AiConnectionCredentialsVo withoutTokens(AiAccountIdentityVo identity, State state) {
-        if (Objects.requireNonNull(state) == State.ACTIVE) {
-            throw new IllegalArgumentException("An active connection requires tokens.");
-        }
-        return new AiConnectionCredentialsVo(Objects.requireNonNull(identity), state, null, null, null, null, Set.of());
+        return new AiConnectionCredentialsVo(Objects.requireNonNull(identity), Objects.requireNonNull(state),
+                null, null, null, null, Set.of());
     }
 
     /**

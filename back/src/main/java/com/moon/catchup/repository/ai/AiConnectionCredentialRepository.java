@@ -1,11 +1,55 @@
 package com.moon.catchup.repository.ai;
 
 import com.moon.catchup.domain.ai.AiConnectionCredentialsVo;
+import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
 import java.util.Optional;
 import java.util.UUID;
 
 /** 계정 연결 자격을 저장하고 같은 등록의 갱신과 해제를 직렬화한다. */
 public interface AiConnectionCredentialRepository {
+    /**
+     * 현재 설치 파일을 읽는다. 대기 중인 쓰기와 경합하면 마지막으로 교체된 값을 읽는다.
+     *
+     * @return 설치 사용자를 발급한 적이 없으면 빈 값
+     */
+    public Optional<AiInstallationConnectionVo> loadInstallation();
+
+    /**
+     * 교체가 완료된 연결 자격을 읽는다. 갱신 또는 재인증의 원격 응답을 기다리지 않는다.
+     *
+     * @param connectionId 읽을 저장 연결 식별자
+     * @return 등록이 없으면 빈 값
+     */
+    public Optional<AiConnectionCredentialsVo> loadConnection(UUID connectionId);
+
+    /**
+     * 설치 관리 작업을 즉시 잠근다.
+     *
+     * @return 다른 관리 작업이 진행 중이면 빈 값
+     */
+    public Optional<LockedInstallation> tryLockInstallation();
+
+    /** 잠긴 설치의 사용자 및 현재 연결을 변경한다. */
+    public interface LockedInstallation extends AutoCloseable {
+        /**
+         * 설치 사용자가 없으면 단 한 번 발급하여 저장한다.
+         *
+         * @return 기존 또는 새 설치 사용자와 현재 연결
+         */
+        public AiInstallationConnectionVo getOrCreate();
+
+        /**
+         * 현재 연결을 원자적으로 교체한다.
+         *
+         * @param installation 같은 설치 사용자와 저장이 완료된 연결
+         */
+        public void save(AiInstallationConnectionVo installation);
+
+        /** 다른 설치 관리 작업이 실행될 수 있도록 잠금을 해제한다. */
+        @Override
+        public void close();
+    }
+
     /**
      * 다른 백엔드 프로세스를 포함해 같은 연결의 작업을 배타적으로 실행한다.
      *

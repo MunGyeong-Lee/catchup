@@ -3,6 +3,7 @@ package com.moon.catchup.repository.ai;
 import com.moon.catchup.domain.ai.AiAccountIdentityVo;
 import com.moon.catchup.domain.ai.AiConnectionCredentialsVo;
 import com.moon.catchup.domain.ai.AiConnectionCredentialsVo.State;
+import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.channels.Channels;
@@ -10,6 +11,7 @@ import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.FileLockInterruptionException;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -28,6 +30,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.IntStream;
 import org.springframework.stereotype.Repository;
@@ -45,9 +48,12 @@ import org.springframework.stereotype.Repository;
 public class LocalAiConnectionCredentialRepository implements AiConnectionCredentialRepository {
     private static final Set<PosixFilePermission> DIRECTORY_PERMISSIONS = PosixFilePermissions.fromString("rwx------");
     private static final Set<PosixFilePermission> FILE_PERMISSIONS = PosixFilePermissions.fromString("rw-------");
+    private static final String INSTALLATION_FILE = "installation";
     private static final boolean MAC_OS = "Mac OS X".equals(System.getProperty("os.name"));
     private static final ReentrantLock[] PROCESS_LOCKS = IntStream.range(0, 64)
             .mapToObj(index -> new ReentrantLock()).toArray(ReentrantLock[]::new);
+    private static final Semaphore[] INSTALLATION_LOCKS = IntStream.range(0, 64)
+            .mapToObj(index -> new Semaphore(1)).toArray(Semaphore[]::new);
 
     private final Path directory;
     private final Path existingParent;
@@ -78,18 +84,8 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
         ReentrantLock processLock = PROCESS_LOCKS[Math.floorMod(connectionId.hashCode(), PROCESS_LOCKS.length)];
         processLock.lockInterruptibly();
         try {
-            UserPrincipal owner = this.directory.getFileSystem().getUserPrincipalLookupService()
-                    .lookupPrincipalByName(System.getProperty("user.name"));
-            this.createDirectories(this.directory, owner);
-            checkPermissions(this.directory, owner, true);
-            Path lockPath = this.directory.resolve(connectionId + ".lock");
-            try {
-                Files.createFile(lockPath, PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS));
-            } catch (FileAlreadyExistsException e) {
-                // 이미 있는 잠금 파일을 공유하기 위해 아래에서 유형과 권한을 확인한다.
-            }
-            checkPermissions(lockPath, owner, false);
-            try (FileChannel channel = FileChannel.open(lockPath, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+            UserPrincipal owner = this.prepareDirectory(true);
+            try (FileChannel channel = this.openLock(connectionId.toString(), owner);
                     FileLock fileLock = channel.lock()) {
                 FileConnection connection = new FileConnection(connectionId, owner, fileLock);
                 connection.removePendingWrite();
@@ -104,10 +100,90 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
         }
     }
 
-    private void createDirectories(Path path, UserPrincipal owner) throws IOException {
+    /** {@inheritDoc} */
+    @Override
+    public Optional<AiInstallationConnectionVo> loadInstallation() {
+        try {
+            return this.readInstallation(this.prepareDirectory(false));
+        } catch (NoSuchFileException e) {
+            return Optional.empty();
+        } catch (IOException | RuntimeException e) {
+            throw storageFailure();
+        }
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public Optional<AiConnectionCredentialsVo> loadConnection(UUID connectionId) {
+        try {
+            return this.readConnection(connectionId, this.prepareDirectory(false));
+        } catch (NoSuchFileException e) {
+            return Optional.empty();
+        } catch (IOException | RuntimeException e) {
+            throw storageFailure();
+        }
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public Optional<LockedInstallation> tryLockInstallation() {
+        Semaphore processLock = INSTALLATION_LOCKS[Math.floorMod(this.directory.hashCode(), INSTALLATION_LOCKS.length)];
+        if (!processLock.tryAcquire()) {
+            return Optional.empty();
+        }
+        boolean handedOff = false;
+        try {
+            UserPrincipal owner = this.prepareDirectory(true);
+            FileChannel channel = this.openLock(INSTALLATION_FILE, owner);
+            boolean acquired = false;
+            try {
+                FileLock fileLock = channel.tryLock();
+                if (fileLock == null) {
+                    return Optional.empty();
+                }
+                removePendingWrite(this.directory.resolve(INSTALLATION_FILE + ".pending"), owner);
+                acquired = true;
+                handedOff = true;
+                return Optional.of(new FileInstallation(owner, channel, fileLock, processLock));
+            } catch (OverlappingFileLockException e) {
+                return Optional.empty();
+            } finally {
+                if (!acquired) {
+                    channel.close();
+                }
+            }
+        } catch (IOException | UnsupportedOperationException | SecurityException e) {
+            throw storageFailure();
+        } finally {
+            if (!handedOff) {
+                processLock.release();
+            }
+        }
+    }
+
+    private UserPrincipal prepareDirectory(boolean create) throws IOException {
+        UserPrincipal owner = this.directory.getFileSystem().getUserPrincipalLookupService()
+                .lookupPrincipalByName(System.getProperty("user.name"));
+        this.checkDirectoryTree(this.directory, owner, create);
+        checkPermissions(this.directory, owner, true);
+        return owner;
+    }
+
+    private FileChannel openLock(String name, UserPrincipal owner) throws IOException {
+        Path lockPath = this.directory.resolve(name + ".lock");
+        try {
+            Files.createFile(lockPath, PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS));
+        } catch (FileAlreadyExistsException e) {
+            // 기존 잠금 파일의 유형, 소유자, 권한을 아래에서 확인한다.
+        }
+        checkPermissions(lockPath, owner, false);
+        return FileChannel.open(lockPath, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private void checkDirectoryTree(Path path, UserPrincipal owner, boolean create) throws IOException {
         boolean isExistingParent = this.existingParent.equals(path);
         if (!isExistingParent) {
-            this.createDirectories(path.getParent(), owner);
+            this.checkDirectoryTree(path.getParent(), owner, create);
         }
         try {
             PosixFileAttributes attributes = Files.readAttributes(path, PosixFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
@@ -121,6 +197,9 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
         } catch (NoSuchFileException e) {
             if (isExistingParent) {
                 throw storageFailure();
+            }
+            if (!create) {
+                throw e;
             }
             try {
                 Files.createDirectory(path, PosixFilePermissions.asFileAttribute(DIRECTORY_PERMISSIONS));
@@ -171,47 +250,158 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
         return new IllegalStateException("ChatGPT protected credential storage is unavailable.");
     }
 
+    private Optional<Properties> readProperties(String name, UserPrincipal owner) throws IOException {
+        Path path = this.directory.resolve(name + ".properties");
+        try {
+            checkPermissions(path, owner, false);
+        } catch (NoSuchFileException e) {
+            return Optional.empty();
+        }
+        try (InputStream input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            Properties properties = new Properties();
+            properties.load(input);
+            return Optional.of(properties);
+        }
+    }
+
+    private Optional<AiInstallationConnectionVo> readInstallation(UserPrincipal owner) throws IOException {
+        return this.readProperties(INSTALLATION_FILE, owner).map(properties -> {
+            String connectionId = properties.getProperty("connectionId");
+            return AiInstallationConnectionVo.of(UUID.fromString(properties.getProperty("localUserId")),
+                    connectionId == null ? null : UUID.fromString(connectionId));
+        });
+    }
+
+    private Optional<AiConnectionCredentialsVo> readConnection(UUID connectionId, UserPrincipal owner)
+            throws IOException {
+        return this.readProperties(connectionId.toString(), owner).map(properties -> {
+            AiAccountIdentityVo identity = AiAccountIdentityVo.of(connectionId,
+                    UUID.fromString(properties.getProperty("localUserId")), properties.getProperty("issuer"),
+                    properties.getProperty("subject"), properties.getProperty("clientId"));
+            State state = State.valueOf(properties.getProperty("state"));
+            if (state != State.ACTIVE) {
+                return AiConnectionCredentialsVo.withoutTokens(identity, state);
+            }
+            String scope = properties.getProperty("scope");
+            Set<String> scopes = scope.isEmpty() ? Set.of() : Set.of(scope.split(" "));
+            return AiConnectionCredentialsVo.of(identity, properties.getProperty("accessToken"),
+                    properties.getProperty("refreshToken"), properties.getProperty("idToken"),
+                    Instant.parse(properties.getProperty("expiresAt")), scopes);
+        });
+    }
+
+    private void writeProperties(String name, UserPrincipal owner, Properties properties) throws IOException {
+        Path path = this.directory.resolve(name + ".properties");
+        Path pendingPath = this.directory.resolve(name + ".pending");
+        try {
+            checkPermissions(path, owner, false);
+        } catch (NoSuchFileException e) {
+            // 첫 등록 시에는 교체할 파일이 없다.
+        }
+        Files.createFile(pendingPath, PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS));
+        try {
+            checkPermissions(pendingPath, owner, false);
+            try (FileChannel channel = FileChannel.open(pendingPath, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+                properties.store(Channels.newOutputStream(channel), null);
+                channel.force(true);
+            }
+            Files.move(pendingPath, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(pendingPath);
+        }
+    }
+
+    private static void removePendingWrite(Path pendingPath, UserPrincipal owner) throws IOException {
+        try {
+            checkPermissions(pendingPath, owner, false);
+        } catch (NoSuchFileException e) {
+            return;
+        }
+        Files.delete(pendingPath);
+    }
+
+    private final class FileInstallation implements LockedInstallation {
+        private final UserPrincipal owner;
+        private final FileChannel channel;
+        private final FileLock fileLock;
+        private final Semaphore processLock;
+
+        private FileInstallation(UserPrincipal owner, FileChannel channel, FileLock fileLock, Semaphore processLock) {
+            this.owner = owner;
+            this.channel = channel;
+            this.fileLock = fileLock;
+            this.processLock = processLock;
+        }
+
+        @Override
+        public AiInstallationConnectionVo getOrCreate() {
+            this.checkLock();
+            try {
+                return LocalAiConnectionCredentialRepository.this.readInstallation(this.owner).orElseGet(() -> {
+                    AiInstallationConnectionVo installation = AiInstallationConnectionVo.of(UUID.randomUUID(), null);
+                    this.write(installation);
+                    return installation;
+                });
+            } catch (IOException | RuntimeException e) {
+                throw storageFailure();
+            }
+        }
+
+        @Override
+        public void save(AiInstallationConnectionVo installation) {
+            if (!this.getOrCreate().getLocalUserId().equals(installation.getLocalUserId())) {
+                throw storageFailure();
+            }
+            this.write(installation);
+        }
+
+        private void write(AiInstallationConnectionVo installation) {
+            Properties properties = new Properties();
+            properties.setProperty("localUserId", installation.getLocalUserId().toString());
+            if (installation.getConnectionId() != null) {
+                properties.setProperty("connectionId", installation.getConnectionId().toString());
+            }
+            try {
+                LocalAiConnectionCredentialRepository.this.writeProperties(INSTALLATION_FILE, this.owner, properties);
+            } catch (IOException e) {
+                throw storageFailure();
+            }
+        }
+
+        private void checkLock() {
+            if (!this.fileLock.isValid()) {
+                throw storageFailure();
+            }
+        }
+
+        @Override
+        public void close() {
+            try {
+                this.channel.close();
+            } catch (IOException e) {
+                throw storageFailure();
+            } finally {
+                this.processLock.release();
+            }
+        }
+    }
+
     private final class FileConnection implements LockedConnection {
         private final UUID connectionId;
         private final UserPrincipal owner;
         private final FileLock fileLock;
-        private final Path path;
-        private final Path pendingPath;
 
         private FileConnection(UUID connectionId, UserPrincipal owner, FileLock fileLock) {
             this.connectionId = connectionId;
             this.owner = owner;
             this.fileLock = fileLock;
-            Path directory = LocalAiConnectionCredentialRepository.this.directory;
-            this.path = directory.resolve(connectionId + ".properties");
-            this.pendingPath = directory.resolve(connectionId + ".pending");
         }
 
         @Override
         public Optional<AiConnectionCredentialsVo> load() {
             this.checkLock();
             try {
-                checkPermissions(this.path, this.owner, false);
-            } catch (NoSuchFileException e) {
-                return Optional.empty();
-            } catch (IOException e) {
-                throw storageFailure();
-            }
-            try (InputStream input = Files.newInputStream(this.path, LinkOption.NOFOLLOW_LINKS)) {
-                Properties properties = new Properties();
-                properties.load(input);
-                AiAccountIdentityVo identity = AiAccountIdentityVo.of(this.connectionId,
-                        UUID.fromString(properties.getProperty("localUserId")), properties.getProperty("issuer"),
-                        properties.getProperty("subject"), properties.getProperty("clientId"));
-                State state = State.valueOf(properties.getProperty("state"));
-                if (state != State.ACTIVE) {
-                    return Optional.of(AiConnectionCredentialsVo.withoutTokens(identity, state));
-                }
-                String scope = properties.getProperty("scope");
-                Set<String> scopes = scope.isEmpty() ? Set.of() : Set.of(scope.split(" "));
-                return Optional.of(AiConnectionCredentialsVo.of(identity, properties.getProperty("accessToken"),
-                        properties.getProperty("refreshToken"), properties.getProperty("idToken"),
-                        Instant.parse(properties.getProperty("expiresAt")), scopes));
+                return LocalAiConnectionCredentialRepository.this.readConnection(this.connectionId, this.owner);
             } catch (IOException | RuntimeException e) {
                 throw storageFailure();
             }
@@ -223,36 +413,17 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
             if (!this.connectionId.equals(credentials.getIdentity().getConnectionId())) {
                 throw new IllegalArgumentException("Credential connection ID does not match the locked connection.");
             }
-
             try {
-                try {
-                    checkPermissions(this.path, this.owner, false);
-                } catch (NoSuchFileException e) {
-                    // 첫 등록은 교체 대상 파일이 없다.
-                }
-                Files.createFile(this.pendingPath, PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS));
-                try {
-                    checkPermissions(this.pendingPath, this.owner, false);
-                    try (FileChannel channel = FileChannel.open(this.pendingPath, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
-                        toProperties(credentials).store(Channels.newOutputStream(channel), null);
-                        channel.force(true);
-                    }
-                    Files.move(this.pendingPath, this.path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } finally {
-                    Files.deleteIfExists(this.pendingPath);
-                }
+                LocalAiConnectionCredentialRepository.this.writeProperties(this.connectionId.toString(), this.owner,
+                        toProperties(credentials));
             } catch (IOException e) {
                 throw storageFailure();
             }
         }
 
         private void removePendingWrite() throws IOException {
-            try {
-                checkPermissions(this.pendingPath, this.owner, false);
-            } catch (NoSuchFileException e) {
-                return;
-            }
-            Files.delete(this.pendingPath);
+            LocalAiConnectionCredentialRepository.removePendingWrite(
+                    LocalAiConnectionCredentialRepository.this.directory.resolve(this.connectionId + ".pending"), this.owner);
         }
 
         private void checkLock() {
