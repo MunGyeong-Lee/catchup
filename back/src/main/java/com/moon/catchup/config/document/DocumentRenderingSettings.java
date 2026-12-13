@@ -1,0 +1,55 @@
+package com.moon.catchup.config.document;
+
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.InputStream;
+
+import com.moon.catchup.domain.template.TemplatePageOrientation;
+
+/**
+ * 문서 출력에 공통으로 적용하는 여백과 한글 글꼴을 제공한다.
+ *
+ * <p>용지는 {@link TemplatePageOrientation}의
+ * A4 치수를 따르며 모든 방향에 20 mm 여백을 적용한다. PDF는 포인트
+ * (mm × 72 / 25.4), DOCX는 가장 가까운 트윕(mm × 1440 / 25.4)으로 환산한다.
+ *
+ * <p>PDFBox는 TTF를 PDF에 서브셋으로 임베딩한다. JPG는 PDFBox로 해당 페이지를
+ * 래스터화하고 Java 21 ImageIO의 JPEG 작성기를 사용한다. Apache POI XWPF는
+ * DOCX의 편집 가능한 문단·표를 만들고 Latin과 East Asian 글꼴에 같은 이름을 지정한다.
+ * DOCX의 동일한 서체 표시는 클라이언트에 나눔고딕이 설치되어 있어야 한다.
+ * PDFBox와 POI 배포 시 각 배포물의 Apache-2.0 라이선스와 NOTICE를 보존한다.
+ * <a href="https://pdfbox.apache.org/">PDFBox</a>,
+ * <a href="https://poi.apache.org/legal.html">POI</a>,
+ * <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/javax/imageio/package-summary.html">ImageIO</a>를 참고한다.
+ *
+ * <p>서버는 <a href="https://github.com/google/fonts/tree/bd8f81ddb5c74d5c8897b36ad88b440266245103/ofl/nanumgothic">Google Fonts의 원본 나눔고딕 Regular TTF</a>를
+ * 사용한다. SIL OFL 1.1에 따라 글꼴을 소프트웨어와 함께 배포할 때 저작권과 라이선스
+ * 전문(fonts/nanum-gothic/OFL.txt)을 포함한다. 글꼴 자체의 단독 판매는 금지되며,
+ * 수정본에도 OFL이 적용되고 예약 이름 사용에는 저작권자의 허가가 필요하다.
+ * 문서에 임베딩해도 문서에 OFL이 적용되지는 않는다.
+ * <a href="https://openfontlicense.org/ofl-faq/">SIL OFL FAQ</a>를 참고한다.
+ */
+public final class DocumentRenderingSettings {
+
+    public static final int PAGE_MARGIN_MILLIMETERS = 20;
+    public static final String KOREAN_FONT_FAMILY = "NanumGothic";
+
+    private static final String KOREAN_FONT_RESOURCE = "/fonts/nanum-gothic/NanumGothic-Regular.ttf";
+
+    private DocumentRenderingSettings() {
+    }
+
+    /**
+     * 클래스패스에서 한글 출력에 사용할 원본 TTF를 연다.
+     *
+     * @return 호출자가 닫아야 하는 글꼴 스트림
+     * @throws IOException 글꼴 리소스를 찾을 수 없는 경우
+     */
+    public static InputStream openKoreanFont() throws IOException {
+        InputStream fontStream = DocumentRenderingSettings.class.getResourceAsStream(KOREAN_FONT_RESOURCE);
+        if (fontStream == null) {
+            throw new FileNotFoundException(KOREAN_FONT_RESOURCE);
+        }
+        return fontStream;
+    }
+}
