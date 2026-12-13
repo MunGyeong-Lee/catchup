@@ -21,6 +21,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.prefs.BackingStoreException;
 import java.util.prefs.Preferences;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
@@ -40,14 +41,19 @@ public class AiAccountConnectionService {
     private final Preferences hostPreferences;
     private final Duration callbackTimeout;
 
-    /** 로컬 설치 설정과 OpenAI 프로덕션 제공자를 사용하는 인증 서비스를 구성한다. */
-    public AiAccountConnectionService() {
-        this(new OpenAiAccountConnector(), Preferences.userRoot().node("com/moon/catchup/chatgpt"), Duration.ofMinutes(5));
-    }
-
-    protected AiAccountConnectionService(OpenAiAccountConnector openAiAccountConnector, Preferences hostPreferences, Duration callbackTimeout) {
+    /**
+     * 계정 연결에 사용할 커넥터와 로컬 설치 설정을 주입받는다.
+     *
+     * @param openAiAccountConnector OpenAI 계정 연결 커넥터
+     * @param preferencesPath 설치 식별자를 보관하는 운영체제 사용자 설정 경로
+     * @param callbackTimeout 브라우저 콜백을 기다리는 최대 시간
+     */
+    public AiAccountConnectionService(
+            OpenAiAccountConnector openAiAccountConnector,
+            @Value("${catchup.ai.openai.preferences-path:com/moon/catchup/chatgpt}") String preferencesPath,
+            @Value("${catchup.ai.openai.callback-timeout:PT5M}") Duration callbackTimeout) {
         this.openAiAccountConnector = openAiAccountConnector;
-        this.hostPreferences = hostPreferences;
+        this.hostPreferences = Preferences.userRoot().node(preferencesPath);
         this.callbackTimeout = callbackTimeout;
     }
 
