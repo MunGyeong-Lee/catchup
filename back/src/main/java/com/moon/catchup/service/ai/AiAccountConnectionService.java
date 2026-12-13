@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -69,6 +70,7 @@ public class AiAccountConnectionService {
     public AiAccountIdentityVo signIn(UUID localUserId, Consumer<URI> openBrowser) throws InterruptedException {
         UUID connectionId = UUID.randomUUID();
         AiConnectionCredentialsVo credentials = this.authorize(connectionId, localUserId, null, openBrowser);
+        validateRegistration(credentials, localUserId, connectionId);
         return this.aiConnectionCredentialRepository.withLock(connectionId, connection -> {
             if (connection.load().isPresent()) {
                 throw new IllegalStateException("ChatGPT connection ID already exists.");
@@ -97,6 +99,7 @@ public class AiAccountConnectionService {
             AiAccountIdentityVo expectedIdentity = loadForUser(connection, localUserId).getIdentity();
             AiConnectionCredentialsVo credentials = this.authorize(connectionId, localUserId,
                     expectedIdentity.getClientId(), openBrowser);
+            validateRegistration(credentials, localUserId, connectionId);
             AiAccountIdentityVo identity = credentials.getIdentity();
             if (!expectedIdentity.getIssuer().equals(identity.getIssuer())
                     || !expectedIdentity.getSubject().equals(identity.getSubject())) {
@@ -119,6 +122,18 @@ public class AiAccountConnectionService {
     public AiAccountConnectionStatus getStatus(UUID localUserId, UUID connectionId) throws InterruptedException {
         return this.aiConnectionCredentialRepository.withLock(connectionId,
                 connection -> getStatus(loadForUser(connection, localUserId)));
+    }
+
+    /**
+     * 다른 작업의 원격 응답을 기다리지 않고 최근에 확정된 연결 상태를 읽는다.
+     *
+     * @param localUserId 신뢰할 수 있는 현재 로컬 사용자
+     * @param connectionId 조회할 등록
+     * @return 현재 생성 가능 상태
+     * @throws IllegalStateException 등록을 읽을 수 없거나 등록 소유자가 다른 경우
+     */
+    protected AiAccountConnectionStatus getSavedStatus(UUID localUserId, UUID connectionId) {
+        return getStatus(loadForUser(this.aiConnectionCredentialRepository.loadConnection(connectionId), localUserId));
     }
 
     /**
@@ -145,6 +160,8 @@ public class AiAccountConnectionService {
             AiConnectionCredentialsVo refreshed = this.openAiAccountConnector.refresh(current);
             if (refreshed == null) {
                 refreshed = AiConnectionCredentialsVo.withoutTokens(current.getIdentity(), State.SIGN_IN_REQUIRED);
+            } else {
+                validateRegistration(refreshed, localUserId, connectionId);
             }
             connection.save(refreshed);
             return getStatus(refreshed);
@@ -181,8 +198,35 @@ public class AiAccountConnectionService {
     }
 
     private static AiConnectionCredentialsVo loadForUser(LockedConnection connection, UUID localUserId) {
-        return connection.load().filter(saved -> saved.getIdentity().getLocalUserId().equals(localUserId))
+        return loadForUser(connection.load(), localUserId);
+    }
+
+    private static AiConnectionCredentialsVo loadForUser(Optional<AiConnectionCredentialsVo> credentials, UUID localUserId) {
+        AiConnectionCredentialsVo current = credentials.filter(saved -> saved.getIdentity().getLocalUserId().equals(localUserId))
                 .orElseThrow(() -> new IllegalStateException("ChatGPT connection is unavailable."));
+        if (current.getState() == State.ACTIVE) {
+            validateTokens(current);
+        }
+        return current;
+    }
+
+    private static void validateRegistration(AiConnectionCredentialsVo credentials, UUID localUserId, UUID connectionId) {
+        AiAccountIdentityVo identity = credentials.getIdentity();
+        if (credentials.getState() != State.ACTIVE || !localUserId.equals(identity.getLocalUserId())
+                || !connectionId.equals(identity.getConnectionId())) {
+            throw new IllegalStateException("ChatGPT credential registration is invalid.");
+        }
+        validateTokens(credentials);
+    }
+
+    private static void validateTokens(AiConnectionCredentialsVo credentials) {
+        String accessToken = credentials.getAccessToken();
+        String refreshToken = credentials.getRefreshToken();
+        String idToken = credentials.getIdToken();
+        if (accessToken == null || accessToken.isBlank() || idToken == null || idToken.isBlank()
+                || (refreshToken != null && refreshToken.isBlank()) || credentials.getExpiresAt() == null) {
+            throw new IllegalStateException("ChatGPT credential tokens are incomplete.");
+        }
     }
 
     private static AiAccountConnectionStatus getStatus(AiConnectionCredentialsVo credentials) {
@@ -238,6 +282,9 @@ public class AiAccountConnectionService {
         } catch (TimeoutException e) {
             throw new IllegalStateException("ChatGPT sign-in expired.");
         } catch (ExecutionException e) {
+            if (e.getCause() instanceof AiSignInCanceledException cancellation) {
+                throw cancellation;
+            }
             throw new IllegalStateException(e.getCause().getMessage());
         } finally {
             listener.stop(0);

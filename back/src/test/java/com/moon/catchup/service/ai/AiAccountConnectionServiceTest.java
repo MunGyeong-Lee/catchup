@@ -3,9 +3,14 @@ package com.moon.catchup.service.ai;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.moon.catchup.common.http.ApiExceptionHandler;
+import com.moon.catchup.controller.ai.AiConnectionController;
+import com.moon.catchup.controller.ai.AiConnectionRequestGuard;
 import com.moon.catchup.domain.ai.AiAccountConnectionStatus;
 import com.moon.catchup.domain.ai.AiAccountIdentityVo;
 import com.moon.catchup.domain.ai.AiConnectionCredentialsVo;
+import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
+import com.moon.catchup.repository.ai.AiConnectionCredentialRepository;
 import com.moon.catchup.repository.ai.LocalAiConnectionCredentialRepository;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
@@ -21,6 +26,7 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
@@ -37,13 +43,17 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -56,15 +66,24 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
+import org.springframework.context.annotation.Import;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.JsonNode;
 
 /** 실제 루프백 HTTP 요청과 테스트용 OpenAI 서버로 등록과 신원 검증을 확인한다. */
 public class AiAccountConnectionServiceTest {
@@ -75,6 +94,8 @@ public class AiAccountConnectionServiceTest {
     private static final String ROTATED_ACCESS_TOKEN = "rotated-access";
     private static final String ROTATED_REFRESH_TOKEN = "rotated-refresh";
     private static final String SUBJECT = "test-subject";
+    private static final String CONNECTION_PATH = "/api/ai/connection";
+    private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
     private static RSAKey signingKey;
     private static RSAKey otherKey;
 
@@ -91,7 +112,9 @@ public class AiAccountConnectionServiceTest {
     private final AtomicInteger revokeStatus = new AtomicInteger(200);
     private final AtomicInteger revokeCount = new AtomicInteger();
     private final AtomicInteger initialExpiresIn = new AtomicInteger(3600);
+    private final AtomicInteger initialTokenStatus = new AtomicInteger(200);
     private final AtomicReference<Consumer<HttpExchange>> beforeRefresh = new AtomicReference<>(request -> { });
+    private final AtomicReference<Consumer<HttpExchange>> beforeRevoke = new AtomicReference<>(request -> { });
     @TempDir
     private Path temporaryDirectory;
     private Path credentialsDirectory;
@@ -122,7 +145,8 @@ public class AiAccountConnectionServiceTest {
                     String scope = this.grantedScope.get();
                     String grants = scope == null ? ""
                             : ",\"refresh_token\":\"" + INITIAL_REFRESH_TOKEN + "\",\"scope\":\"" + scope + "\"";
-                    writeJson(request, "{\"id_token\":\"" + this.returnedToken.get() + "\",\"access_token\":\""
+                    writeJson(request, this.initialTokenStatus.get(),
+                            "{\"id_token\":\"" + this.returnedToken.get() + "\",\"access_token\":\""
                             + INITIAL_ACCESS_TOKEN + "\",\"token_type\":\"Bearer\",\"expires_in\":" + this.initialExpiresIn.get()
                             + grants + "}");
                 }
@@ -138,6 +162,7 @@ public class AiAccountConnectionServiceTest {
             try (request) {
                 this.revokeCount.incrementAndGet();
                 this.revokedParameters.set(parseForm(new String(request.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
+                this.beforeRevoke.get().accept(request);
                 request.sendResponseHeaders(this.revokeStatus.get(), -1);
             }
         });
@@ -514,6 +539,277 @@ public class AiAccountConnectionServiceTest {
         assertThat(this.saved(connectionId).getRefreshToken()).isNull();
         assertThat(this.saved(connectionId).getIdToken()).isNull();
         assertThat(this.exchangeCount.get()).isEqualTo(1);
+    }
+
+    /** 실제 HTTP에서 연결 공유, 재인증, 새 계정 전환과 경합을 확인한다. */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    public void managesCurrentConnectionOverLocalHttp(CapturedOutput output) throws Exception {
+        BlockingQueue<URI> authorizationUriQueue = new LinkedBlockingQueue<>();
+        AiInstallationConnectionVo original;
+        AiInstallationConnectionVo replacement;
+        try (ServletWebServerApplicationContext server = this.startManagementServer(authorizationUriQueue)) {
+            String origin = this.managementOrigin(server);
+            HttpResponse<String> contractResponse = this.browser.send(
+                    HttpRequest.newBuilder(URI.create(origin + "/v3/api-docs")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(contractResponse.statusCode()).isEqualTo(200);
+            JsonNode paths = JSON_MAPPER.readTree(contractResponse.body()).path("paths");
+            assertThat(paths.path(CONNECTION_PATH).path("post").path("responses").has("202")).isTrue();
+            assertThat(paths.path(CONNECTION_PATH).path("get").path("responses").has("403")).isTrue();
+            assertThat(paths.path(CONNECTION_PATH).path("delete").path("responses").has("409")).isTrue();
+            assertThat(paths.path(CONNECTION_PATH + "/reauthentication").path("post").path("responses").has("404")).isTrue();
+            this.assertStatus(this.managementRequest(origin, "GET", "", null, false),
+                    200, "NOT_REGISTERED", "IDLE", false);
+            assertThat(this.credentialsDirectory).doesNotExist();
+            this.assertManagementError(this.managementRequest(origin, "POST", "/reauthentication", origin, true),
+                    404, "AI_CONNECTION_NOT_REGISTERED");
+            this.assertManagementError(this.managementRequest(origin, "POST", "", null, true), 403, "AI_CONNECTION_FORBIDDEN");
+            this.assertManagementError(this.managementRequest(origin, "POST", "", origin, false), 403, "AI_CONNECTION_FORBIDDEN");
+            this.assertManagementError(this.managementRequest(origin, "POST", "", "https://foreign.example", true),
+                    403, "AI_CONNECTION_FORBIDDEN");
+            this.assertManagementError(this.managementRequest(origin, "GET", "", "null", false), 403, "AI_CONNECTION_FORBIDDEN");
+            this.assertManagementError(this.managementRequest(origin, "DELETE", "", "https://foreign.example", true),
+                    403, "AI_CONNECTION_FORBIDDEN");
+            this.assertManagementError(this.managementRequest(origin, "GET", "?connectionId=" + UUID.randomUUID(), null, false),
+                    400, "INVALID_REQUEST");
+            try (Socket socket = new Socket("127.0.0.1", server.getWebServer().getPort())) {
+                socket.setSoTimeout(3000);
+                socket.getOutputStream().write(("GET " + CONNECTION_PATH + " HTTP/1.1\r\n"
+                        + "Host: rebound.example\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                assertThat(new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8)).startsWith("HTTP/1.1 403");
+            }
+            assertThat(authorizationUriQueue).isEmpty();
+            assertThat(this.exchangeCount.get()).isZero();
+
+            this.assertStatus(this.managementRequest(origin, "POST", "", origin, true), 202, "NOT_REGISTERED", "SIGNING_IN", false);
+            Map<String, String> login = this.takeAuthorization(authorizationUriQueue);
+            assertThat(login).containsEntry("client_id", "dynamic_agent_client");
+            this.assertStatus(this.managementRequest(origin, "GET", "", null, false), 200, "NOT_REGISTERED", "SIGNING_IN", false);
+            this.assertManagementError(this.managementRequest(origin, "POST", "", origin, true), 409, "AI_CONNECTION_BUSY");
+            this.assertManagementError(this.managementRequest(origin, "DELETE", "", origin, true), 409, "AI_CONNECTION_BUSY");
+            this.approveManagementLogin(login, SUBJECT, signingKey);
+            this.awaitManagementStatus(origin, "READY", "SUCCEEDED", true);
+            original = this.repository().loadInstallation().orElseThrow();
+            assertThat(this.saved(original.getConnectionId()).getIdentity().getLocalUserId()).isEqualTo(original.getLocalUserId());
+            assertThat(Files.getPosixFilePermissions(this.credentialsDirectory)).isEqualTo(PosixFilePermissions.fromString("rwx------"));
+            assertThat(Files.getPosixFilePermissions(this.credentialsDirectory.resolve("installation.properties")))
+                    .isEqualTo(PosixFilePermissions.fromString("rw-------"));
+
+            this.assertStatus(this.managementRequest(origin, "POST", "/reauthentication", origin, true),
+                    202, "READY", "SIGNING_IN", true);
+            Map<String, String> reauthentication = this.takeAuthorization(authorizationUriQueue);
+            assertThat(reauthentication).containsEntry("client_id", CLIENT_ID);
+            this.assertStatus(this.managementRequest(origin, "GET", "", null, false), 200, "READY", "SIGNING_IN", true);
+            this.approveManagementLogin(reauthentication, "different-private-subject", signingKey);
+            this.awaitManagementStatus(origin, "READY", "FAILED", true);
+            assertThat(this.saved(original.getConnectionId()).getIdentity().getSubject()).isEqualTo(SUBJECT);
+
+            this.assertStatus(this.managementRequest(origin, "POST", "/reauthentication", origin, true),
+                    202, "READY", "SIGNING_IN", true);
+            reauthentication = this.takeAuthorization(authorizationUriQueue);
+            this.approveManagementLogin(reauthentication, SUBJECT, signingKey);
+            this.awaitManagementStatus(origin, "READY", "SUCCEEDED", true);
+            assertThat(this.repository().loadInstallation().orElseThrow().getConnectionId()).isEqualTo(original.getConnectionId());
+
+            this.assertStatus(this.managementRequest(origin, "POST", "", origin, true), 202, "READY", "SIGNING_IN", true);
+            Map<String, String> canceled = this.takeAuthorization(authorizationUriQueue);
+            this.callback(canceled, "state=" + canceled.get("state") + "&error=access_denied&error_description=private-provider-error");
+            this.awaitManagementStatus(origin, "READY", "CANCELED", true);
+            assertThat(this.repository().loadInstallation().orElseThrow().getConnectionId()).isEqualTo(original.getConnectionId());
+
+            this.assertStatus(this.managementRequest(origin, "POST", "", origin, true), 202, "READY", "SIGNING_IN", true);
+            this.initialTokenStatus.set(503);
+            this.approveManagementLogin(this.takeAuthorization(authorizationUriQueue), SUBJECT, signingKey);
+            this.awaitManagementStatus(origin, "READY", "FAILED", true);
+            assertThat(this.repository().loadInstallation().orElseThrow().getConnectionId()).isEqualTo(original.getConnectionId());
+            this.initialTokenStatus.set(200);
+
+            this.assertStatus(this.managementRequest(origin, "POST", "", origin, true), 202, "READY", "SIGNING_IN", true);
+            this.approveManagementLogin(this.takeAuthorization(authorizationUriQueue), "different-private-subject", otherKey);
+            this.awaitManagementStatus(origin, "READY", "FAILED", true);
+            assertThat(this.repository().loadInstallation().orElseThrow().getConnectionId()).isEqualTo(original.getConnectionId());
+
+            this.assertStatus(this.managementRequest(origin, "POST", "", origin, true), 202, "READY", "SIGNING_IN", true);
+            Map<String, String> failedPointerWrite = this.takeAuthorization(authorizationUriQueue);
+            Files.createFile(this.credentialsDirectory.resolve("installation.pending"),
+                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+            this.approveManagementLogin(failedPointerWrite, "different-private-subject", signingKey);
+            this.awaitManagementStatus(origin, "READY", "FAILED", true);
+            assertThat(this.repository().loadInstallation().orElseThrow().getConnectionId()).isEqualTo(original.getConnectionId());
+
+            this.assertStatus(this.managementRequest(origin, "POST", "", origin, true), 202, "READY", "SIGNING_IN", true);
+            this.approveManagementLogin(this.takeAuthorization(authorizationUriQueue), "different-private-subject", signingKey);
+            this.awaitManagementStatus(origin, "READY", "SUCCEEDED", true);
+            replacement = this.repository().loadInstallation().orElseThrow();
+            assertThat(replacement.getLocalUserId()).isEqualTo(original.getLocalUserId());
+            assertThat(replacement.getConnectionId()).isNotEqualTo(original.getConnectionId());
+        }
+
+        AiConnectionCredentialsVo credentials = this.saved(replacement.getConnectionId());
+        try (ServletWebServerApplicationContext server = this.startManagementServer(authorizationUriQueue)) {
+            String origin = this.managementOrigin(server);
+            this.assertStatus(this.managementRequest(origin, "GET", "", null, false), 200, "READY", "IDLE", true);
+            this.repository().withLock(replacement.getConnectionId(), connection -> {
+                connection.save(AiConnectionCredentialsVo.of(credentials.getIdentity(), credentials.getAccessToken(),
+                        credentials.getRefreshToken(), credentials.getIdToken(), Instant.now().minusSeconds(1), credentials.getScopes()));
+                return null;
+            });
+            this.assertStatus(this.managementRequest(origin, "GET", "", null, false), 200, "REFRESH_REQUIRED", "IDLE", false);
+
+            CountDownLatch revocationStarted = new CountDownLatch(1);
+            CountDownLatch finishRevocation = new CountDownLatch(1);
+            this.beforeRevoke.set(request -> {
+                revocationStarted.countDown();
+                await(finishRevocation);
+            });
+            try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+                Future<HttpResponse<String>> disconnect = executor.submit(() -> this.managementRequest(origin, "DELETE", "", origin, true));
+                try {
+                    await(revocationStarted);
+                    this.assertStatus(this.managementRequest(origin, "GET", "", null, false),
+                            200, "REVOCATION_UNCONFIRMED", "DISCONNECTING", false);
+                    this.assertManagementError(this.managementRequest(origin, "POST", "", origin, true), 409, "AI_CONNECTION_BUSY");
+                    this.assertManagementError(this.managementRequest(origin, "DELETE", "", origin, true), 409, "AI_CONNECTION_BUSY");
+                } finally {
+                    finishRevocation.countDown();
+                }
+                this.assertStatus(disconnect.get(5, TimeUnit.SECONDS), 200, "REVOKED", "SUCCEEDED", false);
+            }
+            this.assertStatus(this.managementRequest(origin, "DELETE", "", origin, true), 200, "REVOKED", "SUCCEEDED", false);
+            assertThat(this.revokeCount.get()).isEqualTo(1);
+            assertThat(this.saved(replacement.getConnectionId()).getAccessToken()).isNull();
+        }
+
+        try (ServletWebServerApplicationContext server = this.startManagementServer(authorizationUriQueue)) {
+            String origin = this.managementOrigin(server);
+            this.assertStatus(this.managementRequest(origin, "GET", "", null, false), 200, "REVOKED", "IDLE", false);
+            AiAccountIdentityVo otherOwner = AiAccountIdentityVo.of(replacement.getConnectionId(), UUID.randomUUID(),
+                    credentials.getIdentity().getIssuer(), credentials.getIdentity().getSubject(), CLIENT_ID);
+            this.repository().withLock(replacement.getConnectionId(), connection -> {
+                connection.save(AiConnectionCredentialsVo.withoutTokens(otherOwner, AiConnectionCredentialsVo.State.REVOKED));
+                return null;
+            });
+            this.assertManagementError(this.managementRequest(origin, "GET", "", null, false), 503, "AI_CONNECTION_UNAVAILABLE");
+            this.assertManagementError(this.managementRequest(origin, "DELETE", "", origin, true), 503, "AI_CONNECTION_UNAVAILABLE");
+        }
+        assertThat(output.getAll()).doesNotContain(INITIAL_ACCESS_TOKEN, INITIAL_REFRESH_TOKEN, this.returnedToken.get(),
+                CLIENT_ID, SUBJECT, "different-private-subject", "private-provider-error",
+                original.getConnectionId().toString(), original.getLocalUserId().toString());
+    }
+
+    /** 자격 VO가 권한을 복사하며 저장 자격의 토큰 정책은 서비스에서 검증하는지 확인한다. */
+    @Test
+    public void validatesStoredTokensInServiceAndRetainsDefensiveScopeCopy() throws Exception {
+        UUID connectionId = UUID.randomUUID();
+        UUID localUserId = UUID.randomUUID();
+        AiAccountIdentityVo identity = AiAccountIdentityVo.of(connectionId, localUserId, OpenAiAccountConnector.ISSUER,
+                SUBJECT, CLIENT_ID);
+        Set<String> grantedScopes = new HashSet<>(Set.of(DIRECT_SCOPE));
+        AiConnectionCredentialsVo credentials = AiConnectionCredentialsVo.of(identity, " ", INITIAL_REFRESH_TOKEN,
+                "id-token", Instant.now().plusSeconds(60), grantedScopes);
+        grantedScopes.clear();
+        assertThat(credentials.getScopes()).containsExactly(DIRECT_SCOPE);
+        this.repository().withLock(connectionId, connection -> {
+            connection.save(credentials);
+            return null;
+        });
+        assertThatThrownBy(() -> this.service().getSavedStatus(localUserId, connectionId))
+                .isInstanceOf(IllegalStateException.class).hasMessage("ChatGPT credential tokens are incomplete.");
+    }
+
+    private ServletWebServerApplicationContext startManagementServer(BlockingQueue<URI> authorizationUriQueue) {
+        return (ServletWebServerApplicationContext) new SpringApplicationBuilder(ManagementHttpConfiguration.class)
+                .initializers(context -> {
+                    ServletWebServerApplicationContext webContext = (ServletWebServerApplicationContext) context;
+                    webContext.registerBean(AiConnectionCredentialRepository.class, this::repository);
+                    webContext.registerBean(OpenAiAccountConnector.class, () -> this.provider);
+                    webContext.registerBean(AiConnectionBrowser.class, () -> new AiConnectionBrowser() {
+                        @Override
+                        public void open(URI authorizationUri) {
+                            authorizationUriQueue.add(authorizationUri);
+                        }
+                    });
+                }).run("--server.port=0", "--catchup.ai.openai.preferences-path=" + this.preferences.absolutePath(),
+                        "--catchup.ai.openai.callback-timeout=20s");
+    }
+
+    private String managementOrigin(ServletWebServerApplicationContext server) {
+        return "http://127.0.0.1:" + server.getWebServer().getPort();
+    }
+
+    private HttpResponse<String> managementRequest(String serverOrigin, String method, String suffix, String origin, boolean csrf)
+            throws IOException, InterruptedException {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(serverOrigin + CONNECTION_PATH + suffix))
+                .method(method, HttpRequest.BodyPublishers.noBody()).timeout(Duration.ofSeconds(3));
+        if (origin != null) {
+            request.header("Origin", origin);
+        }
+        if (csrf) {
+            request.header("X-Catchup-Request", "1");
+        }
+        return this.browser.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private Map<String, String> takeAuthorization(BlockingQueue<URI> authorizationUriQueue) throws InterruptedException {
+        URI authorizationUri = authorizationUriQueue.poll(5, TimeUnit.SECONDS);
+        assertThat(authorizationUri).isNotNull();
+        return parseForm(authorizationUri.getRawQuery());
+    }
+
+    private void approveManagementLogin(Map<String, String> parameters, String subject, RSAKey key) {
+        this.returnedToken.set(sign(validClaims(parameters.get("nonce")).subject(subject), key));
+        assertThat(this.callback(parameters, "state=" + parameters.get("state") + "&code=test-code&client_id=" + CLIENT_ID)
+                .statusCode()).isEqualTo(200);
+    }
+
+    private void awaitManagementStatus(String origin, String status, String operation, boolean generationAvailable)
+            throws IOException, InterruptedException {
+        HttpResponse<String> response;
+        long timeout = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        do {
+            response = this.managementRequest(origin, "GET", "", null, false);
+            if (operation.equals(JSON_MAPPER.readTree(response.body()).path("response").path("operationStatus").asString())) {
+                break;
+            }
+            TimeUnit.MILLISECONDS.sleep(20);
+        } while (System.nanoTime() < timeout);
+        this.assertStatus(response, 200, status, operation, generationAvailable);
+    }
+
+    private void assertStatus(HttpResponse<String> response, int statusCode, String state, String operation,
+            boolean generationAvailable) {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(statusCode);
+        this.assertPrivateResponse(response);
+        JsonNode expected = JSON_MAPPER.readTree("{\"error\":null,\"error_message\":null,\"response\":"
+                + "{\"connectionStatus\":\"" + state + "\",\"operationStatus\":\"" + operation
+                + "\",\"generationAvailable\":" + generationAvailable + "}}");
+        assertThat(JSON_MAPPER.readTree(response.body())).isEqualTo(expected);
+    }
+
+    private void assertManagementError(HttpResponse<String> response, int statusCode, String code) {
+        assertThat(response.statusCode()).isEqualTo(statusCode);
+        this.assertPrivateResponse(response);
+        JsonNode body = JSON_MAPPER.readTree(response.body());
+        assertThat(body.path("error").asString()).isEqualTo(code);
+        assertThat(body.path("response").isNull()).isTrue();
+    }
+
+    private void assertPrivateResponse(HttpResponse<String> response) {
+        assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+        assertThat(response.body()).doesNotContain(INITIAL_ACCESS_TOKEN, INITIAL_REFRESH_TOKEN, CLIENT_ID, SUBJECT,
+                "private-provider-error", "different-private-subject", "localUserId", "connectionId", "idToken");
+        if (this.returnedToken.get() != null) {
+            assertThat(response.body()).doesNotContain(this.returnedToken.get());
+        }
+    }
+
+    /** 실제 서블릿과 연결 관리를 제공자 대역 및 임시 로컬 저장 경로에 연결한다. */
+    @TestConfiguration
+    @EnableAutoConfiguration(excludeName = "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration")
+    @Import({AiConnectionController.class, AiConnectionRequestGuard.class, AiConnectionManagementServiceImpl.class,
+            AiAccountConnectionService.class, ApiExceptionHandler.class})
+    public static class ManagementHttpConfiguration {
     }
 
     private AiAccountIdentityVo signIn(UUID localUserId) throws InterruptedException {

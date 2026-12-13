@@ -334,7 +334,8 @@ public final class OpenAiAccountConnector {
                 if (failure == null) {
                     callback.complete(parameters);
                 } else {
-                    callback.completeExceptionally(new IllegalStateException(failure));
+                    callback.completeExceptionally("access_denied".equals(error)
+                            ? new AiSignInCanceledException() : new IllegalStateException(failure));
                 }
             }
         }
