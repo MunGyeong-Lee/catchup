@@ -3,7 +3,10 @@ package com.moon.catchup.service.ai;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.moon.catchup.domain.ai.AiAccountConnectionStatus;
 import com.moon.catchup.domain.ai.AiAccountIdentityVo;
+import com.moon.catchup.domain.ai.AiConnectionCredentialsVo;
+import com.moon.catchup.repository.ai.LocalAiConnectionCredentialRepository;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -25,6 +28,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
@@ -34,6 +40,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.prefs.Preferences;
@@ -41,16 +54,26 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
+import tools.jackson.databind.json.JsonMapper;
 
 /** 실제 루프백 HTTP 요청과 테스트용 OpenAI 서버로 등록과 신원 검증을 확인한다. */
 public class AiAccountConnectionServiceTest {
     private static final String CLIENT_ID = "oaiapp_test";
+    private static final String DIRECT_SCOPE = "chatgpt.tokens.use.direct";
+    private static final String INITIAL_ACCESS_TOKEN = "initial-access";
+    private static final String INITIAL_REFRESH_TOKEN = "initial-refresh";
+    private static final String ROTATED_ACCESS_TOKEN = "rotated-access";
+    private static final String ROTATED_REFRESH_TOKEN = "rotated-refresh";
     private static final String SUBJECT = "test-subject";
     private static RSAKey signingKey;
     private static RSAKey otherKey;
@@ -59,6 +82,19 @@ public class AiAccountConnectionServiceTest {
     private final AtomicReference<Map<String, String>> exchangedParameters = new AtomicReference<>();
     private final AtomicReference<String> returnedToken = new AtomicReference<>();
     private final AtomicInteger exchangeCount = new AtomicInteger();
+    private final AtomicReference<Map<String, String>> revokedParameters = new AtomicReference<>();
+    private final AtomicReference<String> grantedScope = new AtomicReference<>(DIRECT_SCOPE + " openid");
+    private final AtomicReference<String> refreshResponse = new AtomicReference<>(
+            "{\"access_token\":\"" + ROTATED_ACCESS_TOKEN + "\",\"refresh_token\":\"" + ROTATED_REFRESH_TOKEN
+                    + "\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"" + DIRECT_SCOPE + "\"}");
+    private final AtomicInteger refreshStatus = new AtomicInteger(200);
+    private final AtomicInteger revokeStatus = new AtomicInteger(200);
+    private final AtomicInteger revokeCount = new AtomicInteger();
+    private final AtomicInteger initialExpiresIn = new AtomicInteger(3600);
+    private final AtomicReference<Consumer<HttpExchange>> beforeRefresh = new AtomicReference<>(request -> { });
+    @TempDir
+    private Path temporaryDirectory;
+    private Path credentialsDirectory;
     private HttpServer providerServer;
     private OpenAiAccountConnector provider;
     private Preferences preferences;
@@ -71,13 +107,38 @@ public class AiAccountConnectionServiceTest {
 
     @BeforeEach
     public void startProvider() throws IOException {
+        this.credentialsDirectory = this.temporaryDirectory.resolve("connections");
         this.preferences = Preferences.userRoot().node("com/moon/catchup/test/" + UUID.randomUUID());
         this.providerServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         this.providerServer.createContext("/token", request -> {
             try (request) {
                 this.exchangeCount.incrementAndGet();
-                this.exchangedParameters.set(parseForm(new String(request.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
-                writeJson(request, "{\"id_token\":\"" + this.returnedToken.get() + "\"}");
+                Map<String, String> form = parseForm(new String(request.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                this.exchangedParameters.set(form);
+                if ("refresh_token".equals(form.get("grant_type"))) {
+                    this.beforeRefresh.get().accept(request);
+                    writeJson(request, this.refreshStatus.get(), this.refreshResponse.get());
+                } else {
+                    String scope = this.grantedScope.get();
+                    String grants = scope == null ? ""
+                            : ",\"refresh_token\":\"" + INITIAL_REFRESH_TOKEN + "\",\"scope\":\"" + scope + "\"";
+                    writeJson(request, "{\"id_token\":\"" + this.returnedToken.get() + "\",\"access_token\":\""
+                            + INITIAL_ACCESS_TOKEN + "\",\"token_type\":\"Bearer\",\"expires_in\":" + this.initialExpiresIn.get()
+                            + grants + "}");
+                }
+            }
+        });
+        this.providerServer.createContext("/metadata", request -> {
+            try (request) {
+                writeJson(request, "{\"issuer\":\"" + OpenAiAccountConnector.ISSUER
+                        + "\",\"revocation_endpoint\":\"http://127.0.0.1:" + this.providerServer.getAddress().getPort() + "/revoke\"}");
+            }
+        });
+        this.providerServer.createContext("/revoke", request -> {
+            try (request) {
+                this.revokeCount.incrementAndGet();
+                this.revokedParameters.set(parseForm(new String(request.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
+                request.sendResponseHeaders(this.revokeStatus.get(), -1);
             }
         });
         this.providerServer.createContext("/jwks", request -> {
@@ -87,7 +148,7 @@ public class AiAccountConnectionServiceTest {
         });
         this.providerServer.start();
         String origin = "http://127.0.0.1:" + this.providerServer.getAddress().getPort();
-        this.provider = new OpenAiAccountConnector(URI.create(origin + "/token"), URI.create(origin + "/jwks"));
+        this.provider = new OpenAiAccountConnector(URI.create(origin + "/token"), URI.create(origin + "/jwks"), URI.create(origin + "/metadata"));
     }
 
     @AfterEach
@@ -130,6 +191,7 @@ public class AiAccountConnectionServiceTest {
             assertThat(this.callback(parameters, validQuery).statusCode()).isEqualTo(409);
         });
 
+        assertThat(result.getConnectionId()).isNotNull();
         assertThat(result.getLocalUserId()).isEqualTo(localUserId);
         assertThat(result.getSubject()).isEqualTo(SUBJECT);
         assertThat(result.getIssuer()).isEqualTo(OpenAiAccountConnector.ISSUER);
@@ -239,9 +301,252 @@ public class AiAccountConnectionServiceTest {
         assertThat(this.exchangeCount.get()).isEqualTo(1);
     }
 
+    /** 재시작한 서비스는 같은 연결을 복원하고 보호 파일 외에는 토큰을 반환하지 않는다. */
+    @Test
+    public void restoresCredentialsWithOwnerOnlyPermissions() throws Exception {
+        UUID localUserId = UUID.randomUUID();
+        AiAccountIdentityVo identity = this.signIn(localUserId);
+        UUID connectionId = identity.getConnectionId();
+
+        assertThat(this.service().getStatus(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.READY);
+        AiConnectionCredentialsVo saved = this.saved(connectionId);
+        assertThat(saved.getAccessToken()).isEqualTo(INITIAL_ACCESS_TOKEN);
+        assertThat(saved.getRefreshToken()).isEqualTo(INITIAL_REFRESH_TOKEN);
+        assertThat(saved.getIdToken()).isEqualTo(this.returnedToken.get());
+        assertThat(saved.getExpiresAt()).isAfter(Instant.now());
+        assertThat(saved.getScopes()).containsExactlyInAnyOrder(DIRECT_SCOPE, "openid");
+        assertThat(Files.getPosixFilePermissions(this.credentialsDirectory))
+                .isEqualTo(PosixFilePermissions.fromString("rwx------"));
+        try (Stream<Path> files = Files.list(this.credentialsDirectory)) {
+            for (Path path : files.toList()) {
+                assertThat(Files.getPosixFilePermissions(path)).isEqualTo(PosixFilePermissions.fromString("rw-------"));
+            }
+        }
+        assertThat(JsonMapper.builder().build().writeValueAsString(saved))
+                .doesNotContain(INITIAL_ACCESS_TOKEN, INITIAL_REFRESH_TOKEN, this.returnedToken.get());
+        assertThatThrownBy(() -> this.service().getStatus(UUID.randomUUID(), connectionId))
+                .hasMessage("ChatGPT connection is unavailable.");
+    }
+
+    /** 보호 권한을 잃은 파일이나 심볼릭 링크로 바뀐 파일은 사용할 수 없다. */
+    @Test
+    public void rejectsUnsafeCredentialFiles() throws Exception {
+        UUID localUserId = UUID.randomUUID();
+        UUID connectionId = this.signIn(localUserId).getConnectionId();
+        Path file = this.credentialsDirectory.resolve(connectionId + ".properties");
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+        assertThatThrownBy(() -> this.service().getStatus(localUserId, connectionId))
+                .hasMessage("ChatGPT protected credential storage is unavailable.");
+
+        Path target = this.credentialsDirectory.resolve("unsafe-target");
+        Files.move(file, target);
+        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rw-------"));
+        Files.createSymbolicLink(file, target);
+        assertThatThrownBy(() -> this.service().getStatus(localUserId, connectionId))
+                .hasMessage("ChatGPT protected credential storage is unavailable.");
+    }
+
+    /** POSIX 0600이어도 macOS ACL이 다른 사용자에게 읽기를 허용하면 거부한다. */
+    @Test
+    @EnabledOnOs(OS.MAC)
+    public void rejectsCredentialWithAdditionalMacReadAccess() throws Exception {
+        UUID localUserId = UUID.randomUUID();
+        UUID connectionId = this.signIn(localUserId).getConnectionId();
+        Path file = this.credentialsDirectory.resolve(connectionId + ".properties");
+        Process chmod = new ProcessBuilder("/bin/chmod", "+a", "everyone allow read", file.toString()).start();
+        assertThat(chmod.waitFor(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(chmod.exitValue()).isZero();
+        assertThat(Files.getPosixFilePermissions(file)).isEqualTo(PosixFilePermissions.fromString("rw-------"));
+        assertThatThrownBy(() -> this.service().getStatus(localUserId, connectionId))
+                .hasMessage("ChatGPT protected credential storage is unavailable.");
+    }
+
+    /** 원자 교체 전 중단된 파일의 자격은 다음 실행에서 채택하지 않는다. */
+    @Test
+    public void discardsInterruptedWriteOnRestart() throws Exception {
+        UUID localUserId = UUID.randomUUID();
+        UUID connectionId = this.signIn(localUserId).getConnectionId();
+        Path pending = this.credentialsDirectory.resolve(connectionId + ".pending");
+        Files.createFile(pending, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        Files.writeString(pending, "accessToken=never-committed");
+        assertThat(this.service().getStatus(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.READY);
+        assertThat(this.saved(connectionId).getAccessToken()).isEqualTo(INITIAL_ACCESS_TOKEN);
+        assertThat(pending).doesNotExist();
+    }
+
+    /** 콜백에서 플랜 사용을 주장해도 토큰 응답의 실제 권한만 사용한다. */
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"openid"})
+    public void keepsLoginWithoutGrantedPlanPermission(String scope) throws Exception {
+        this.grantedScope.set(scope);
+        this.initialExpiresIn.set(10);
+        UUID localUserId = UUID.randomUUID();
+        UUID connectionId = this.signIn(localUserId).getConnectionId();
+        assertThat(this.saved(connectionId).getScopes()).doesNotContain(DIRECT_SCOPE);
+        assertThat(this.service().refresh(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.PLAN_USAGE_DISABLED);
+        assertThat(this.exchangeCount.get()).isEqualTo(1);
+    }
+
+    /** 같은 연결의 동시 갱신은 저장된 회전 자격을 공유한다. */
+    @Test
+    public void serializesConcurrentRefreshes() throws Exception {
+        this.initialExpiresIn.set(10);
+        UUID localUserId = UUID.randomUUID();
+        UUID connectionId = this.signIn(localUserId).getConnectionId();
+        CountDownLatch refreshEntered = new CountDownLatch(1);
+        CountDownLatch refreshRelease = new CountDownLatch(1);
+        this.beforeRefresh.set(request -> {
+            refreshEntered.countDown();
+            await(refreshRelease);
+        });
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<AiAccountConnectionStatus> first = executor.submit(() -> this.service().refresh(localUserId, connectionId));
+            try {
+                await(refreshEntered);
+                Future<AiAccountConnectionStatus> second = executor.submit(() -> this.service().refresh(localUserId, connectionId));
+                refreshRelease.countDown();
+                assertThat(first.get(5, TimeUnit.SECONDS)).isEqualTo(AiAccountConnectionStatus.READY);
+                assertThat(second.get(5, TimeUnit.SECONDS)).isEqualTo(AiAccountConnectionStatus.READY);
+            } finally {
+                refreshRelease.countDown();
+            }
+        }
+        assertThat(this.exchangeCount.get()).isEqualTo(2);
+        assertThat(this.exchangedParameters.get()).containsEntry("client_id", CLIENT_ID)
+                .containsEntry("refresh_token", INITIAL_REFRESH_TOKEN)
+                .containsEntry("resource", "https://api.openai.com/v1").doesNotContainKey("scope");
+        AiConnectionCredentialsVo saved = this.saved(connectionId);
+        assertThat(saved.getAccessToken()).isEqualTo(ROTATED_ACCESS_TOKEN);
+        assertThat(saved.getRefreshToken()).isEqualTo(ROTATED_REFRESH_TOKEN);
+        assertThat(saved.getIdToken()).isEqualTo(this.returnedToken.get());
+        assertThat(saved.getScopes()).containsExactly(DIRECT_SCOPE);
+    }
+
+    /** 일시 장애에는 자격을 보존하고 영구 실패에는 같은 발급 ID로 다시 로그인한다. */
+    @Test
+    public void preservesTransientFailureAndClearsPermanentlyInvalidTokens() throws Exception {
+        this.initialExpiresIn.set(10);
+        UUID localUserId = UUID.randomUUID();
+        UUID connectionId = this.signIn(localUserId).getConnectionId();
+        this.refreshStatus.set(503);
+        this.refreshResponse.set("{\"error\":\"invalid_grant\"}");
+        assertThatThrownBy(() -> this.service().refresh(localUserId, connectionId))
+                .hasMessage("ChatGPT token refresh is temporarily unavailable.");
+        assertThat(this.saved(connectionId).getRefreshToken()).isEqualTo(INITIAL_REFRESH_TOKEN);
+        this.refreshStatus.set(400);
+        assertThat(this.service().refresh(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.SIGN_IN_REQUIRED);
+        assertThat(this.saved(connectionId).getRefreshToken()).isNull();
+        assertThat(this.saved(connectionId).getIdToken()).isNull();
+
+        this.initialExpiresIn.set(3600);
+        this.service().signInAgain(localUserId, connectionId, uri -> {
+            assertThat(uri.toString()).doesNotContain(this.returnedToken.get(), INITIAL_REFRESH_TOKEN);
+            Map<String, String> parameters = parseForm(uri.getRawQuery());
+            assertThat(parameters).containsEntry("client_id", CLIENT_ID).doesNotContainKeys("agent_name_hint", "id_token_hint");
+            this.returnedToken.set(sign(validClaims(parameters.get("nonce")), signingKey));
+            assertThat(this.callback(parameters, "state=" + parameters.get("state") + "&code=returning").statusCode())
+                    .isEqualTo(200);
+        });
+        assertThat(this.service().getStatus(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.READY);
+    }
+
+    /** 만료된 자격은 갱신이 필요하며 새 응답에서 회수된 플랜 권한을 다시 활성화하지 않는다. */
+    @Test
+    public void appliesReducedScopesAfterRefreshingAnExpiredAccessToken() throws Exception {
+        UUID localUserId = UUID.randomUUID();
+        UUID connectionId = this.signIn(localUserId).getConnectionId();
+        this.repository().withLock(connectionId, connection -> {
+            AiConnectionCredentialsVo previous = connection.load().orElseThrow();
+            connection.save(AiConnectionCredentialsVo.of(previous.getIdentity(), previous.getAccessToken(),
+                    previous.getRefreshToken(), previous.getIdToken(), Instant.now().minusSeconds(1), previous.getScopes()));
+            return null;
+        });
+        this.refreshResponse.set(this.refreshResponse.get().replace(DIRECT_SCOPE, "openid"));
+        assertThat(this.service().getStatus(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.REFRESH_REQUIRED);
+        assertThat(this.service().refresh(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.PLAN_USAGE_DISABLED);
+        assertThat(this.saved(connectionId).getScopes()).containsExactly("openid");
+        assertThat(this.saved(connectionId).getRefreshToken()).isEqualTo(ROTATED_REFRESH_TOKEN);
+    }
+
+    /** 진행 중인 갱신이 끝나면 회전 토큰을 폐기하며 해제 후 다시 갱신하지 않는다. */
+    @Test
+    public void disconnectClearsRotatedCredentialsAndPreventsReuse() throws Exception {
+        this.initialExpiresIn.set(10);
+        UUID localUserId = UUID.randomUUID();
+        UUID connectionId = this.signIn(localUserId).getConnectionId();
+        CountDownLatch refreshEntered = new CountDownLatch(1);
+        CountDownLatch refreshRelease = new CountDownLatch(1);
+        this.beforeRefresh.set(request -> {
+            refreshEntered.countDown();
+            await(refreshRelease);
+        });
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<AiAccountConnectionStatus> refresh = executor.submit(() -> this.service().refresh(localUserId, connectionId));
+            try {
+                await(refreshEntered);
+                Future<AiAccountConnectionStatus> disconnect = executor.submit(() -> this.service().disconnect(localUserId, connectionId));
+                refreshRelease.countDown();
+                assertThat(refresh.get(5, TimeUnit.SECONDS)).isEqualTo(AiAccountConnectionStatus.READY);
+                assertThat(disconnect.get(5, TimeUnit.SECONDS)).isEqualTo(AiAccountConnectionStatus.REVOKED);
+            } finally {
+                refreshRelease.countDown();
+            }
+        }
+        assertThat(this.revokedParameters.get()).containsEntry("token", ROTATED_REFRESH_TOKEN)
+                .containsEntry("client_id", CLIENT_ID).containsEntry("token_type_hint", "refresh_token");
+        assertThat(this.service().refresh(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.REVOKED);
+        assertThat(this.exchangeCount.get()).isEqualTo(2);
+        assertThat(Files.readString(this.credentialsDirectory.resolve(connectionId + ".properties")))
+                .doesNotContain(ROTATED_ACCESS_TOKEN, ROTATED_REFRESH_TOKEN, this.returnedToken.get());
+    }
+
+    /** 원격 폐기 장애를 재시도하고 확인하지 못해도 재시작 후 토큰은 사용하지 않는다. */
+    @Test
+    public void distinguishesUnconfirmedRevocation() throws Exception {
+        UUID localUserId = UUID.randomUUID();
+        UUID connectionId = this.signIn(localUserId).getConnectionId();
+        this.revokeStatus.set(503);
+        assertThat(this.service().disconnect(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.REVOCATION_UNCONFIRMED);
+        assertThat(this.revokeCount.get()).isEqualTo(3);
+        assertThat(this.service().refresh(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.REVOCATION_UNCONFIRMED);
+        assertThat(this.saved(connectionId).getAccessToken()).isNull();
+        assertThat(this.saved(connectionId).getRefreshToken()).isNull();
+        assertThat(this.saved(connectionId).getIdToken()).isNull();
+        assertThat(this.exchangeCount.get()).isEqualTo(1);
+    }
+
+    private AiAccountIdentityVo signIn(UUID localUserId) throws InterruptedException {
+        return this.service().signIn(localUserId, uri -> {
+            Map<String, String> parameters = parseForm(uri.getRawQuery());
+            this.returnedToken.set(sign(validClaims(parameters.get("nonce")), signingKey));
+            String query = "state=" + parameters.get("state") + "&code=test-code&client_id=" + CLIENT_ID + "&scope=" + DIRECT_SCOPE;
+            assertThat(this.callback(parameters, query).statusCode()).isEqualTo(200);
+        });
+    }
+
+    private AiConnectionCredentialsVo saved(UUID connectionId) throws InterruptedException {
+        return this.repository().withLock(connectionId, connection -> connection.load().orElseThrow());
+    }
+
+    private LocalAiConnectionCredentialRepository repository() {
+        return new LocalAiConnectionCredentialRepository(this.credentialsDirectory);
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting for the test operation.");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Test operation interrupted.");
+        }
+    }
+
     private AiAccountConnectionService service() {
         OpenAiConnectionSettings settings = new OpenAiConnectionSettings(this.preferences.absolutePath(), Duration.ofSeconds(5));
-        return new AiAccountConnectionService(this.provider, settings);
+        return new AiAccountConnectionService(this.provider, settings, this.repository());
     }
 
     private ApplicationContextRunner connectionContext(Map<String, Object> environmentVariables) {
@@ -253,7 +558,8 @@ public class AiAccountConnectionServiceTest {
                 })
                 .withInitializer(new ConfigDataApplicationContextInitializer())
                 .withUserConfiguration(AiAccountConnectionService.class)
-                .withBean(OpenAiAccountConnector.class, () -> this.provider);
+                .withBean(OpenAiAccountConnector.class, () -> this.provider)
+                .withBean(LocalAiConnectionCredentialRepository.class, this::repository);
     }
 
     private HttpResponse<String> callback(Map<String, String> parameters, String query) {
@@ -295,9 +601,13 @@ public class AiAccountConnectionServiceTest {
     }
 
     private static void writeJson(HttpExchange request, String json) throws IOException {
+        writeJson(request, 200, json);
+    }
+
+    private static void writeJson(HttpExchange request, int status, String json) throws IOException {
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
         request.getResponseHeaders().set("Content-Type", "application/json");
-        request.sendResponseHeaders(200, bytes.length);
+        request.sendResponseHeaders(status, bytes.length);
         request.getResponseBody().write(bytes);
     }
 }

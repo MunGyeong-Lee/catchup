@@ -1,0 +1,284 @@
+package com.moon.catchup.repository.ai;
+
+import com.moon.catchup.domain.ai.AiAccountIdentityVo;
+import com.moon.catchup.domain.ai.AiConnectionCredentialsVo;
+import com.moon.catchup.domain.ai.AiConnectionCredentialsVo.State;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.channels.Channels;
+import java.nio.channels.ClosedByInterruptException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.FileLockInterruptionException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.PosixFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.Properties;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.IntStream;
+import org.springframework.stereotype.Repository;
+
+/**
+ * 운영체제 사용자 전용 디렉터리에 연결별 자격을 저장한다.
+ *
+ * <p>macOS와 Linux의 POSIX 권한으로 새 디렉터리는 0700, 파일은 생성 시점부터
+ * 0600을 적용한다. 기존 파일의 유형, 소유자, 권한이 다르거나 POSIX 권한과
+ * 같은 디렉터리에서의 원자 교체를 지원하지 않으면 저장소 오류로 처리한다.
+ * 자격 파일과 별도의 잠금 파일은 교체나 삭제 없이 유지해 프로세스 간 같은
+ * 잠금을 사용한다.
+ */
+@Repository
+public class LocalAiConnectionCredentialRepository implements AiConnectionCredentialRepository {
+    private static final Set<PosixFilePermission> DIRECTORY_PERMISSIONS = PosixFilePermissions.fromString("rwx------");
+    private static final Set<PosixFilePermission> FILE_PERMISSIONS = PosixFilePermissions.fromString("rw-------");
+    private static final boolean MAC_OS = "Mac OS X".equals(System.getProperty("os.name"));
+    private static final ReentrantLock[] PROCESS_LOCKS = IntStream.range(0, 64)
+            .mapToObj(index -> new ReentrantLock()).toArray(ReentrantLock[]::new);
+
+    private final Path directory;
+    private final Path existingParent;
+
+    /** 현재 OS 사용자의 기본 자격 저장 경로를 사용한다. */
+    public LocalAiConnectionCredentialRepository() {
+        this(Path.of(System.getProperty("user.home"), ".config", "catchup", "ai", "connections"),
+                Path.of(System.getProperty("user.home")));
+    }
+
+    /**
+     * 지정한 디렉터리를 자격 저장 경로로 사용한다.
+     *
+     * @param directory 이미 존재하는 사용자 소유 디렉터리의 하위 자격 저장 경로
+     */
+    public LocalAiConnectionCredentialRepository(Path directory) {
+        this(directory, directory.toAbsolutePath().normalize().getParent());
+    }
+
+    private LocalAiConnectionCredentialRepository(Path directory, Path existingParent) {
+        this.directory = directory.toAbsolutePath().normalize();
+        this.existingParent = existingParent.toAbsolutePath().normalize();
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public <T> T withLock(UUID connectionId, LockedOperation<T> operation) throws InterruptedException {
+        ReentrantLock processLock = PROCESS_LOCKS[Math.floorMod(connectionId.hashCode(), PROCESS_LOCKS.length)];
+        processLock.lockInterruptibly();
+        try {
+            UserPrincipal owner = this.directory.getFileSystem().getUserPrincipalLookupService()
+                    .lookupPrincipalByName(System.getProperty("user.name"));
+            this.createDirectories(this.directory, owner);
+            checkPermissions(this.directory, owner, true);
+            Path lockPath = this.directory.resolve(connectionId + ".lock");
+            try {
+                Files.createFile(lockPath, PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS));
+            } catch (FileAlreadyExistsException e) {
+                // 이미 있는 잠금 파일을 공유하기 위해 아래에서 유형과 권한을 확인한다.
+            }
+            checkPermissions(lockPath, owner, false);
+            try (FileChannel channel = FileChannel.open(lockPath, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+                    FileLock fileLock = channel.lock()) {
+                FileConnection connection = new FileConnection(connectionId, owner, fileLock);
+                connection.removePendingWrite();
+                return operation.run(connection);
+            }
+        } catch (FileLockInterruptionException | ClosedByInterruptException e) {
+            throw new InterruptedException("ChatGPT credential storage was interrupted.");
+        } catch (IOException | UnsupportedOperationException | SecurityException e) {
+            throw storageFailure();
+        } finally {
+            processLock.unlock();
+        }
+    }
+
+    private void createDirectories(Path path, UserPrincipal owner) throws IOException {
+        boolean isExistingParent = this.existingParent.equals(path);
+        if (!isExistingParent) {
+            this.createDirectories(path.getParent(), owner);
+        }
+        try {
+            PosixFileAttributes attributes = Files.readAttributes(path, PosixFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            Set<PosixFilePermission> permissions = attributes.permissions();
+            if (!attributes.isDirectory() || !owner.equals(attributes.owner())
+                    || permissions.contains(PosixFilePermission.GROUP_WRITE)
+                    || permissions.contains(PosixFilePermission.OTHERS_WRITE)) {
+                throw storageFailure();
+            }
+            checkMacAcl(path);
+        } catch (NoSuchFileException e) {
+            if (isExistingParent) {
+                throw storageFailure();
+            }
+            try {
+                Files.createDirectory(path, PosixFilePermissions.asFileAttribute(DIRECTORY_PERMISSIONS));
+                checkPermissions(path, owner, true);
+            } catch (FileAlreadyExistsException concurrentCreation) {
+                checkPermissions(path, owner, true);
+            }
+        }
+    }
+
+    private static void checkPermissions(Path path, UserPrincipal owner, boolean directory) throws IOException {
+        PosixFileAttributes attributes = Files.readAttributes(path, PosixFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        boolean expectedType = directory ? attributes.isDirectory() : attributes.isRegularFile();
+        Set<PosixFilePermission> expectedPermissions = directory ? DIRECTORY_PERMISSIONS : FILE_PERMISSIONS;
+        if (!expectedType || !owner.equals(attributes.owner()) || !expectedPermissions.equals(attributes.permissions())) {
+            throw storageFailure();
+        }
+        checkMacAcl(path);
+    }
+
+    /**
+     * macOS의 ACL에서 POSIX 모드와 별도로 권한을 부여하는 항목을 거부한다.
+     */
+    private static void checkMacAcl(Path path) throws IOException {
+        if (!MAC_OS) {
+            return;
+        }
+        ProcessBuilder command = new ProcessBuilder("/bin/ls", "-lde", "-q", path.toString());
+        command.environment().put("LC_ALL", "C");
+        Process process = command.redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        try (InputStream output = process.getInputStream()) {
+            if (!process.waitFor(2, TimeUnit.SECONDS) || process.exitValue() != 0) {
+                throw storageFailure();
+            }
+            String listing = new String(output.readAllBytes(), StandardCharsets.UTF_8);
+            if (listing.isBlank() || listing.lines().skip(1).anyMatch(line -> !line.matches("\\s*\\d+: \\S+ deny .+"))) {
+                throw storageFailure();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ClosedByInterruptException();
+        } finally {
+            process.destroyForcibly();
+        }
+    }
+
+    private static IllegalStateException storageFailure() {
+        return new IllegalStateException("ChatGPT protected credential storage is unavailable.");
+    }
+
+    private final class FileConnection implements LockedConnection {
+        private final UUID connectionId;
+        private final UserPrincipal owner;
+        private final FileLock fileLock;
+        private final Path path;
+        private final Path pendingPath;
+
+        private FileConnection(UUID connectionId, UserPrincipal owner, FileLock fileLock) {
+            this.connectionId = connectionId;
+            this.owner = owner;
+            this.fileLock = fileLock;
+            Path directory = LocalAiConnectionCredentialRepository.this.directory;
+            this.path = directory.resolve(connectionId + ".properties");
+            this.pendingPath = directory.resolve(connectionId + ".pending");
+        }
+
+        @Override
+        public Optional<AiConnectionCredentialsVo> load() {
+            this.checkLock();
+            try {
+                checkPermissions(this.path, this.owner, false);
+            } catch (NoSuchFileException e) {
+                return Optional.empty();
+            } catch (IOException e) {
+                throw storageFailure();
+            }
+            try (InputStream input = Files.newInputStream(this.path, LinkOption.NOFOLLOW_LINKS)) {
+                Properties properties = new Properties();
+                properties.load(input);
+                AiAccountIdentityVo identity = AiAccountIdentityVo.of(this.connectionId,
+                        UUID.fromString(properties.getProperty("localUserId")), properties.getProperty("issuer"),
+                        properties.getProperty("subject"), properties.getProperty("clientId"));
+                State state = State.valueOf(properties.getProperty("state"));
+                if (state != State.ACTIVE) {
+                    return Optional.of(AiConnectionCredentialsVo.withoutTokens(identity, state));
+                }
+                String scope = properties.getProperty("scope");
+                Set<String> scopes = scope.isEmpty() ? Set.of() : Set.of(scope.split(" "));
+                return Optional.of(AiConnectionCredentialsVo.of(identity, properties.getProperty("accessToken"),
+                        properties.getProperty("refreshToken"), properties.getProperty("idToken"),
+                        Instant.parse(properties.getProperty("expiresAt")), scopes));
+            } catch (IOException | RuntimeException e) {
+                throw storageFailure();
+            }
+        }
+
+        @Override
+        public void save(AiConnectionCredentialsVo credentials) {
+            this.checkLock();
+            if (!this.connectionId.equals(credentials.getIdentity().getConnectionId())) {
+                throw new IllegalArgumentException("Credential connection ID does not match the locked connection.");
+            }
+
+            try {
+                try {
+                    checkPermissions(this.path, this.owner, false);
+                } catch (NoSuchFileException e) {
+                    // 첫 등록은 교체 대상 파일이 없다.
+                }
+                Files.createFile(this.pendingPath, PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS));
+                try {
+                    checkPermissions(this.pendingPath, this.owner, false);
+                    try (FileChannel channel = FileChannel.open(this.pendingPath, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+                        toProperties(credentials).store(Channels.newOutputStream(channel), null);
+                        channel.force(true);
+                    }
+                    Files.move(this.pendingPath, this.path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } finally {
+                    Files.deleteIfExists(this.pendingPath);
+                }
+            } catch (IOException e) {
+                throw storageFailure();
+            }
+        }
+
+        private void removePendingWrite() throws IOException {
+            try {
+                checkPermissions(this.pendingPath, this.owner, false);
+            } catch (NoSuchFileException e) {
+                return;
+            }
+            Files.delete(this.pendingPath);
+        }
+
+        private void checkLock() {
+            if (!this.fileLock.isValid()) {
+                throw storageFailure();
+            }
+        }
+
+        private static Properties toProperties(AiConnectionCredentialsVo credentials) {
+            AiAccountIdentityVo identity = credentials.getIdentity();
+            Properties properties = new Properties();
+            properties.setProperty("localUserId", identity.getLocalUserId().toString());
+            properties.setProperty("issuer", identity.getIssuer());
+            properties.setProperty("subject", identity.getSubject());
+            properties.setProperty("clientId", identity.getClientId());
+            properties.setProperty("state", credentials.getState().name());
+            if (credentials.getState() == State.ACTIVE) {
+                properties.setProperty("accessToken", credentials.getAccessToken());
+                properties.setProperty("idToken", credentials.getIdToken());
+                if (credentials.getRefreshToken() != null) {
+                    properties.setProperty("refreshToken", credentials.getRefreshToken());
+                }
+                properties.setProperty("expiresAt", credentials.getExpiresAt().toString());
+                properties.setProperty("scope", String.join(" ", credentials.getScopes()));
+            }
+            return properties;
+        }
+    }
+}
