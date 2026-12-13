@@ -1,9 +1,9 @@
-package com.moon.catchup.service.chatgpt;
+package com.moon.catchup.service.ai;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.moon.catchup.domain.chatgpt.ChatGptIdentityVo;
+import com.moon.catchup.domain.ai.AiAccountIdentityVo;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -45,7 +45,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** 실제 루프백 HTTP 요청과 테스트용 OpenAI 서버로 등록과 신원 검증을 확인한다. */
-public class ChatGptOAuthServiceTest {
+public class AiAccountConnectionServiceTest {
     private static final String CLIENT_ID = "oaiapp_test";
     private static final String SUBJECT = "test-subject";
     private static RSAKey signingKey;
@@ -56,7 +56,7 @@ public class ChatGptOAuthServiceTest {
     private final AtomicReference<String> returnedToken = new AtomicReference<>();
     private final AtomicInteger exchangeCount = new AtomicInteger();
     private HttpServer providerServer;
-    private ChatGptOAuthProvider provider;
+    private OpenAiAccountConnector provider;
     private Preferences preferences;
 
     @BeforeAll
@@ -83,7 +83,7 @@ public class ChatGptOAuthServiceTest {
         });
         this.providerServer.start();
         String origin = "http://127.0.0.1:" + this.providerServer.getAddress().getPort();
-        this.provider = new ChatGptOAuthProvider(URI.create(origin + "/token"), URI.create(origin + "/jwks"));
+        this.provider = new OpenAiAccountConnector(URI.create(origin + "/token"), URI.create(origin + "/jwks"));
     }
 
     @AfterEach
@@ -98,7 +98,7 @@ public class ChatGptOAuthServiceTest {
     public void approvesOnlyMatchingAttemptAndExchangesCodeOnce() throws Exception {
         UUID localUserId = UUID.randomUUID();
         AtomicReference<Map<String, String>> authorizationParameters = new AtomicReference<>();
-        ChatGptIdentityVo result = this.service().signIn(localUserId, uri -> {
+        AiAccountIdentityVo result = this.service().signIn(localUserId, uri -> {
             assertThat(uri.getScheme()).isEqualTo("https");
             assertThat(uri.getHost()).isEqualTo("auth.openai.com");
             assertThat(uri.getPath()).isEqualTo("/api/accounts/authorize");
@@ -128,7 +128,7 @@ public class ChatGptOAuthServiceTest {
 
         assertThat(result.getLocalUserId()).isEqualTo(localUserId);
         assertThat(result.getSubject()).isEqualTo(SUBJECT);
-        assertThat(result.getIssuer()).isEqualTo(ChatGptOAuthProvider.ISSUER);
+        assertThat(result.getIssuer()).isEqualTo(OpenAiAccountConnector.ISSUER);
         assertThat(result.getClientId()).isEqualTo(CLIENT_ID);
         assertThat(this.exchangeCount.get()).isEqualTo(1);
         Map<String, String> form = this.exchangedParameters.get();
@@ -183,7 +183,7 @@ public class ChatGptOAuthServiceTest {
     @Test
     public void expiresAndClosesListener() {
         AtomicReference<Map<String, String>> authorization = new AtomicReference<>();
-        ChatGptOAuthService expiring = new ChatGptOAuthService(this.provider, this.preferences, Duration.ofMillis(50));
+        AiAccountConnectionService expiring = new AiAccountConnectionService(this.provider, this.preferences, Duration.ofMillis(50));
         assertThatThrownBy(() -> expiring.signIn(UUID.randomUUID(), uri -> authorization.set(parseForm(uri.getRawQuery()))))
                 .hasMessage("ChatGPT sign-in expired.");
         assertThatThrownBy(() -> this.callback(authorization.get(), "state=" + authorization.get().get("state")))
@@ -215,8 +215,8 @@ public class ChatGptOAuthServiceTest {
         assertThat(this.exchangeCount.get()).isEqualTo(1);
     }
 
-    private ChatGptOAuthService service() {
-        return new ChatGptOAuthService(this.provider, this.preferences, Duration.ofSeconds(5));
+    private AiAccountConnectionService service() {
+        return new AiAccountConnectionService(this.provider, this.preferences, Duration.ofSeconds(5));
     }
 
     private HttpResponse<String> callback(Map<String, String> parameters, String query) {
@@ -234,7 +234,7 @@ public class ChatGptOAuthServiceTest {
 
     private static JWTClaimsSet.Builder validClaims(String nonce) {
         Instant now = Instant.now();
-        return new JWTClaimsSet.Builder().issuer(ChatGptOAuthProvider.ISSUER).audience(CLIENT_ID).subject(SUBJECT)
+        return new JWTClaimsSet.Builder().issuer(OpenAiAccountConnector.ISSUER).audience(CLIENT_ID).subject(SUBJECT)
                 .issueTime(Date.from(now)).expirationTime(Date.from(now.plusSeconds(60))).claim("nonce", nonce);
     }
 
