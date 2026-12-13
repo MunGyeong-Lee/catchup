@@ -2,15 +2,36 @@ package com.moon.catchup.service.export;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.ImageWriter;
+import javax.imageio.metadata.IIOMetadataNode;
+import javax.imageio.stream.ImageInputStream;
 
 import com.moon.catchup.domain.export.DocumentExportFormat;
 import com.moon.catchup.domain.export.DocumentExportInputVo;
@@ -22,10 +43,13 @@ import com.moon.catchup.domain.export.DocumentExportInputVo.TextVo;
 import com.moon.catchup.domain.template.GridTemplateBlockPlacementVo;
 import com.moon.catchup.domain.template.TemplatePageOrientation;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -134,24 +158,15 @@ public class DocumentExportModelTest {
         DocumentExportResult result = DocumentExportResult.render(input, format, (document, outputFormat, files) -> {
             assertThat(outputFormat).isEqualTo(format);
             generatedFileList.addAll(files);
-            if (outputFormat == DocumentExportFormat.JPG) {
-                for (int index = 0; index < files.size(); index++) {
-                    Files.writeString(files.get(index), this.getFirstText(document.getPages().get(index)));
-                }
-            } else {
-                Files.writeString(files.getFirst(), this.getFirstText(document.getPages().getFirst())
-                        + "\n" + this.getFirstText(document.getPages().getLast()));
-            }
+            Files.writeString(files.getFirst(), this.getFirstText(document.getPages().getFirst())
+                    + "\n" + this.getFirstText(document.getPages().getLast()));
         });
         try (result) {
             assertThat(result.getFormat()).isEqualTo(format);
-            assertThat(result.getFileCount()).isEqualTo(format == DocumentExportFormat.JPG ? 2 : 1);
-            if (format == DocumentExportFormat.JPG) {
-                assertThat(this.readOutput(result, 0)).isEqualTo("첫째 페이지 작업 요약");
-                assertThat(this.readOutput(result, 1)).isEqualTo("둘째 페이지 작업 이미지");
-            } else {
-                assertThat(this.readOutput(result, 0)).isEqualTo("첫째 페이지 작업 요약\n둘째 페이지 작업 이미지");
-            }
+            assertThat(result.getFileCount()).isEqualTo(1);
+            assertThat(result.getContentType()).isEqualTo(format.getContentType());
+            assertThat(result.getExtension()).isEqualTo(format.getExtension());
+            assertThat(this.readOutput(result, 0)).isEqualTo("첫째 페이지 작업 요약\n둘째 페이지 작업 이미지");
             assertThat(generatedFileList).allMatch(Files::isRegularFile);
         }
         result.close();
@@ -160,7 +175,7 @@ public class DocumentExportModelTest {
     }
 
     @Test
-    public void removesAllTemporaryFilesWhenRenderingFailsAfterFirstPage() throws IOException {
+    public void removesTemporaryFileWhenRenderingFailsAfterPartialWrite() throws IOException {
         DocumentExportInputVo input = this.readFixture();
         List<Path> generatedFileList = new ArrayList<>();
         IOException renderFailure = new IOException("Rendering failed");
@@ -169,7 +184,7 @@ public class DocumentExportModelTest {
             Files.writeString(files.getFirst(), "첫째 페이지");
             throw renderFailure;
         })).isSameAs(renderFailure);
-        assertThat(generatedFileList).hasSize(2).noneMatch(Files::exists);
+        assertThat(generatedFileList).hasSize(1).noneMatch(Files::exists);
     }
 
     @Test
@@ -178,9 +193,8 @@ public class DocumentExportModelTest {
         List<Path> generatedFileList = new ArrayList<>();
         assertThatThrownBy(() -> DocumentExportResult.render(input, DocumentExportFormat.JPG, (document, format, files) -> {
             generatedFileList.addAll(files);
-            Files.writeString(files.getFirst(), "첫째 페이지");
         })).isInstanceOf(IOException.class);
-        assertThat(generatedFileList).hasSize(2).noneMatch(Files::exists);
+        assertThat(generatedFileList).hasSize(1).noneMatch(Files::exists);
     }
 
     @Test
@@ -204,6 +218,184 @@ public class DocumentExportModelTest {
             }
         }).isSameAs(transferFailure);
         assertThat(generatedFileList).hasSize(1).noneMatch(Files::exists);
+    }
+
+    @Test
+    public void reopensSinglePageJpegWithExpectedResolution(@TempDir Path directory) throws IOException {
+        DocumentExportInputVo fixture = this.readFixture();
+        DocumentExportInputVo input = DocumentExportInputVo.of(fixture.getTitle(),
+                List.of(fixture.getPages().getFirst()));
+        List<Path> intermediateFileList = new ArrayList<>();
+        JpgDocumentExportRenderer renderer = new JpgDocumentExportRenderer(this.trackPdfFiles(intermediateFileList));
+        Path jpegFile = directory.resolve("single.jpg");
+        try (DocumentExportResult result = DocumentExportResult.render(input, DocumentExportFormat.JPG, renderer);
+                OutputStream output = Files.newOutputStream(jpegFile)) {
+            assertThat(result.getFileCount()).isEqualTo(1);
+            assertThat(result.getContentType()).isEqualTo("image/jpeg");
+            assertThat(result.getExtension()).isEqualTo(".jpg");
+            result.writeFileTo(0, output);
+            assertThat(intermediateFileList).hasSize(1).noneMatch(Files::exists);
+        }
+        this.assertJpeg(Files.readAllBytes(jpegFile), 1240, 1753);
+    }
+
+    @Test
+    public void reopensZipWithPortraitThenLandscapeJpeg(@TempDir Path directory) throws IOException {
+        DocumentExportInputVo fixture = this.readFixture();
+        DocumentExportInputVo input = DocumentExportInputVo.of(fixture.getTitle(),
+                List.of(fixture.getPages().getFirst(),
+                        PageVo.of(TemplatePageOrientation.LANDSCAPE, fixture.getPages().getLast().getElements())));
+        Path zipPath = this.writeJpegZip(input, directory);
+        try (ZipFile zipFile = new ZipFile(zipPath.toFile())) {
+            assertThat(zipFile.stream().map(ZipEntry::getName).toList()).containsExactly("page-0001.jpg", "page-0002.jpg");
+            BufferedImage firstPage = this.assertJpeg(this.readZipEntry(zipFile, "page-0001.jpg"), 1240, 1753);
+            BufferedImage lastPage = this.assertJpeg(this.readZipEntry(zipFile, "page-0002.jpg"), 1753, 1240);
+            assertThat(this.countBluePixels(firstPage)).isZero();
+            assertThat(this.countBluePixels(lastPage)).isGreaterThan(100);
+        }
+    }
+
+    @Test
+    public void keepsOverflowContentFromOneInputPageInZip(@TempDir Path directory) throws IOException {
+        DocumentExportInputVo fixture = this.readFixture();
+        ImageVo finalImage = (ImageVo) fixture.getPages().getLast().getElements().get(1);
+        DocumentExportInputVo input = DocumentExportInputVo.of("장문", List.of(PageVo.of(null,
+                List.of(TextVo.of("첫 페이지 본문\n".repeat(52), null), finalImage))));
+        Path zipPath = this.writeJpegZip(input, directory);
+        try (ZipFile zipFile = new ZipFile(zipPath.toFile())) {
+            assertThat(zipFile.stream().map(ZipEntry::getName).toList()).containsExactly("page-0001.jpg", "page-0002.jpg");
+            BufferedImage firstPage = this.assertJpeg(this.readZipEntry(zipFile, "page-0001.jpg"), 1240, 1753);
+            BufferedImage lastPage = this.assertJpeg(this.readZipEntry(zipFile, "page-0002.jpg"), 1240, 1753);
+            assertThat(this.countBluePixels(firstPage)).isZero();
+            assertThat(this.countBluePixels(lastPage)).isGreaterThan(100);
+        }
+    }
+
+    @Test
+    public void removesIntermediateAndResultAfterPdfConversionFails() throws IOException {
+        DocumentExportInputVo input = DocumentExportInputVo.of("손상된 그림",
+                List.of(PageVo.of(null, List.of(ImageVo.of(new byte[] {1, 2, 3}, "그림", 1, 1, null)))));
+        List<Path> intermediateFileList = new ArrayList<>();
+        JpgDocumentExportRenderer renderer = spy(new JpgDocumentExportRenderer(this.trackPdfFiles(intermediateFileList)));
+
+        assertThatThrownBy(() -> DocumentExportResult.render(input, DocumentExportFormat.JPG, renderer))
+                .isInstanceOf(IOException.class);
+        assertThat(intermediateFileList).hasSize(1).noneMatch(Files::exists);
+        this.assertResultFileDeleted(input, renderer);
+    }
+
+    @Test
+    public void removesIntermediateAndPartialZipAfterSecondJpegCompressionFails() throws IOException {
+        DocumentExportInputVo input = this.readFixture();
+        List<Path> intermediateFileList = new ArrayList<>();
+        JpgDocumentExportRenderer renderer = spy(new JpgDocumentExportRenderer(this.trackPdfFiles(intermediateFileList)));
+        Iterator<ImageWriter> firstWriter = ImageIO.getImageWritersByFormatName("JPEG");
+        ImageWriter secondWriter = spy(ImageIO.getImageWritersByFormatName("JPEG").next());
+        IOException compressionFailure = new IOException("JPEG compression failed");
+        doThrow(compressionFailure).when(secondWriter).write(isNull(), any(), any());
+
+        try (MockedStatic<ImageIO> imageIo = mockStatic(ImageIO.class, CALLS_REAL_METHODS)) {
+            imageIo.when(() -> ImageIO.getImageWritersByFormatName("JPEG"))
+                    .thenReturn(firstWriter, Collections.singleton(secondWriter).iterator());
+            assertThatThrownBy(() -> DocumentExportResult.render(input, DocumentExportFormat.JPG, renderer))
+                    .isSameAs(compressionFailure);
+        }
+        verify(secondWriter).dispose();
+        assertThat(intermediateFileList).hasSize(1).noneMatch(Files::exists);
+        this.assertResultFileDeleted(input, renderer);
+    }
+
+    @Test
+    public void removesIntermediateAndResultWhenZipCannotOpen() throws IOException {
+        DocumentExportInputVo input = this.readFixture();
+        List<Path> intermediateFileList = new ArrayList<>();
+        JpgDocumentExportRenderer renderer = spy(new JpgDocumentExportRenderer(this.trackPdfFiles(intermediateFileList)));
+        doAnswer(invocation -> {
+            Path outputFile = invocation.getArgument(2);
+            Files.delete(outputFile);
+            Files.createDirectory(outputFile);
+            return invocation.callRealMethod();
+        }).when(renderer).renderFile(eq(input), eq(DocumentExportFormat.JPG), any(Path.class));
+
+        assertThatThrownBy(() -> DocumentExportResult.render(input, DocumentExportFormat.JPG, renderer))
+                .isInstanceOf(IOException.class);
+        assertThat(intermediateFileList).hasSize(1).noneMatch(Files::exists);
+        this.assertResultFileDeleted(input, renderer);
+    }
+
+    private void assertResultFileDeleted(DocumentExportInputVo input, JpgDocumentExportRenderer renderer)
+            throws IOException {
+        ArgumentCaptor<Path> outputFile = ArgumentCaptor.forClass(Path.class);
+        verify(renderer).renderFile(eq(input), eq(DocumentExportFormat.JPG), outputFile.capture());
+        assertThat(outputFile.getValue()).doesNotExist();
+    }
+
+    private PdfDocumentExportRenderer trackPdfFiles(List<Path> intermediateFileList) {
+        return new PdfDocumentExportRenderer() {
+            @Override
+            public void render(DocumentExportInputVo input, DocumentExportFormat format, List<Path> outputFileList)
+                    throws IOException {
+                intermediateFileList.addAll(outputFileList);
+                super.render(input, format, outputFileList);
+            }
+        };
+    }
+
+    private Path writeJpegZip(DocumentExportInputVo input, Path directory) throws IOException {
+        Path zipPath = directory.resolve("pages.zip");
+        try (DocumentExportResult result = DocumentExportResult.render(input, DocumentExportFormat.JPG,
+                new JpgDocumentExportRenderer(new PdfDocumentExportRenderer()));
+                OutputStream output = Files.newOutputStream(zipPath)) {
+            assertThat(result.getFormat()).isEqualTo(DocumentExportFormat.JPG);
+            assertThat(result.getFileCount()).isEqualTo(1);
+            assertThat(result.getContentType()).isEqualTo("application/zip");
+            assertThat(result.getExtension()).isEqualTo(".zip");
+            result.writeFileTo(0, output);
+        }
+        return zipPath;
+    }
+
+    private byte[] readZipEntry(ZipFile zipFile, String name) throws IOException {
+        try (InputStream input = zipFile.getInputStream(zipFile.getEntry(name))) {
+            return input.readAllBytes();
+        }
+    }
+
+    private BufferedImage assertJpeg(byte[] bytes, int width, int height) throws IOException {
+        try (ImageInputStream imageInput = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+            ImageReader reader = ImageIO.getImageReaders(imageInput).next();
+            try {
+                reader.setInput(imageInput);
+                assertThat(reader.getFormatName()).isEqualTo("JPEG");
+                IIOMetadataNode tree = (IIOMetadataNode) reader.getImageMetadata(0)
+                        .getAsTree("javax_imageio_jpeg_image_1.0");
+                IIOMetadataNode density = (IIOMetadataNode) tree.getElementsByTagName("app0JFIF").item(0);
+                assertThat(density.getAttribute("resUnits")).isEqualTo("1");
+                assertThat(density.getAttribute("Xdensity")).isEqualTo("150");
+                assertThat(density.getAttribute("Ydensity")).isEqualTo("150");
+                BufferedImage image = reader.read(0);
+                assertThat(image.getWidth()).isEqualTo(width);
+                assertThat(image.getHeight()).isEqualTo(height);
+                return image;
+            } finally {
+                reader.dispose();
+            }
+        }
+    }
+
+    private long countBluePixels(BufferedImage image) {
+        long bluePixels = 0;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int rgb = image.getRGB(x, y);
+                int red = (rgb >> 16) & 0xff;
+                int blue = rgb & 0xff;
+                if (blue - red > 60) {
+                    bluePixels++;
+                }
+            }
+        }
+        return bluePixels;
     }
 
     private String readOutput(DocumentExportResult result, int index) throws IOException {
