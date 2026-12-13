@@ -43,6 +43,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 
 /** 실제 루프백 HTTP 요청과 테스트용 OpenAI 서버로 등록과 신원 검증을 확인한다. */
 public class AiAccountConnectionServiceTest {
@@ -179,13 +183,33 @@ public class AiAccountConnectionServiceTest {
         assertThat(this.exchangeCount.get()).isZero();
     }
 
-    /** 응답이 없는 시도는 제한 시간 후 리스너를 닫는다. */
+    /** application.yml의 기본 경로와 대기 시간을 생성자에 바인딩한다. */
+    @Test
+    public void bindsConnectionDefaultsFromApplicationYaml() {
+        this.connectionContext(Map.of()).run(context -> {
+            assertThat(context).hasSingleBean(AiAccountConnectionService.class);
+            OpenAiConnectionSettings settings = context.getBean(OpenAiConnectionSettings.class);
+            assertThat(settings.getPreferencesPath()).isEqualTo("com/moon/catchup/ai");
+            assertThat(settings.getCallbackTimeout()).isEqualTo(Duration.ofMinutes(5));
+        });
+    }
+
+    /** 환경변수로 설치 경로를 지정하고 설정된 대기 시간이 지나면 리스너를 닫는다. */
     @Test
     public void expiresAndClosesListener() {
         AtomicReference<Map<String, String>> authorization = new AtomicReference<>();
-        AiAccountConnectionService expiring = new AiAccountConnectionService(this.provider, this.preferences.absolutePath(), Duration.ofMillis(50));
-        assertThatThrownBy(() -> expiring.signIn(UUID.randomUUID(), uri -> authorization.set(parseForm(uri.getRawQuery()))))
-                .hasMessage("ChatGPT sign-in expired.");
+        this.connectionContext(Map.of("CATCHUP_OPENAI_PREFERENCES_PATH", this.preferences.absolutePath())).withPropertyValues(
+                "catchup.ai.openai.callback-timeout=50ms").run(context -> {
+                    OpenAiConnectionSettings settings = context.getBean(OpenAiConnectionSettings.class);
+                    assertThat(settings.getPreferencesPath()).isEqualTo(this.preferences.absolutePath());
+                    assertThat(settings.getCallbackTimeout()).isEqualTo(Duration.ofMillis(50));
+                    AiAccountConnectionService service = context.getBean(AiAccountConnectionService.class);
+                    assertThatThrownBy(() -> service.signIn(UUID.randomUUID(),
+                            uri -> authorization.set(parseForm(uri.getRawQuery()))))
+                            .hasMessage("ChatGPT sign-in expired.");
+                });
+        assertThat(this.preferences.get("ext_agent_host_id", null))
+                .isEqualTo(authorization.get().get("ext_agent_host_id"));
         assertThatThrownBy(() -> this.callback(authorization.get(), "state=" + authorization.get().get("state")))
                 .isInstanceOf(UncheckedIOException.class);
         assertThat(this.exchangeCount.get()).isZero();
@@ -216,7 +240,20 @@ public class AiAccountConnectionServiceTest {
     }
 
     private AiAccountConnectionService service() {
-        return new AiAccountConnectionService(this.provider, this.preferences.absolutePath(), Duration.ofSeconds(5));
+        OpenAiConnectionSettings settings = new OpenAiConnectionSettings(this.preferences.absolutePath(), Duration.ofSeconds(5));
+        return new AiAccountConnectionService(this.provider, settings);
+    }
+
+    private ApplicationContextRunner connectionContext(Map<String, Object> environmentVariables) {
+        return new ApplicationContextRunner()
+                .withInitializer(context -> {
+                    String sourceName = StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME;
+                    context.getEnvironment().getPropertySources()
+                            .replace(sourceName, new SystemEnvironmentPropertySource(sourceName, environmentVariables));
+                })
+                .withInitializer(new ConfigDataApplicationContextInitializer())
+                .withUserConfiguration(AiAccountConnectionService.class)
+                .withBean(OpenAiAccountConnector.class, () -> this.provider);
     }
 
     private HttpResponse<String> callback(Map<String, String> parameters, String query) {
