@@ -3,10 +3,10 @@ package com.moon.catchup.service.ai;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.moon.catchup.domain.ai.AiAccountConnectionStatus;
 import com.moon.catchup.domain.ai.AiAccountIdentityVo;
 import com.moon.catchup.domain.ai.AiConnectionCredentialsVo;
 import com.moon.catchup.repository.ai.LocalAiConnectionCredentialRepository;
-import com.moon.catchup.service.ai.AiAccountConnectionService.Status;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -308,7 +308,7 @@ public class AiAccountConnectionServiceTest {
         AiAccountIdentityVo identity = this.signIn(localUserId);
         UUID connectionId = identity.getConnectionId();
 
-        assertThat(this.service().getStatus(localUserId, connectionId)).isEqualTo(Status.READY);
+        assertThat(this.service().getStatus(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.READY);
         AiConnectionCredentialsVo saved = this.saved(connectionId);
         assertThat(saved.getAccessToken()).isEqualTo(INITIAL_ACCESS_TOKEN);
         assertThat(saved.getRefreshToken()).isEqualTo(INITIAL_REFRESH_TOKEN);
@@ -369,7 +369,7 @@ public class AiAccountConnectionServiceTest {
         Path pending = this.credentialsDirectory.resolve(connectionId + ".pending");
         Files.createFile(pending, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
         Files.writeString(pending, "accessToken=never-committed");
-        assertThat(this.service().getStatus(localUserId, connectionId)).isEqualTo(Status.READY);
+        assertThat(this.service().getStatus(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.READY);
         assertThat(this.saved(connectionId).getAccessToken()).isEqualTo(INITIAL_ACCESS_TOKEN);
         assertThat(pending).doesNotExist();
     }
@@ -384,7 +384,7 @@ public class AiAccountConnectionServiceTest {
         UUID localUserId = UUID.randomUUID();
         UUID connectionId = this.signIn(localUserId).getConnectionId();
         assertThat(this.saved(connectionId).getScopes()).doesNotContain(DIRECT_SCOPE);
-        assertThat(this.service().refresh(localUserId, connectionId)).isEqualTo(Status.PLAN_USAGE_DISABLED);
+        assertThat(this.service().refresh(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.PLAN_USAGE_DISABLED);
         assertThat(this.exchangeCount.get()).isEqualTo(1);
     }
 
@@ -401,13 +401,13 @@ public class AiAccountConnectionServiceTest {
             await(refreshRelease);
         });
         try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
-            Future<Status> first = executor.submit(() -> this.service().refresh(localUserId, connectionId));
+            Future<AiAccountConnectionStatus> first = executor.submit(() -> this.service().refresh(localUserId, connectionId));
             try {
                 await(refreshEntered);
-                Future<Status> second = executor.submit(() -> this.service().refresh(localUserId, connectionId));
+                Future<AiAccountConnectionStatus> second = executor.submit(() -> this.service().refresh(localUserId, connectionId));
                 refreshRelease.countDown();
-                assertThat(first.get(5, TimeUnit.SECONDS)).isEqualTo(Status.READY);
-                assertThat(second.get(5, TimeUnit.SECONDS)).isEqualTo(Status.READY);
+                assertThat(first.get(5, TimeUnit.SECONDS)).isEqualTo(AiAccountConnectionStatus.READY);
+                assertThat(second.get(5, TimeUnit.SECONDS)).isEqualTo(AiAccountConnectionStatus.READY);
             } finally {
                 refreshRelease.countDown();
             }
@@ -435,7 +435,7 @@ public class AiAccountConnectionServiceTest {
                 .hasMessage("ChatGPT token refresh is temporarily unavailable.");
         assertThat(this.saved(connectionId).getRefreshToken()).isEqualTo(INITIAL_REFRESH_TOKEN);
         this.refreshStatus.set(400);
-        assertThat(this.service().refresh(localUserId, connectionId)).isEqualTo(Status.SIGN_IN_REQUIRED);
+        assertThat(this.service().refresh(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.SIGN_IN_REQUIRED);
         assertThat(this.saved(connectionId).getRefreshToken()).isNull();
         assertThat(this.saved(connectionId).getIdToken()).isNull();
 
@@ -448,7 +448,7 @@ public class AiAccountConnectionServiceTest {
             assertThat(this.callback(parameters, "state=" + parameters.get("state") + "&code=returning").statusCode())
                     .isEqualTo(200);
         });
-        assertThat(this.service().getStatus(localUserId, connectionId)).isEqualTo(Status.READY);
+        assertThat(this.service().getStatus(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.READY);
     }
 
     /** 만료된 자격은 갱신이 필요하며 새 응답에서 회수된 플랜 권한을 다시 활성화하지 않는다. */
@@ -463,8 +463,8 @@ public class AiAccountConnectionServiceTest {
             return null;
         });
         this.refreshResponse.set(this.refreshResponse.get().replace(DIRECT_SCOPE, "openid"));
-        assertThat(this.service().getStatus(localUserId, connectionId)).isEqualTo(Status.REFRESH_REQUIRED);
-        assertThat(this.service().refresh(localUserId, connectionId)).isEqualTo(Status.PLAN_USAGE_DISABLED);
+        assertThat(this.service().getStatus(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.REFRESH_REQUIRED);
+        assertThat(this.service().refresh(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.PLAN_USAGE_DISABLED);
         assertThat(this.saved(connectionId).getScopes()).containsExactly("openid");
         assertThat(this.saved(connectionId).getRefreshToken()).isEqualTo(ROTATED_REFRESH_TOKEN);
     }
@@ -482,20 +482,20 @@ public class AiAccountConnectionServiceTest {
             await(refreshRelease);
         });
         try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
-            Future<Status> refresh = executor.submit(() -> this.service().refresh(localUserId, connectionId));
+            Future<AiAccountConnectionStatus> refresh = executor.submit(() -> this.service().refresh(localUserId, connectionId));
             try {
                 await(refreshEntered);
-                Future<Status> disconnect = executor.submit(() -> this.service().disconnect(localUserId, connectionId));
+                Future<AiAccountConnectionStatus> disconnect = executor.submit(() -> this.service().disconnect(localUserId, connectionId));
                 refreshRelease.countDown();
-                assertThat(refresh.get(5, TimeUnit.SECONDS)).isEqualTo(Status.READY);
-                assertThat(disconnect.get(5, TimeUnit.SECONDS)).isEqualTo(Status.REVOKED);
+                assertThat(refresh.get(5, TimeUnit.SECONDS)).isEqualTo(AiAccountConnectionStatus.READY);
+                assertThat(disconnect.get(5, TimeUnit.SECONDS)).isEqualTo(AiAccountConnectionStatus.REVOKED);
             } finally {
                 refreshRelease.countDown();
             }
         }
         assertThat(this.revokedParameters.get()).containsEntry("token", ROTATED_REFRESH_TOKEN)
                 .containsEntry("client_id", CLIENT_ID).containsEntry("token_type_hint", "refresh_token");
-        assertThat(this.service().refresh(localUserId, connectionId)).isEqualTo(Status.REVOKED);
+        assertThat(this.service().refresh(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.REVOKED);
         assertThat(this.exchangeCount.get()).isEqualTo(2);
         assertThat(Files.readString(this.credentialsDirectory.resolve(connectionId + ".properties")))
                 .doesNotContain(ROTATED_ACCESS_TOKEN, ROTATED_REFRESH_TOKEN, this.returnedToken.get());
@@ -507,9 +507,9 @@ public class AiAccountConnectionServiceTest {
         UUID localUserId = UUID.randomUUID();
         UUID connectionId = this.signIn(localUserId).getConnectionId();
         this.revokeStatus.set(503);
-        assertThat(this.service().disconnect(localUserId, connectionId)).isEqualTo(Status.REVOCATION_UNCONFIRMED);
+        assertThat(this.service().disconnect(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.REVOCATION_UNCONFIRMED);
         assertThat(this.revokeCount.get()).isEqualTo(3);
-        assertThat(this.service().refresh(localUserId, connectionId)).isEqualTo(Status.REVOCATION_UNCONFIRMED);
+        assertThat(this.service().refresh(localUserId, connectionId)).isEqualTo(AiAccountConnectionStatus.REVOCATION_UNCONFIRMED);
         assertThat(this.saved(connectionId).getAccessToken()).isNull();
         assertThat(this.saved(connectionId).getRefreshToken()).isNull();
         assertThat(this.saved(connectionId).getIdToken()).isNull();

@@ -1,5 +1,6 @@
 package com.moon.catchup.service.ai;
 
+import com.moon.catchup.domain.ai.AiAccountConnectionStatus;
 import com.moon.catchup.domain.ai.AiAccountIdentityVo;
 import com.moon.catchup.domain.ai.AiConnectionCredentialsVo;
 import com.moon.catchup.domain.ai.AiConnectionCredentialsVo.State;
@@ -45,11 +46,6 @@ public class AiAccountConnectionService {
     private static final String HOST_ID_KEY = "ext_agent_host_id";
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final long REFRESH_LEEWAY_SECONDS = 30;
-
-    /** 토큰을 노출하지 않고 호출자에게 전달하는 연결 상태다. */
-    public enum Status {
-        READY, REFRESH_REQUIRED, PLAN_USAGE_DISABLED, SIGN_IN_REQUIRED, REVOCATION_UNCONFIRMED, REVOKED
-    }
 
     private final OpenAiAccountConnector openAiAccountConnector;
     private final OpenAiConnectionSettings openAiConnectionSettings;
@@ -116,11 +112,11 @@ public class AiAccountConnectionService {
      *
      * @param localUserId 신뢰할 수 있는 현재 로컬 사용자
      * @param connectionId 조회할 등록
-     * @return 로컬 자격과 플랜 사용 권한으로 판단한 상태
+     * @return 로컬 자격과 플랜 사용 권한으로 판단한 {@link AiAccountConnectionStatus 연결 상태}
      * @throws IllegalStateException 등록 또는 보호 저장소를 사용할 수 없는 경우
      * @throws InterruptedException 호출자가 작업을 중단한 경우
      */
-    public Status getStatus(UUID localUserId, UUID connectionId) throws InterruptedException {
+    public AiAccountConnectionStatus getStatus(UUID localUserId, UUID connectionId) throws InterruptedException {
         return this.aiConnectionCredentialRepository.withLock(connectionId,
                 connection -> getStatus(loadForUser(connection, localUserId)));
     }
@@ -134,11 +130,11 @@ public class AiAccountConnectionService {
      *
      * @param localUserId 신뢰할 수 있는 현재 로컬 사용자
      * @param connectionId 갱신할 등록
-     * @return 갱신 이후 또는 갱신 조건에 해당하지 않는 연결의 현재 상태
+     * @return 갱신 여부를 반영한 현재 {@link AiAccountConnectionStatus 연결 상태}
      * @throws IllegalStateException 등록·보호 저장소를 사용할 수 없거나 갱신에 실패한 경우
      * @throws InterruptedException 호출자가 작업을 중단한 경우
      */
-    public Status refresh(UUID localUserId, UUID connectionId) throws InterruptedException {
+    public AiAccountConnectionStatus refresh(UUID localUserId, UUID connectionId) throws InterruptedException {
         return this.aiConnectionCredentialRepository.withLock(connectionId, connection -> {
             AiConnectionCredentialsVo current = loadForUser(connection, localUserId);
             if (current.getState() != State.ACTIVE || !current.hasDirectScope() || current.getRefreshToken() == null
@@ -164,11 +160,12 @@ public class AiAccountConnectionService {
      *
      * @param localUserId 신뢰할 수 있는 현재 로컬 사용자
      * @param connectionId 해제할 등록
-     * @return 폐기 확인 여부를 포함한 해제 상태
+     * @return 원격 폐기 결과에 따른 {@link AiAccountConnectionStatus#REVOKED} 또는
+     *         {@link AiAccountConnectionStatus#REVOCATION_UNCONFIRMED}
      * @throws IllegalStateException 등록 또는 보호 저장소를 사용할 수 없는 경우
      * @throws InterruptedException 호출자가 작업을 중단한 경우
      */
-    public Status disconnect(UUID localUserId, UUID connectionId) throws InterruptedException {
+    public AiAccountConnectionStatus disconnect(UUID localUserId, UUID connectionId) throws InterruptedException {
         return this.aiConnectionCredentialRepository.withLock(connectionId, connection -> {
             AiConnectionCredentialsVo current = loadForUser(connection, localUserId);
             if (current.getState() == State.REVOKED || current.getState() == State.REVOCATION_UNCONFIRMED) {
@@ -177,9 +174,9 @@ public class AiAccountConnectionService {
             connection.save(AiConnectionCredentialsVo.withoutTokens(current.getIdentity(), State.REVOCATION_UNCONFIRMED));
             if (current.getRefreshToken() != null && this.openAiAccountConnector.revoke(current)) {
                 connection.save(AiConnectionCredentialsVo.withoutTokens(current.getIdentity(), State.REVOKED));
-                return Status.REVOKED;
+                return AiAccountConnectionStatus.REVOKED;
             }
-            return Status.REVOCATION_UNCONFIRMED;
+            return AiAccountConnectionStatus.REVOCATION_UNCONFIRMED;
         });
     }
 
@@ -188,20 +185,21 @@ public class AiAccountConnectionService {
                 .orElseThrow(() -> new IllegalStateException("ChatGPT connection is unavailable."));
     }
 
-    private static Status getStatus(AiConnectionCredentialsVo credentials) {
+    private static AiAccountConnectionStatus getStatus(AiConnectionCredentialsVo credentials) {
         return switch (credentials.getState()) {
             case ACTIVE -> {
                 if (!credentials.hasDirectScope()) {
-                    yield Status.PLAN_USAGE_DISABLED;
+                    yield AiAccountConnectionStatus.PLAN_USAGE_DISABLED;
                 }
                 if (credentials.getExpiresAt().isAfter(Instant.now())) {
-                    yield Status.READY;
+                    yield AiAccountConnectionStatus.READY;
                 }
-                yield credentials.getRefreshToken() == null ? Status.SIGN_IN_REQUIRED : Status.REFRESH_REQUIRED;
+                yield credentials.getRefreshToken() == null
+                        ? AiAccountConnectionStatus.SIGN_IN_REQUIRED : AiAccountConnectionStatus.REFRESH_REQUIRED;
             }
-            case SIGN_IN_REQUIRED -> Status.SIGN_IN_REQUIRED;
-            case REVOCATION_UNCONFIRMED -> Status.REVOCATION_UNCONFIRMED;
-            case REVOKED -> Status.REVOKED;
+            case SIGN_IN_REQUIRED -> AiAccountConnectionStatus.SIGN_IN_REQUIRED;
+            case REVOCATION_UNCONFIRMED -> AiAccountConnectionStatus.REVOCATION_UNCONFIRMED;
+            case REVOKED -> AiAccountConnectionStatus.REVOKED;
         };
     }
 
