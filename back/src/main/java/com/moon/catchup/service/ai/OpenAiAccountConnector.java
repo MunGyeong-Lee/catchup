@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
+import org.springframework.stereotype.Component;
 import org.springframework.web.util.UriComponentsBuilder;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -42,7 +43,8 @@ import tools.jackson.databind.json.JsonMapper;
  * <a href="https://developers.openai.com/siwc/token-sharing-open-source/sign-in">OpenAI의 로컬 앱 사양</a>과
  * 프로덕션 OIDC 메타데이터에 따른다.
  */
-final class OpenAiAccountConnector {
+@Component
+public final class OpenAiAccountConnector {
     protected static final String LOOPBACK_HOST = "127.0.0.1";
     protected static final String CALLBACK_PATH = "/auth/callback";
     protected static final String ISSUER = "https://auth.openai.com";

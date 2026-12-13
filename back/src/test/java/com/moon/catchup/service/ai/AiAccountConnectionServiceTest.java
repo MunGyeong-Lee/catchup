@@ -183,7 +183,7 @@ public class AiAccountConnectionServiceTest {
     @Test
     public void expiresAndClosesListener() {
         AtomicReference<Map<String, String>> authorization = new AtomicReference<>();
-        AiAccountConnectionService expiring = new AiAccountConnectionService(this.provider, this.preferences, Duration.ofMillis(50));
+        AiAccountConnectionService expiring = new AiAccountConnectionService(this.provider, this.preferences.absolutePath(), Duration.ofMillis(50));
         assertThatThrownBy(() -> expiring.signIn(UUID.randomUUID(), uri -> authorization.set(parseForm(uri.getRawQuery()))))
                 .hasMessage("ChatGPT sign-in expired.");
         assertThatThrownBy(() -> this.callback(authorization.get(), "state=" + authorization.get().get("state")))
@@ -216,7 +216,7 @@ public class AiAccountConnectionServiceTest {
     }
 
     private AiAccountConnectionService service() {
-        return new AiAccountConnectionService(this.provider, this.preferences, Duration.ofSeconds(5));
+        return new AiAccountConnectionService(this.provider, this.preferences.absolutePath(), Duration.ofSeconds(5));
     }
 
     private HttpResponse<String> callback(Map<String, String> parameters, String query) {
