@@ -1,0 +1,17 @@
+.generation-drafts {
+  list-style: none;
+  padding: 0;
+}
+
+.generation-drafts li {
+  margin-block-start: .5rem;
+  padding: .75rem;
+  border: 1px solid #e2e2e2;
+  border-radius: .4rem;
+}
+
+.generation-drafts p {
+  margin: .25rem 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
