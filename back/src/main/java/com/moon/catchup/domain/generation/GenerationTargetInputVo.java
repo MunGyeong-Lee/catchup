@@ -1,0 +1,63 @@
+package com.moon.catchup.domain.generation;
+
+import java.util.List;
+
+import lombok.Getter;
+
+/** 생성 대상의 현재 본문, 선택 소스와 작성 설정을 담는다. */
+@Getter
+public final class GenerationTargetInputVo {
+    private final GenerationContextVo current;
+    private final List<GenerationSourceInputVo> materialList;
+    private final String directMaterial;
+    private final GenerationSourceInputVo writingStyle;
+    private final String directWritingStyle;
+    private final String example;
+    private final String pageGuidelines;
+    private final String paragraphGuidelines;
+
+    /**
+     * 대상 문맥과 해당 위치에 적용할 불변 작성 입력을 초기화한다.
+     * @param current 대상의 현재 본문과 위치
+     * @param materialList 선택한 소재 소스
+     * @param directMaterial 직접 입력한 소재
+     * @param writingStyle 선택한 문체 소스
+     * @param directWritingStyle 직접 입력한 문체
+     * @param example 그리드 블록 예시
+     * @param pageGuidelines 자기소개서 문항 지침
+     * @param paragraphGuidelines 자기소개서 문단 지침
+     */
+    private GenerationTargetInputVo(GenerationContextVo current, List<GenerationSourceInputVo> materialList,
+                                    String directMaterial, GenerationSourceInputVo writingStyle,
+                                    String directWritingStyle, String example, String pageGuidelines,
+                                    String paragraphGuidelines) {
+        this.current = current;
+        this.materialList = List.copyOf(materialList);
+        this.directMaterial = directMaterial;
+        this.writingStyle = writingStyle;
+        this.directWritingStyle = directWritingStyle;
+        this.example = example;
+        this.pageGuidelines = pageGuidelines;
+        this.paragraphGuidelines = paragraphGuidelines;
+    }
+
+    /**
+     * 검증된 소스와 저장된 작성 설정으로 대상 입력을 만든다.
+     * @param current 대상의 현재 본문과 위치
+     * @param materialList 선택 순서를 보존한 소재 소스
+     * @param directMaterial 직접 입력한 소재
+     * @param writingStyle 선택한 문체 소스
+     * @param directWritingStyle 직접 입력한 문체
+     * @param example 그리드 블록 예시
+     * @param pageGuidelines 자기소개서 문항 지침
+     * @param paragraphGuidelines 자기소개서 문단 지침
+     * @return 대상별 작성 입력
+     */
+    public static GenerationTargetInputVo of(GenerationContextVo current, List<GenerationSourceInputVo> materialList,
+                                             String directMaterial, GenerationSourceInputVo writingStyle,
+                                             String directWritingStyle, String example, String pageGuidelines,
+                                             String paragraphGuidelines) {
+        return new GenerationTargetInputVo(current, materialList, directMaterial, writingStyle, directWritingStyle,
+                example, pageGuidelines, paragraphGuidelines);
+    }
+}

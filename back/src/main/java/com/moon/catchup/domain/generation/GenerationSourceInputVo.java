@@ -1,0 +1,58 @@
+package com.moon.catchup.domain.generation;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import com.moon.catchup.domain.source.SourceEntity;
+import com.moon.catchup.domain.source.SourceType;
+import lombok.Getter;
+
+/** 선택한 소스의 식별자, 유형, 이름과 현재 상세 값을 보관한다. */
+@Getter
+public final class GenerationSourceInputVo {
+    private final long sourceId;
+    private final SourceType sourceType;
+    private final String name;
+    private final Map<String, Object> details;
+
+    /**
+     * 선택한 소스의 메타데이터와 JSONB 상세 값을 복사한다.
+     * @param source 현재 저장된 소스
+     */
+    private GenerationSourceInputVo(SourceEntity source) {
+        this.sourceId = source.getId();
+        this.sourceType = source.getType();
+        this.name = source.getName();
+        Map<String, Object> copiedDetails = new LinkedHashMap<>();
+        source.getDetails().forEach((key, value) -> copiedDetails.put(key, copyJsonValue(value)));
+        this.details = Collections.unmodifiableMap(copiedDetails);
+    }
+
+    /**
+     * 조회한 소스의 상세 값을 엔티티와 독립적으로 복사한다.
+     * @param source 검증한 소스
+     * @return 불변 소스 입력
+     */
+    public static GenerationSourceInputVo from(SourceEntity source) {
+        return new GenerationSourceInputVo(source);
+    }
+
+    /**
+     * JSONB의 중첩 객체와 배열까지 불변으로 복사한다.
+     * @param value 저장된 JSON 값
+     * @return 원래 구조를 유지한 불변 값
+     */
+    private static Object copyJsonValue(Object value) {
+        if (value instanceof Map<?, ?> fields) {
+            Map<Object, Object> copiedFields = new LinkedHashMap<>();
+            fields.forEach((key, field) -> copiedFields.put(key, copyJsonValue(field)));
+            return Collections.unmodifiableMap(copiedFields);
+        }
+        if (value instanceof List<?> items) {
+            return items.stream().map(GenerationSourceInputVo::copyJsonValue).toList();
+        }
+        return value;
+    }
+}
