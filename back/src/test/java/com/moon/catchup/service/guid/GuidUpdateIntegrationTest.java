@@ -2,12 +2,17 @@ package com.moon.catchup.service.guid;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.groups.Tuple.tuple;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.controller.guid.dto.GuidUpdateRequest;
+import com.moon.catchup.domain.guid.GuidBodyVo;
 import com.moon.catchup.domain.guid.GuidEntity;
 import com.moon.catchup.repository.guid.GuidRepository;
 import jakarta.persistence.EntityManager;
@@ -15,9 +20,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -55,6 +63,117 @@ public class GuidUpdateIntegrationTest {
     @Autowired private EntityManager entityManager;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private JsonMapper jsonMapper;
+    @Autowired private PlatformTransactionManager transactionManager;
+
+    /** 기존 DRAFT에 본문을 추가하고 같은 블록 ID가 다른 페이지에서 독립적으로 저장되는지 검증한다. */
+    @Test
+    public void restoresGridBodiesAndPreservesSettingsAndReferences() {
+        long materialId = this.insertSource("EXPERIENCE");
+        long styleId = this.insertSource("WRITING_STYLE");
+        String storedContent = """
+                {"templateStructure":%s,"pages":[
+                  {"pageNumber":1,"blocks":[{"blockId":7,"materials":{"sourceIds":[%d]},
+                    "writingStyle":{"sourceId":%d}},{"blockId":3}]},
+                  {"pageNumber":2,"blocks":[{"blockId":7}]}
+                ]}
+                """.formatted(GRID_STRUCTURE.replace("\"id\":9", "\"id\":7"), materialId, styleId);
+        long guidId = this.insertGuide("RESUME", storedContent);
+
+        assertThat(this.guidService.getBodyList(guidId)).isEmpty();
+        this.guidService.updateBody(guidId, GuidBodyVo.of(1, 7, "첫 초안"));
+        this.guidService.updateBody(guidId, GuidBodyVo.of(2, 7, ""));
+        this.guidService.updateBody(guidId, GuidBodyVo.of(1, 7, "  편집한 첫째 줄\n둘째 줄  "));
+
+        JsonNode before = this.jsonMapper.readTree(storedContent);
+        JsonNode afterBodyWrite = this.jsonMapper.valueToTree(this.reload(guidId).getContent());
+        assertThat(afterBodyWrite.path("templateStructure")).isEqualTo(before.path("templateStructure"));
+        assertThat(afterBodyWrite.path("pages")).isEqualTo(before.path("pages"));
+
+        this.update(guidId, """
+                {"guid_type":"RESUME","title":"기존 제목","pages":[
+                  {"page_number":1,"blocks":[{"block_id":7,"materials":{"source_ids":[%d]},
+                    "writing_style":{"source_id":%d},"example":"새 예시"},{"block_id":3}]},
+                  {"page_number":2,"blocks":[{"block_id":7}]}
+                ]}
+                """.formatted(materialId, styleId));
+
+        JsonNode afterSettingsWrite = this.jsonMapper.valueToTree(this.reload(guidId).getContent());
+        assertThat(afterSettingsWrite.path("bodies")).isEqualTo(afterBodyWrite.path("bodies"));
+        assertThat(afterSettingsWrite.path("templateStructure")).isEqualTo(before.path("templateStructure"));
+        assertThat(afterSettingsWrite.at("/pages/0/blocks/0/materials/sourceIds/0").asLong()).isEqualTo(materialId);
+        assertThat(afterSettingsWrite.at("/pages/0/blocks/0/writingStyle/sourceId").asLong()).isEqualTo(styleId);
+        assertThat(afterSettingsWrite.at("/pages/0/blocks/0/example").asString()).isEqualTo("새 예시");
+        assertThat(this.guidService.getBodyList(guidId))
+                .extracting(GuidBodyVo::getPageNumber, GuidBodyVo::getTargetId, GuidBodyVo::getText)
+                .containsExactly(tuple(1, 7, "  편집한 첫째 줄\n둘째 줄  "),
+                        tuple(2, 7, ""));
+    }
+
+    /** 본문이 없는 자기소개서에 문단 본문을 저장하고 같은 본문을 저장하면 수정 시각을 유지한다. */
+    @Test
+    public void restoresParagraphBodyAndPreservesTimestampForUnchangedWrite() {
+        long guidId = this.insertGuide("COVER_LETTER", COVER_CONTENT);
+        GuidBodyVo body = GuidBodyVo.of(1, 3, "저장할 문단");
+
+        assertThat(this.guidService.getBodyList(guidId)).isEmpty();
+        this.guidService.updateBody(guidId, body);
+        Instant updatedAt = this.reload(guidId).getUpdatedAt();
+        assertThat(updatedAt).isAfter(PREVIOUS_UPDATE);
+        this.guidService.updateBody(guidId, body);
+        assertThat(this.reload(guidId).getUpdatedAt()).isEqualTo(updatedAt);
+
+        this.update(guidId, COVER_UPDATE);
+        this.reload(guidId);
+
+        assertThat(this.guidService.getBodyList(guidId))
+                .extracting(GuidBodyVo::getPageNumber, GuidBodyVo::getTargetId, GuidBodyVo::getText)
+                .containsExactly(tuple(1, 3, "저장할 문단"));
+    }
+
+    /** 없는 페이지·문단과 null 본문을 거부하고 기존 본문을 보존한다. */
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void rejectsInvalidBodyUpdatesWithoutChangingStoredBody() {
+        long guidId = this.insertGuide("COVER_LETTER", COVER_CONTENT);
+        try {
+            this.guidService.updateBody(guidId, GuidBodyVo.of(1, 3, "기존 본문"));
+            for (GuidBodyVo body : List.of(GuidBodyVo.of(2, 3, "없는 페이지"),
+                    GuidBodyVo.of(1, 4, "없는 문단"), GuidBodyVo.of(1, 3, null))) {
+                assertThatThrownBy(() -> this.guidService.updateBody(guidId, body))
+                        .isInstanceOfSatisfying(ApiException.class,
+                                exception -> assertThat(exception.getCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));
+            }
+            assertThat(this.guidService.getBodyList(guidId))
+                    .extracting(GuidBodyVo::getText)
+                    .containsExactly("기존 본문");
+        } finally {
+            this.jdbcTemplate.update("DELETE FROM guids WHERE guid_id = ?", guidId);
+        }
+    }
+
+    /** 작성 설정을 읽은 뒤 다른 트랜잭션이 본문을 저장하면 이전 JSONB의 쓰기를 거부한다. */
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void preservesCommittedBodyWhenStaleSettingsWriteConflicts() {
+        long guidId = this.insertGuide("COVER_LETTER", COVER_CONTENT);
+        try {
+            TransactionTemplate settingsTransaction = new TransactionTemplate(this.transactionManager);
+            assertThatThrownBy(() -> settingsTransaction.executeWithoutResult(status -> {
+                assertThat(this.guidService.getBodyList(guidId)).isEmpty();
+                CompletableFuture.runAsync(() -> this.guidService.updateBody(guidId, GuidBodyVo.of(1, 3, "먼저 확정된 본문")))
+                        .orTimeout(10, TimeUnit.SECONDS)
+                        .join();
+                this.update(guidId, COVER_UPDATE);
+            })).isInstanceOf(OptimisticLockingFailureException.class);
+
+            assertThat(this.guidService.get(guidId).getTitle()).isEqualTo("기존 제목");
+            assertThat(this.guidService.getBodyList(guidId))
+                    .extracting(GuidBodyVo::getText)
+                    .containsExactly("먼저 확정된 본문");
+        } finally {
+            this.jdbcTemplate.update("DELETE FROM guids WHERE guid_id = ?", guidId);
+        }
+    }
 
     /** 원본 블록이 바뀌어도 복사본의 블록 순서와 기존 JSONB 필드를 보존한다. */
     @Test

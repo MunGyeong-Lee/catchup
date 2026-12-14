@@ -17,8 +17,11 @@ import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.Generated;
 import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.OptimisticLockType;
+import org.hibernate.annotations.OptimisticLocking;
 import org.hibernate.type.SqlTypes;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
@@ -26,10 +29,13 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * 가이드의 공통 정보와 작성 구조를 DB에 매핑한다.
  *
- * <p>원본 템플릿을 삭제한 뒤에도 작성 구조를 복원할 수 있도록 템플릿 구조 복사본과 작성 설정을 보관한다.
+ * <p>템플릿 구조 복사본, 작성 설정과 대상별 본문을 JSONB에 보관한다. JPA는 변경 시 읽었던 행의
+ * 값을 비교하여 같은 JSONB의 작성 설정과 본문을 동시에 수정한 요청 간의 덮어쓰기를 방지한다.
  */
 @Entity
 @Table(name = "guids")
+@DynamicUpdate
+@OptimisticLocking(type = OptimisticLockType.ALL)
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class GuidEntity extends BaseEntity {
