@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import ListPagination from './ListPagination.jsx'
+import { PageState } from './UiFeedback.jsx'
 import { formatSourceCreatedAt } from './sourceDates.js'
 import { templateDocumentTypes } from './templateDraft.js'
 
@@ -17,17 +18,6 @@ async function fetchTemplatePage(pageNumber, signal) {
     throw new Error('Invalid template page response')
   }
   return page
-}
-
-function TemplateMetadata({ template, timeZone }) {
-  return (
-    <>
-      <span className="career-card-type">{templateDocumentTypes[template.document_type]}</span>
-      <time className="career-card-meta" dateTime={template.created_at}>
-        {formatSourceCreatedAt(template.created_at, timeZone)}
-      </time>
-    </>
-  )
 }
 
 export default function TemplateList({ timeZone, onOpenTemplate, onRequestDelete, revision }) {
@@ -58,19 +48,18 @@ export default function TemplateList({ timeZone, onOpenTemplate, onRequestDelete
   }, [pageNumber, retry, revision])
 
   const listError = failed && (
-    <div className="career-empty">
-      <p role="alert">템플릿을 불러오지 못했어요.</p>
+    <PageState kind="error" title="템플릿을 불러오지 못했어요.">
       <button type="button" onClick={() => {
         setFailed(false)
         setRetry(previous => previous + 1)
       }}>목록 다시 불러오기</button>
-    </div>
+    </PageState>
   )
 
-  if (!page) return listError || <p role="status">템플릿을 불러오는 중이에요.</p>
+  if (!page) return listError || <PageState kind="loading" title="템플릿을 불러오는 중이에요." />
 
   if (page.items.length === 0) {
-    return <div className="career-empty"><h2>등록된 템플릿이 없어요.</h2></div>
+    return <PageState title="등록된 템플릿이 없어요." />
   }
 
   return (
@@ -80,18 +69,23 @@ export default function TemplateList({ timeZone, onOpenTemplate, onRequestDelete
         {page.items.map(template => (
           <li key={template.template_id}>
             <article className="career-card">
+              <span className="career-card-type">{templateDocumentTypes[template.document_type]}</span>
               <h2>
                 <button className="career-card-detail" type="button"
                   onClick={event => onOpenTemplate(template.template_id, event.currentTarget)}>{template.title}</button>
               </h2>
-              <TemplateMetadata template={template} timeZone={timeZone} />
-              <div className="career-card-actions">
-                <button type="button" aria-label={`${template.title} 삭제`} aria-haspopup="dialog" title="삭제"
-                  onClick={event => onRequestDelete(template.template_id, template.title, event.currentTarget)}>
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" />
-                  </svg>
-                </button>
+              <div className="career-card-footer">
+                <time className="career-card-meta" dateTime={template.created_at}>
+                  {formatSourceCreatedAt(template.created_at, timeZone)}
+                </time>
+                <div className="career-card-actions">
+                  <button type="button" data-action="delete" aria-label={`${template.title} 삭제`} aria-haspopup="dialog" title="삭제"
+                    onClick={event => onRequestDelete(template.template_id, template.title, event.currentTarget)}>
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" />
+                    </svg>
+                  </button>
+                </div>
               </div>
             </article>
           </li>

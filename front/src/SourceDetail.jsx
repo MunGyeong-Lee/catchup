@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
+import { PageState } from './UiFeedback.jsx'
 import { SourceAttachmentList } from './SourceAttachments.jsx'
 import { formatSourceCreatedAt, formatSourceDate, formatSourceMonth } from './sourceDates.js'
 import { sourceTypeLabels } from './sourceTypeLabels.js'
@@ -18,7 +19,7 @@ function SourceDetailValue({ field, value }) {
   return value
 }
 
-export default function SourceDetail({ sourceId, sourceTypes, onList }) {
+export default function SourceDetail({ sourceId, sourceTypes, onList, embedded = false }) {
   const [result, setResult] = useState(null)
   const [retry, setRetry] = useState(0)
   const backButton = useRef(null)
@@ -52,25 +53,28 @@ export default function SourceDetail({ sourceId, sourceTypes, onList }) {
 
   const source = result?.source
   const fieldList = sourceTypes[source?.sourceType]?.fields ?? []
+  const DetailContainer = embedded ? 'section' : 'main'
 
   return (
-    <div className="career-library career-editor">
-      <CareerLibraryHeader />
-      <main className="registration">
-        <header>
-          <button ref={backButton} type="button" className="career-editor-back" onClick={onList}>← 소스 목록</button>
+    <div className={embedded ? 'career-editor career-detail-embedded' : 'career-library career-editor'}>
+      {!embedded && <CareerLibraryHeader />}
+      <DetailContainer className="registration">
+        <header className="editor-heading">
+          <button ref={backButton} type="button" className="career-editor-back" onClick={onList}>
+            {embedded ? '닫기' : '← 소스 목록'}
+          </button>
+          {source && <span className="career-card-type">{sourceTypeLabels[source.sourceType]}</span>}
           <h1>{source?.name ?? '소스 상세'}</h1>
         </header>
-        {!result && <p role="status">소스를 불러오는 중이에요.</p>}
-        {result?.missing && <p role="status">소스를 찾을 수 없어요.</p>}
+        {!result && <PageState kind="loading" title="소스를 불러오는 중이에요." />}
+        {result?.missing && <PageState title="소스를 찾을 수 없어요." />}
         {result?.failed && (
-          <>
-            <p role="alert">소스를 불러오지 못했어요.</p>
+          <PageState kind="error" title="소스를 불러오지 못했어요.">
             <button type="button" onClick={() => { setResult(null); setRetry(value => value + 1) }}>다시 시도</button>
-          </>
+          </PageState>
         )}
         {source && (
-          <>
+          <div className="ui-panel career-detail-panel">
             <dl className="career-detail-fields">
               <div><dt>소스 유형</dt><dd>{sourceTypeLabels[source.sourceType]}</dd></div>
               <div><dt>등록 시각</dt><dd><time dateTime={source.createdAt}>
@@ -83,7 +87,7 @@ export default function SourceDetail({ sourceId, sourceTypes, onList }) {
                 const value = source[field.name === 'name' ? 'certificateName' : field.name]
                 if (value == null || value === '') return null
                 return (
-                  <div key={field.name}>
+                  <div key={field.name} className={field.type === 'textarea' ? 'career-editor-wide' : undefined}>
                     <dt>{field.label}</dt>
                     <dd><SourceDetailValue field={field} value={value} /></dd>
                   </div>
@@ -94,9 +98,9 @@ export default function SourceDetail({ sourceId, sourceTypes, onList }) {
               <h2 id="source-detail-attachments">첨부 파일</h2>
               <SourceAttachmentList sourceId={sourceId} files={source.attachments} />
             </section>
-          </>
+          </div>
         )}
-      </main>
+      </DetailContainer>
     </div>
   )
 }

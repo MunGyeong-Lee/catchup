@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import AiConnectionPanel from './AiConnectionPanel.jsx'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
+import { PageState, SectionMessage } from './UiFeedback.jsx'
 import ListPagination from './ListPagination.jsx'
 import SourceDetail from './SourceDetail.jsx'
 import {
@@ -72,7 +73,7 @@ function SourcePreview({ source, sourceTypes, onClose }) {
   return (
     <dialog ref={dialog} className="guid-source-preview" aria-label={`${source.name} 소스 상세`}
       onCancel={event => { event.preventDefault(); onClose() }}>
-      <SourceDetail sourceId={source.sourceId} sourceTypes={sourceTypes} onList={onClose} />
+      <SourceDetail sourceId={source.sourceId} sourceTypes={sourceTypes} onList={onClose} embedded />
     </dialog>
   )
 }
@@ -96,7 +97,7 @@ function SourcePicker({ mode, sourceTypes, selected, onSelect }) {
             return (
               <li key={`${source.sourceId}:${index}`}>
                 <span>{name}</span>
-                <button type="button" onClick={() => onSelect(source)} aria-label={`선택한 ${name} 해제`}>×</button>
+                <button className="button-muted" type="button" onClick={() => onSelect(source)} aria-label={`선택한 ${name} 해제`}>×</button>
               </li>
             )
           })}
@@ -112,7 +113,9 @@ function SourcePicker({ mode, sourceTypes, selected, onSelect }) {
       )}
       {!result && <p role="status">소스를 불러오는 중이에요.</p>}
       {result?.error && (
-        <p role="alert">소스를 불러오지 못했어요. <button type="button" onClick={retry}>다시 시도</button></p>
+        <SectionMessage kind="danger">
+          <div><p>소스를 불러오지 못했어요.</p><button type="button" onClick={retry}>다시 시도</button></div>
+        </SectionMessage>
       )}
       {page && (
         page.items.length === 0 ? <p>선택할 소스가 없어요.</p> : (
@@ -360,13 +363,14 @@ function GuideDraft({
   }
 
   const draft = (
-    <form className="guid-draft" onSubmit={submitGuide}>
+    <form className="guid-draft ui-panel" onSubmit={submitGuide}>
       <fieldset className="guid-draft-fields" disabled={submitting || guidId !== null}>
         <label className="guid-field guid-title">가이드 제목
           <input required value={title} onChange={event => setTitle(event.target.value)} />
         </label>
         <div className="guid-workspace">
           <section className="guid-preview" aria-label="템플릿 미리 보기">
+            <h2>템플릿 미리 보기</h2>
             <TemplatePreview page={page} paragraphMode={paragraphMode}
               activeId={paragraphMode ? activeId : blockId} onSelect={setActiveId} />
             {template.pages.length > 1 && (
@@ -399,26 +403,30 @@ function GuideDraft({
         </div>
       </fieldset>
       {error && (
-        <div role="alert" className="guid-error">
-          <p>{error}</p>
-          {Object.values(fieldErrors).length > 0 &&
-            <ul>{[...new Set(Object.values(fieldErrors))].map(message => <li key={message}>{message}</li>)}</ul>}
-        </div>
+        <SectionMessage kind="danger">
+          <div>
+            <p>{error}</p>
+            {Object.values(fieldErrors).length > 0 &&
+              <ul>{[...new Set(Object.values(fieldErrors))].map(message => <li key={message}>{message}</li>)}</ul>}
+          </div>
+        </SectionMessage>
       )}
-      {guidId !== null && <p role="status" className="guid-success">가이드를 저장했어요. 가이드 ID {guidId}</p>}
+      {guidId !== null && <SectionMessage kind="success">가이드를 저장했어요. 가이드 ID {guidId}</SectionMessage>}
       {updateSaved && !dirty && !refreshFailed && !submitting &&
-        <p role="status" className="guid-success">가이드를 저장했어요.</p>}
+        <SectionMessage kind="success">가이드를 저장했어요.</SectionMessage>}
       {refreshFailed && (
-        <div role="alert" className="guid-error">
-          <p>가이드는 저장했지만 저장 결과를 다시 불러오지 못했어요.</p>
-          {!dirty && <button type="button" disabled={submitting} onClick={retryRefresh}>다시 불러오기</button>}
-        </div>
+        <SectionMessage kind="danger">
+          <div>
+            <p>가이드는 저장했지만 저장 결과를 다시 불러오지 못했어요.</p>
+            {!dirty && <button type="button" disabled={submitting} onClick={retryRefresh}>다시 불러오기</button>}
+          </div>
+        </SectionMessage>
       )}
       <div className="guid-actions">
-        {editing && <button type="button" disabled={submitting}
+        {editing && <button className="button-danger-text" type="button" disabled={submitting}
           onClick={() => onRequestDelete(documentId, template.title)}>가이드 삭제</button>}
         {guidId !== null && <button type="button" onClick={() => onOpenGuide(guidId)}>저장한 가이드 열기</button>}
-        <button className="guid-save" type="submit" disabled={submitting || guidId !== null || (editing && !dirty)}>
+        <button className="button-large" type="submit" disabled={submitting || guidId !== null || (editing && !dirty)}>
           {submitting ? '저장 중…' : '가이드 저장'}
         </button>
       </div>
@@ -448,12 +456,12 @@ function DiscardGuideDialog({ onKeepEditing, onDiscard }) {
   }, [])
 
   return (
-    <dialog ref={dialog} className="guid-discard-dialog" aria-labelledby="guid-discard-title"
+    <dialog ref={dialog} className="confirmation-dialog" aria-labelledby="guid-discard-title"
       onCancel={event => { event.preventDefault(); onKeepEditing() }}>
       <h2 id="guid-discard-title">저장하지 않은 변경사항이 있어요.</h2>
-      <div className="guid-actions">
-        <button type="button" onClick={onKeepEditing}>계속 수정</button>
-        <button type="button" onClick={onDiscard}>저장하지 않고 나가기</button>
+      <div className="confirmation-actions">
+        <button className="button-primary" type="button" onClick={onKeepEditing}>계속 수정</button>
+        <button className="button-danger" type="button" onClick={onDiscard}>저장하지 않고 나가기</button>
       </div>
     </dialog>
   )
@@ -461,14 +469,14 @@ function DiscardGuideDialog({ onKeepEditing, onDiscard }) {
 
 function GuideOpen({ disabled, onOpenGuide }) {
   return (
-    <form className="guid-open" onSubmit={event => {
+    <form className="guid-open ui-panel" onSubmit={event => {
       event.preventDefault()
       if (!disabled) onOpenGuide(new FormData(event.currentTarget).get('guideId'))
     }}>
       <label className="guid-field">저장된 가이드 ID
         <input name="guideId" inputMode="numeric" pattern="[1-9][0-9]{0,18}" required disabled={disabled} />
       </label>
-      <button type="submit" disabled={disabled}>가이드 열기</button>
+      <button type="submit" className="button-outline" disabled={disabled}>가이드 열기</button>
     </form>
   )
 }
@@ -481,7 +489,7 @@ function GuideScreen({ title, closeLabel, onBack, busy, showAiConnection, childr
     <div className="career-library career-editor guid-editor">
       <CareerLibraryHeader />
       <main className="guid-main">
-        <header className="guid-header">
+        <header className="editor-heading">
           <button ref={backButton} type="button" className="career-editor-back" disabled={busy} onClick={onBack}>
             ← {closeLabel}
           </button>
@@ -504,10 +512,12 @@ function SavedGuide({ guideId, onBack, sourceTypes, onOpenGuide, onRequestDelete
 
   return (
     <GuideScreen title="저장된 가이드" closeLabel="가이드 상세 닫기" onBack={onBack}>
-      {!result && <p role="status">가이드를 불러오는 중이에요.</p>}
-      {result?.data === null && <p role="alert">가이드를 찾을 수 없어요.</p>}
+      {!result && <PageState kind="loading" title="가이드를 불러오는 중이에요." />}
+      {result?.data === null && <PageState kind="error" title="가이드를 찾을 수 없어요." />}
       {result?.error && (
-        <p role="alert">가이드를 불러오지 못했어요. <button type="button" onClick={retry}>다시 시도</button></p>
+        <PageState kind="error" title="가이드를 불러오지 못했어요.">
+          <button type="button" onClick={retry}>다시 시도</button>
+        </PageState>
       )}
     </GuideScreen>
   )
@@ -524,9 +534,13 @@ function NewGuide({ onBack, sourceTypes, onOpenGuide }) {
   const detailTemplate = detail?.data?.documentType === documentType ? detail.data : null
 
   return (
-    <GuideScreen title="가이드 만들기" closeLabel="가이드 작성 닫기" onBack={onBack} busy={submitting} showAiConnection>
-      <GuideOpen disabled={submitting} onOpenGuide={onOpenGuide} />
-      <fieldset className="guid-template-fields" disabled={submitting || saved}>
+    <GuideScreen title="가이드 만들기" closeLabel="가이드 작성 닫기" onBack={onBack} busy={submitting}>
+      <div className="guid-tools">
+        <AiConnectionPanel />
+        <GuideOpen disabled={submitting} onOpenGuide={onOpenGuide} />
+      </div>
+      <fieldset className="guid-template-fields ui-panel" disabled={submitting || saved}>
+        <h2>템플릿 선택</h2>
         <label className="guid-field">가이드 유형
           <select value={documentType} onChange={event => { setDocumentType(event.target.value); setTemplateId(null) }}>
             {Object.entries(templateDocumentTypes).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
@@ -542,14 +556,18 @@ function NewGuide({ onBack, sourceTypes, onOpenGuide }) {
           </select>
         </label>
       </fieldset>
-      {!templates && <p role="status">템플릿 목록을 불러오는 중이에요.</p>}
+      {!templates && <SectionMessage>템플릿 목록을 불러오는 중이에요.</SectionMessage>}
       {templates?.error && (
-        <p role="alert">템플릿 목록을 불러오지 못했어요. <button type="button" onClick={retryTemplates}>다시 시도</button></p>
+        <SectionMessage kind="danger">
+          <div><p>템플릿 목록을 불러오지 못했어요.</p><button type="button" onClick={retryTemplates}>다시 시도</button></div>
+        </SectionMessage>
       )}
       {templates?.data && !availableTemplates.length && <p>이 유형의 템플릿이 없어요.</p>}
-      {templateId !== null && !detail && <p role="status">템플릿을 불러오는 중이에요.</p>}
-      {detail?.error && <p role="alert">{detail.error} <button type="button" onClick={retryDetail}>다시 시도</button></p>}
-      {detail?.data && !detailTemplate && <p role="alert">가이드 유형과 템플릿의 유형이 달라요.</p>}
+      {templateId !== null && !detail && <SectionMessage>템플릿을 불러오는 중이에요.</SectionMessage>}
+      {detail?.error && <SectionMessage kind="danger">
+        <div><p>{detail.error}</p><button type="button" onClick={retryDetail}>다시 시도</button></div>
+      </SectionMessage>}
+      {detail?.data && !detailTemplate && <SectionMessage kind="danger">가이드 유형과 템플릿의 유형이 달라요.</SectionMessage>}
       {detailTemplate && (
         <GuideDraft key={templateId} templateId={templateId} template={detailTemplate} sourceTypes={sourceTypes}
           onBusy={setSubmitting} onSaved={setSaved} onOpenGuide={onOpenGuide} />

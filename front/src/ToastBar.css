@@ -10,31 +10,28 @@
 }
 
 .toast-bar {
-  --toast-accent: #555;
-  --toast-surface: #fafafa;
+  --toast-accent: var(--color-toast-success);
   display: grid;
   grid-template-columns: 1.5rem minmax(0, 1fr) auto;
   align-items: center;
   gap: .65rem;
-  width: min(100%, 34rem);
-  padding: .5rem .5rem .5rem .85rem;
-  border: 1px solid #dedede;
-  border-inline-start: .25rem solid var(--toast-accent);
-  border-radius: .75rem;
-  background: var(--toast-surface);
-  color: #242424;
-  box-shadow: 0 .35rem 1.4rem #24242424;
+  width: min(100%, 420px);
+  padding: 8px 12px 8px 16px;
+  border-radius: var(--radius-control);
+  background: var(--color-toast);
+  color: var(--color-on-solid);
+  box-shadow: var(--shadow-pop);
   pointer-events: auto;
 }
 
 .toast-bar[data-kind='error'] {
-  --toast-accent: #252525;
-  --toast-surface: #f2f2f2;
+  --toast-accent: var(--color-toast-danger);
 }
 
 .toast-bar p {
   margin: 0;
   overflow-wrap: anywhere;
+  word-break: keep-all;
   font-weight: 600;
 }
 
@@ -58,32 +55,32 @@
   padding: 0;
   margin: 0;
   border: 0;
-  border-radius: .4rem;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: inherit;
   cursor: pointer;
 }
 
-.toast-bar button:hover { background: #24242412; }
+.toast-bar button:hover { background: oklch(1 0 0 / 0.12); }
 .toast-bar button:focus-visible { outline: 2px solid var(--toast-accent); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .toast-bar { animation: toast-enter 240ms ease-out both; }
+  .toast-bar { animation: toast-enter 200ms ease-out both; }
 }
 
 @keyframes toast-enter {
-  from { opacity: 0; transform: translateY(-.75rem); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .toast-bar[data-leaving] {
-  animation: toast-exit 240ms ease-in both;
+  animation: toast-exit 200ms ease-in both;
   pointer-events: none;
 }
 
 @keyframes toast-exit {
-  from { opacity: 1; transform: translateY(0); }
-  to { opacity: 0; transform: translateY(-.75rem); }
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {

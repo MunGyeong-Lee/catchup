@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
+import { PageState } from './UiFeedback.jsx'
 import ListPagination from './ListPagination.jsx'
 import TemplateList from './TemplateList.jsx'
 import { formatSourceCreatedAt, formatSourceDate, formatSourceMonth } from './sourceDates.js'
@@ -30,24 +31,24 @@ function SourceCard({ source, timeZone, pending, onDetail, onEdit, onDelete }) {
         {[historyNames[source.historyType], formatSourceMonth(source.startMonth),
           source.issuedOn && `취득일 ${formatSourceDate(source.issuedOn)}`].filter(Boolean).join(' · ')}
       </span>
-      {source.createdAt && (
-        <span className="career-card-meta">
-          <time dateTime={source.createdAt}>{formatSourceCreatedAt(source.createdAt, timeZone)}</time>
-        </span>
-      )}
-      <div className="career-card-actions">
-        <button type="button" disabled={pending} onClick={() => onEdit(source.sourceId)}
-          aria-label={`${source.name} 수정`} title="수정">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="m14 6 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20Z" />
-          </svg>
-        </button>
-        <button type="button" disabled={pending} onClick={() => onDelete(source)}
-          aria-label={`${source.name} 삭제`} title="삭제">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" />
-          </svg>
-        </button>
+      <div className="career-card-footer">
+        {source.createdAt && (
+          <time className="career-card-meta" dateTime={source.createdAt}>{formatSourceCreatedAt(source.createdAt, timeZone)}</time>
+        )}
+        <div className="career-card-actions">
+          <button type="button" disabled={pending} onClick={() => onEdit(source.sourceId)}
+            aria-label={`${source.name} 수정`} title="수정">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m14 6 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20Z" />
+            </svg>
+          </button>
+          <button type="button" data-action="delete" disabled={pending} onClick={() => onDelete(source)}
+            aria-label={`${source.name} 삭제`} title="삭제">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" />
+            </svg>
+          </button>
+        </div>
       </div>
     </article>
   )
@@ -61,15 +62,17 @@ function DeleteConfirmation({ source, deleting, onCancel, onDelete }) {
   }, [])
 
   return (
-    <dialog ref={dialog} aria-labelledby="delete-title" onCancel={event => {
+    <dialog ref={dialog} className="confirmation-dialog" aria-labelledby="delete-title" onCancel={event => {
       event.preventDefault()
       if (!deleting) onCancel()
     }}>
       <span className="career-card-meta">{sourceTypeLabels[source.sourceType]}</span>
       <h2 id="delete-title">‘{source.name}’ 소스를 삭제할까요?</h2>
       {source.hasAttachments && <p>첨부 파일도 함께 삭제돼요.</p>}
-      <button type="button" disabled={deleting} onClick={onCancel}>취소</button>{' '}
-      <button type="button" disabled={deleting} onClick={onDelete}>삭제</button>
+      <div className="confirmation-actions">
+        <button type="button" disabled={deleting} onClick={onCancel}>취소</button>
+        <button className="button-danger" type="button" disabled={deleting} onClick={onDelete}>삭제</button>
+      </div>
     </dialog>
   )
 }
@@ -81,7 +84,6 @@ export default function SourceList({
   const timeZone = localStorage.getItem('catchup.timeZone')
   const [result, setResult] = useState(null)
   const [category, setCategory] = useState('')
-  const [categoriesOpen, setCategoriesOpen] = useState(false)
   const [showTemplates, setShowTemplates] = useState(false)
   const [pageNumber, setPageNumber] = useState(1)
   const [retry, setRetry] = useState(0)
@@ -155,93 +157,77 @@ export default function SourceList({
 
   return (
     <div className="career-library career-browser">
-      <CareerLibraryHeader />
-      <div className="career-library-layout">
-        <nav className="career-categories" aria-label="소스 카테고리">
-          <button className="career-category-toggle" type="button" aria-expanded={categoriesOpen}
-            aria-current={showTemplates ? undefined : 'page'} aria-controls="career-category-panel"
-            onClick={() => {
-              setShowTemplates(false)
-              setCategoriesOpen(open => !open)
-            }}>
-            자료보관
-          </button>
-          <div className="career-category-panel" id="career-category-panel" inert={!categoriesOpen}>
-            <div className="career-category-panel-content">
-              <div className="career-category-options">
-                {[['', '전체'], ...Object.entries(sourceTypeLabels)].map(([sourceType, label]) => (
-                  <button key={sourceType} type="button" aria-pressed={category === sourceType} disabled={pending}
-                    onClick={() => {
-                      if (category === sourceType) return
-                      changePage(1)
-                      setCategory(sourceType)
-                    }}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-          <button className="career-category-toggle" type="button" aria-current={showTemplates ? 'page' : undefined}
-            onClick={() => {
-              setShowTemplates(true)
-              setCategoriesOpen(false)
-            }}>
-            템플릿
-          </button>
-          <button className="career-category-toggle" type="button"
-            onClick={event => onGuideList(event.currentTarget)}>
-            가이드 목록
-          </button>
-          <button className="career-category-toggle" type="button"
-            onClick={event => onCreateGuide(event.currentTarget)}>
-            가이드 만들기
-          </button>
-        </nav>
-        <main className="career-library-content">
-          <div className="career-library-heading">
-            <h1 ref={showTemplates ? templateListHeading : null} tabIndex={showTemplates ? -1 : undefined}>
-              {showTemplates ? '템플릿' : '자료보관'}
-            </h1>
-            <button className="career-register-button" type="button" disabled={!showTemplates && pending}
-              onClick={showTemplates ? onCreateTemplate : onRegister}>
-              {showTemplates ? '템플릿 생성' : '소스 등록'}
+      <CareerLibraryHeader filters={!showTemplates && (
+        <div className="career-category-options" role="group" aria-label="소스 유형 필터">
+          {[['', '전체'], ...Object.entries(sourceTypeLabels)].map(([sourceType, label]) => (
+            <button key={sourceType} type="button" aria-pressed={category === sourceType} disabled={pending}
+              onClick={() => {
+                if (category === sourceType) return
+                changePage(1)
+                setCategory(sourceType)
+              }}>
+              {label}
             </button>
-          </div>
-          {showTemplates && !templateEditorOpen && (
-            <TemplateList timeZone={timeZone} onOpenTemplate={onOpenTemplate} revision={templateListRevision}
-              onRequestDelete={onRequestTemplateDelete} />
-          )}
-          {!showTemplates && <>
-            {confirming && <DeleteConfirmation source={confirming} deleting={deleting}
-              onCancel={() => setConfirming(null)} onDelete={deleteSource} />}
-            {!result && <p role="status">소스를 불러오는 중이에요.</p>}
-            {result?.failed && (
+          ))}
+        </div>
+      )}>
+        <button type="button" aria-current={showTemplates ? undefined : 'page'} onClick={() => setShowTemplates(false)}>
+          자료보관
+        </button>
+        <button type="button" aria-current={showTemplates ? 'page' : undefined} onClick={() => setShowTemplates(true)}>
+          템플릿
+        </button>
+        <button type="button" onClick={event => onGuideList(event.currentTarget)}>
+          가이드 목록
+        </button>
+        <button type="button" onClick={event => onCreateGuide(event.currentTarget)}>
+          가이드 만들기
+        </button>
+      </CareerLibraryHeader>
+      <main className="career-library-content">
+        <div className="career-library-heading">
+          <h1 ref={showTemplates ? templateListHeading : null} tabIndex={showTemplates ? -1 : undefined}>
+            {showTemplates ? '템플릿' : '자료보관'}
+          </h1>
+          <button className="button-primary" type="button" disabled={!showTemplates && pending}
+            onClick={showTemplates ? onCreateTemplate : onRegister}>
+            {showTemplates ? '템플릿 생성' : '소스 등록'}
+          </button>
+        </div>
+        {showTemplates && !templateEditorOpen && (
+          <TemplateList timeZone={timeZone} onOpenTemplate={onOpenTemplate} revision={templateListRevision}
+            onRequestDelete={onRequestTemplateDelete} />
+        )}
+        {!showTemplates && <>
+          {confirming && <DeleteConfirmation source={confirming} deleting={deleting}
+            onCancel={() => setConfirming(null)} onDelete={deleteSource} />}
+          {!result && <PageState kind="loading" title="소스를 불러오는 중이에요." />}
+          {result?.failed && (
+            <PageState kind="error" title="소스를 불러오지 못했어요.">
               <button type="button" onClick={() => { setResult(null); setRetry(value => value + 1) }}>목록 다시 불러오기</button>
-            )}
-            {result?.items?.length === 0 && (
-              <div className="career-empty">
-                <h2>{category ? `등록된 ${sourceTypeLabels[category]} 소스가 없어요.` : '등록된 소스가 없어요.'}</h2>
-                {!category && <p>이력, 경험, 자격증을 등록해 커리어 기록을 모아 보세요.</p>}
-              </div>
-            )}
-            {result?.items?.length > 0 && (
-              <ul className="career-card-grid" aria-label="소스 목록">
-                {result.items.map(source => (
-                  <li key={source.sourceId}>
-                    <SourceCard source={source} timeZone={timeZone} pending={pending}
-                      onDetail={onDetail} onEdit={onEdit} onDelete={prepareDelete} />
-                  </li>
-                ))}
-              </ul>
-            )}
-            {result?.totalPages > 1 && (
-              <ListPagination label="소스 목록 페이지" pageNumber={pageNumber} totalPages={result.totalPages}
-                pending={pending} onChange={changePage} />
-            )}
-          </>}
-        </main>
-      </div>
+            </PageState>
+          )}
+          {result?.items?.length === 0 && (
+            <PageState title={category ? `등록된 ${sourceTypeLabels[category]} 소스가 없어요.` : '등록된 소스가 없어요.'}>
+              {!category && <p>이력, 경험, 자격증을 등록해 커리어 기록을 모아 보세요.</p>}
+            </PageState>
+          )}
+          {result?.items?.length > 0 && (
+            <ul className="career-card-grid" aria-label="소스 목록">
+              {result.items.map(source => (
+                <li key={source.sourceId}>
+                  <SourceCard source={source} timeZone={timeZone} pending={pending}
+                    onDetail={onDetail} onEdit={onEdit} onDelete={prepareDelete} />
+                </li>
+              ))}
+            </ul>
+          )}
+          {result?.totalPages > 1 && (
+            <ListPagination label="소스 목록 페이지" pageNumber={pageNumber} totalPages={result.totalPages}
+              pending={pending} onChange={changePage} />
+          )}
+        </>}
+      </main>
     </div>
   )
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { isAiConnectionPending, observeAiConnection } from './aiConnectionRequests.js'
+import { SectionMessage } from './UiFeedback.jsx'
 import './AiConnectionPanel.css'
 
 const connectionLabels = {
@@ -46,24 +47,28 @@ export default function AiConnectionPanel() {
       : !error && operationLabels[status?.operationStatus]
 
   return (
-    <section className="ai-connection-panel" aria-labelledby="ai-connection-heading">
+    <section className="ai-connection-panel ui-panel" aria-labelledby="ai-connection-heading">
       <div role="status">
         <h2 id="ai-connection-heading">ChatGPT 연결</h2>
-        {status && !error && <p>{connectionLabels[status.connectionStatus]}</p>}
+        {status && !error && (
+          <p className="ai-connection-state" data-ready={status.connectionStatus === 'READY'}>
+            {connectionLabels[status.connectionStatus]}
+          </p>
+        )}
         {!status && action === 'status' && <p>연결 상태를 확인하고 있어요.</p>}
         {operationMessage && <p>{operationMessage}</p>}
       </div>
-      {error && <p role="alert">{requestErrors[error]}</p>}
+      {error && <SectionMessage kind="danger">{requestErrors[error]}</SectionMessage>}
       <div className="ai-connection-actions">
         {showConnectionActions && (disconnected
-          ? <button type="button" disabled={Boolean(action) || pending} onClick={() => connection.current.run('connect')}>
+          ? <button type="button" className="button-primary" disabled={Boolean(action) || pending} onClick={() => connection.current.run('connect')}>
             ChatGPT로 계속하기
           </button>
           : <>
             <button type="button" disabled={Boolean(action) || pending} onClick={() => connection.current.run('reauthenticate')}>
               재인증
             </button>
-            <button type="button" disabled={Boolean(action) || pending} onClick={() => connection.current.run('disconnect')}>
+            <button type="button" className="button-danger-text" disabled={Boolean(action) || pending} onClick={() => connection.current.run('disconnect')}>
               연결 해제
             </button>
           </>)}
