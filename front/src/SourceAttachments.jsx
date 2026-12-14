@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { SectionMessage } from './UiFeedback.jsx'
 import './SourceAttachments.css'
 
 export default function SourceAttachments({ sourceId, notify }) {
@@ -26,10 +27,14 @@ export default function SourceAttachments({ sourceId, notify }) {
     return () => controller.abort()
   }, [endpoint, retry, notify])
 
-  if (!result) return <p role="status">첨부 파일을 불러오는 중이에요.</p>
+  if (!result) return <SectionMessage>첨부 파일을 불러오는 중이에요.</SectionMessage>
   if (result.failed) {
     return (
-      <button type="button" onClick={() => { setResult(null); setRetry(value => value + 1) }}>첨부 파일 다시 불러오기</button>
+      <SectionMessage kind="danger">
+        <div><p>첨부 파일을 불러오지 못했어요.</p>
+          <button type="button" onClick={() => { setResult(null); setRetry(value => value + 1) }}>첨부 파일 다시 불러오기</button>
+        </div>
+      </SectionMessage>
     )
   }
   return <SourceAttachmentList sourceId={sourceId} files={result.files} />
@@ -37,7 +42,7 @@ export default function SourceAttachments({ sourceId, notify }) {
 
 export function SourceAttachmentList({ sourceId, files }) {
   const endpoint = `/api/sources/${sourceId}/attachments`
-  if (!files.length) return <p>첨부한 파일이 없어요.</p>
+  if (!files.length) return <p className="career-attachments-empty">첨부한 파일이 없어요.</p>
 
   return (
     <ul className="career-attachments">

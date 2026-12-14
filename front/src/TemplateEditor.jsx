@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
+import { PageState, SectionMessage } from './UiFeedback.jsx'
 import { buildTemplateRequest, gridColumnCount, isParagraphTemplate, placementsOverlap, restoreTemplateDraft, templateDocumentTypes } from './templateDraft.js'
 import './TemplateEditor.css'
 
@@ -181,7 +182,7 @@ function GridPageEditor({ page, updatePage, createId }) {
           </div>
         </div>
         <div className="template-grid-footer">
-          <button className="template-secondary" type="button" disabled={!firstFreeCell}
+          <button type="button" disabled={!firstFreeCell}
             onClick={() => addBlock(firstFreeCell)}>첫 빈 칸에 블록 추가</button>
           <FieldError message={placementError} />
         </div>
@@ -205,7 +206,7 @@ function GridPageEditor({ page, updatePage, createId }) {
               블록 제목
               <input value={block.title} onChange={event => changeBlock(block.id, { title: event.target.value })} />
             </label>
-            <button type="button" className="template-secondary template-block-delete" onClick={() => {
+            <button type="button" className="button-danger-text" onClick={() => {
               setPlacementError('')
               updatePage({ blocks: page.blocks.filter(item => item.id !== block.id) })
             }}>블록 {index + 1} 삭제</button>
@@ -225,19 +226,19 @@ function ParagraphPageEditor({ page, updatePage, createId }) {
           <li key={paragraphId} data-paragraph-key={paragraphId}>
             <span>문단 {index + 1}</span>
             <div className="template-actions">
-              <button type="button" className="template-secondary" disabled={index === 0}
+              <button type="button" disabled={index === 0}
                 aria-label={`문단 ${index + 1} 위로 이동`}
                 onClick={() => updatePage({ paragraphs: moveItem(page.paragraphs, index, -1) })}>↑</button>
-              <button type="button" className="template-secondary" disabled={index === page.paragraphs.length - 1}
+              <button type="button" disabled={index === page.paragraphs.length - 1}
                 aria-label={`문단 ${index + 1} 아래로 이동`}
                 onClick={() => updatePage({ paragraphs: moveItem(page.paragraphs, index, 1) })}>↓</button>
-              <button type="button" className="template-secondary" aria-label={`문단 ${index + 1} 삭제`}
+              <button type="button" className="button-danger-text" aria-label={`문단 ${index + 1} 삭제`}
                 onClick={() => updatePage({ paragraphs: page.paragraphs.filter(id => id !== paragraphId) })}>삭제</button>
             </div>
           </li>
         ))}
       </ol>
-      <button className="template-secondary" type="button" onClick={() => updatePage({
+      <button type="button" onClick={() => updatePage({
         paragraphs: [...page.paragraphs, createId()],
       })}>문단 추가</button>
     </>
@@ -253,8 +254,8 @@ function TemplateEditorFrame({ onBack, saving, heading, children }) {
     <div className="career-library career-editor">
       <CareerLibraryHeader />
       <main className="registration template-editor">
-        <header className="template-editor-header">
-          <button type="button" className="template-secondary" onClick={onBack} disabled={saving}>← 템플릿</button>
+        <header className="editor-heading">
+          <button type="button" className="career-editor-back" onClick={onBack} disabled={saving}>← 템플릿</button>
           <h1>{heading}</h1>
         </header>
         {children}
@@ -296,16 +297,15 @@ function StoredTemplateEditor({ templateId, onBack, onSaved, onRequestDelete, no
   }
   return (
     <TemplateEditorFrame heading="템플릿 상세" onBack={onBack}>
-      {!result && <p role="status">템플릿 상세를 불러오는 중이에요.</p>}
-      {result?.missing && <p role="alert">템플릿을 찾을 수 없어요.</p>}
+      {!result && <PageState kind="loading" title="템플릿 상세를 불러오는 중이에요." />}
+      {result?.missing && <PageState kind="error" title="템플릿을 찾을 수 없어요." />}
       {result?.failed && (
-        <div className="career-empty">
-          <p role="alert">템플릿 상세를 불러오지 못했어요.</p>
+        <PageState kind="error" title="템플릿 상세를 불러오지 못했어요.">
           <button type="button" onClick={() => {
             setResult(null)
             setRetry(previous => previous + 1)
           }}>상세 다시 불러오기</button>
-        </div>
+        </PageState>
       )}
     </TemplateEditorFrame>
   )
@@ -410,7 +410,7 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
 
   return (
     <TemplateEditorFrame saving={saving} heading={editingStoredTemplate ? '템플릿 상세' : '템플릿 작성'} onBack={onBack}>
-      <form onSubmit={saveTemplate} noValidate aria-busy={saving}>
+      <form className="ui-panel" onSubmit={saveTemplate} noValidate aria-busy={saving}>
         <fieldset disabled={saving}>
           <div className="template-basics">
             <div className="field">
@@ -447,13 +447,13 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
                       current => current.map(item => item.id === page.id ? { ...item, ...changes } : item),
                     )} />}
                 <div className="template-actions">
-                  <button type="button" className="template-secondary" disabled={index === 0}
+                  <button type="button" disabled={index === 0}
                     onClick={() => updatePages(current => moveItem(current, index, -1))}
                     aria-label={`${pageLabel} ${index + 1} 위로 이동`}>↑</button>
-                  <button type="button" className="template-secondary" disabled={index === pages.length - 1}
+                  <button type="button" disabled={index === pages.length - 1}
                     onClick={() => updatePages(current => moveItem(current, index, 1))}
                     aria-label={`${pageLabel} ${index + 1} 아래로 이동`}>↓</button>
-                  <button type="button" className="template-secondary"
+                  <button type="button" className="button-danger-text"
                     onClick={() => updatePages(current => current.filter(item => item.id !== page.id))}>
                     {pageLabel} {index + 1} 삭제
                   </button>
@@ -462,15 +462,15 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
             ))}
             {Object.entries(fieldErrors).filter(([field]) => field !== 'title' && field !== 'documentType')
               .map(([field, message]) => <FieldError key={field} message={message} />)}
-            <button type="button" className="template-secondary" onClick={addPage}>{pageLabel} 추가</button>
+            <button type="button" onClick={addPage}>{pageLabel} 추가</button>
           </div>
           <div className="template-actions template-submit">
-            {savedId !== null && <p role="status">저장한 템플릿 번호 {savedId}</p>}
+            {savedId !== null && <SectionMessage kind="success">저장한 템플릿 번호 {savedId}</SectionMessage>}
             {editingStoredTemplate && (
-              <button type="button" className="template-secondary" aria-haspopup="dialog"
+              <button type="button" className="button-danger-text" aria-haspopup="dialog"
                 onClick={event => onRequestDelete(templateId, savedTitle, event.currentTarget)}>템플릿 삭제</button>
             )}
-            <button type="submit">{saving ? '저장 중…' : '템플릿 저장'}</button>
+            <button className="button-large" type="submit">{saving ? '저장 중…' : '템플릿 저장'}</button>
           </div>
         </fieldset>
       </form>

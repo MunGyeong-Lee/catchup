@@ -35,10 +35,10 @@ test('renders nothing before a job is available', () => {
 })
 
 test('announces queued and running jobs separately', () => {
-  assert.equal(renderPanel(examples.queued.body.response),
-    '<p role="status">초안 생성을 기다리고 있어요.</p>')
-  assert.equal(renderPanel(examples.running.body.response),
-    '<p role="status">초안을 생성하고 있어요.</p>')
+  assert.match(renderPanel(examples.queued.body.response),
+    /data-kind="info" role="status">.*초안 생성을 기다리고 있어요\./)
+  assert.match(renderPanel(examples.running.body.response),
+    /data-kind="info" role="status">.*초안을 생성하고 있어요\./)
 })
 
 for (const [exampleName, message] of [
@@ -47,13 +47,15 @@ for (const [exampleName, message] of [
   ['generation_failure', '초안을 생성하지 못했어요.'],
 ]) {
   test(`announces the ${exampleName} message`, () => {
-    assert.equal(renderPanel(examples[exampleName].body.response), `<p role="alert">${message}</p>`)
+    const markup = renderPanel(examples[exampleName].body.response)
+    assert.match(markup, /data-kind="danger" role="alert"/)
+    assert.ok(markup.includes(message))
   })
 }
 
 test('announces completion when the job result is applied', () => {
-  assert.equal(renderPanel(examples.applied.body.response),
-    '<p role="status">생성한 초안을 가이드에 반영했어요.</p>')
+  assert.match(renderPanel(examples.applied.body.response),
+    /data-kind="success" role="status">.*생성한 초안을 가이드에 반영했어요\./)
 })
 
 test('renders a conflict draft alongside the current edit without replacing it', () => {
@@ -65,7 +67,7 @@ test('renders a conflict draft alongside the current edit without replacing it',
   ))
 
   assert.ok(markup.includes(`<textarea>${currentEdit}</textarea>`))
-  assert.match(markup, /role="status">생성 중 편집 내용이 바뀌어/)
+  assert.match(markup, /data-kind="warning" role="status">.*생성 중 편집 내용이 바뀌어/)
   assert.match(markup, /<strong>2페이지 문단 1<\/strong><p>반복 작업을 자동화했습니다\.<\/p>/)
   assert.doesNotMatch(renderPanel(job), /<(textarea|button|input)\b|contenteditable/i)
 })

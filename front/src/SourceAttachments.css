@@ -1,17 +1,27 @@
 .career-attachments {
   list-style: none;
   padding: 0;
-  margin: .5rem 0 0;
+  margin: 0;
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-field);
 }
 
 .career-attachments li {
   display: flex;
   align-items: center;
   gap: .5rem;
-  padding: .25rem 0;
+  padding: 8px 12px 8px 16px;
 }
 
-.career-attachments li + li { border-top: 1px solid #e7e7e7; }
+.career-attachments li + li { border-top: 1px solid var(--color-line-subtle); }
+.career-attachments-empty {
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: var(--radius-field);
+  background: var(--color-canvas);
+  color: var(--color-muted);
+  font-size: 14px;
+}
 
 .career-attachment-name {
   flex: 1;
@@ -28,15 +38,15 @@
 .career-attachment-links a {
   display: grid;
   place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  border-radius: .5rem;
-  color: #626262;
+  width: var(--control-height);
+  height: var(--control-height);
+  border-radius: var(--radius-pill);
+  color: var(--color-muted);
 }
 
 .career-attachment-links a:hover {
-  background: #efefef;
-  color: #252525;
+  background: var(--color-hover);
+  color: var(--color-strong);
 }
 
 .career-attachment-links svg {

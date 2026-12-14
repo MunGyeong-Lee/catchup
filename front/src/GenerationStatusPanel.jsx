@@ -1,14 +1,15 @@
 import './GenerationStatusPanel.css'
+import { SectionMessage } from './UiFeedback.jsx'
 
 // job is the response field of a successful generation job lookup.
 export default function GenerationStatusPanel({ job }) {
   switch (job?.status) {
     case 'QUEUED':
-      return <p role="status">초안 생성을 기다리고 있어요.</p>
+      return <SectionMessage>초안 생성을 기다리고 있어요.</SectionMessage>
     case 'RUNNING':
-      return <p role="status">초안을 생성하고 있어요.</p>
+      return <SectionMessage>초안을 생성하고 있어요.</SectionMessage>
     case 'FAILED':
-      return <p role="alert">{job.failure.message}</p>
+      return <SectionMessage kind="danger">{job.failure.message}</SectionMessage>
     case 'SUCCEEDED':
       break
     default:
@@ -17,14 +18,14 @@ export default function GenerationStatusPanel({ job }) {
 
   const { application_status: applicationStatus, drafts } = job.result
   if (applicationStatus === 'APPLIED') {
-    return <p role="status">생성한 초안을 가이드에 반영했어요.</p>
+    return <SectionMessage kind="success">생성한 초안을 가이드에 반영했어요.</SectionMessage>
   }
 
   if (applicationStatus !== 'EDIT_CONFLICT') return null
 
   return (
     <div>
-      <p role="status">생성 중 편집 내용이 바뀌어 현재 편집 내용을 유지했어요. 생성한 초안을 확인할 수 있어요.</p>
+      <SectionMessage kind="warning">생성 중 편집 내용이 바뀌어 현재 편집 내용을 유지했어요. 생성한 초안을 확인할 수 있어요.</SectionMessage>
       <ul className="generation-drafts" aria-label="생성 초안">
         {drafts.map(({ target, content }) => {
           const { page_number: pageNumber, block_id: blockId, paragraph_id: paragraphId } = target

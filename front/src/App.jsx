@@ -7,6 +7,7 @@ import GuideEditor from './GuideEditor.jsx'
 import { deleteGuide } from './careerRequests.js'
 import GuideList from './GuideList.jsx'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
+import { PageState } from './UiFeedback.jsx'
 import ToastBar from './ToastBar.jsx'
 import { sourceTypeLabels } from './sourceTypeLabels.js'
 
@@ -323,11 +324,11 @@ function SourceForm({ edit, onList, onSaved, notify }) {
 
   return (
     <main className="registration">
-      <header>
+      <header className="editor-heading">
         <button type="button" className="career-editor-back" disabled={submitting} onClick={onList}>← 소스 목록</button>
         <h1>{edit ? '소스 수정' : '소스 등록'}</h1>
       </header>
-      <form onSubmit={submitSource}
+      <form className="ui-panel" onSubmit={submitSource}
         onInvalid={() => notify('error', '필수 입력과 입력 형식을 확인해 주세요.')}>
         <fieldset disabled={submitting}>
           <div className="field">
@@ -415,8 +416,8 @@ function SourceForm({ edit, onList, onSaved, notify }) {
           </div>
         </fieldset>
         <div className="career-editor-actions">
-          <button className="career-editor-cancel" type="button" disabled={submitting} onClick={onList}>{edit ? '수정 취소' : '등록 취소'}</button>
-          <button type="submit" disabled={submitting}>{submitting ? '저장 중…' : edit ? '수정 저장' : '소스 등록'}</button>
+          <button className="button-muted button-large" type="button" disabled={submitting} onClick={onList}>{edit ? '수정 취소' : '등록 취소'}</button>
+          <button className="button-large" type="submit" disabled={submitting}>{submitting ? '저장 중…' : edit ? '수정 저장' : '소스 등록'}</button>
         </div>
       </form>
       {savedSource && (
@@ -461,12 +462,16 @@ function SourceEditor({ sourceId, onList, onSaved, notify }) {
 
   return (
     <main className="registration">
-      <h1>소스 수정</h1>
+      <header className="editor-heading">
+        <button className="career-editor-back" type="button" onClick={onList}>← 소스 목록</button>
+        <h1>소스 수정</h1>
+      </header>
       {result?.failed && (
-        <button type="button" onClick={() => { setResult(null); setRetry(value => value + 1) }}>다시 시도</button>
+        <PageState kind="error" title="소스를 불러오지 못했어요.">
+          <button type="button" onClick={() => { setResult(null); setRetry(value => value + 1) }}>다시 시도</button>
+        </PageState>
       )}
-      {!result && <p role="status">소스를 불러오는 중이에요.</p>}
-      <button type="button" onClick={onList}>소스 목록</button>
+      {!result && <PageState kind="loading" title="소스를 불러오는 중이에요." />}
     </main>
   )
 }
@@ -482,15 +487,15 @@ function DeleteConfirmation({ targetLabel, title, deleting, error, onCancel, onD
 
   return (
     <div className="career-library" style={{ display: 'contents' }}>
-      <dialog ref={dialog} aria-labelledby="delete-confirmation-title" onCancel={event => {
+      <dialog ref={dialog} className="confirmation-dialog" aria-labelledby="delete-confirmation-title" onCancel={event => {
         event.preventDefault()
         onCancel()
       }}>
         <h2 id="delete-confirmation-title">‘{title}’ {targetLabel} 삭제할까요?</h2>
         {error && <p className="template-field-error" role="alert">{error}</p>}
-        <div className="template-actions">
+        <div className="confirmation-actions">
           <button type="button" disabled={deleting} onClick={onCancel}>취소</button>
-          <button type="button" disabled={deleting} onClick={onDelete}>{deleting ? '삭제 중…' : '삭제'}</button>
+          <button className="button-danger" type="button" disabled={deleting} onClick={onDelete}>{deleting ? '삭제 중…' : '삭제'}</button>
         </div>
       </dialog>
     </div>

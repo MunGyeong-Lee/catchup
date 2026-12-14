@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { SectionMessage } from './UiFeedback.jsx'
 import {
   documentDownloadFailureMessage,
   documentDownloadFormats,
@@ -38,8 +39,8 @@ function DocumentDownloadControls({ documentId }) {
   }
 
   return (
-    <div>
-      <label>
+    <div className="document-download ui-panel">
+      <label className="field">
         다운로드 형식
         <select value={format} disabled={downloading} onChange={event => {
           setFormat(event.target.value)
@@ -51,8 +52,8 @@ function DocumentDownloadControls({ documentId }) {
       <button type="button" disabled={downloading} onClick={download}>
         {error ? '다시 시도' : '내려받기'}
       </button>
-      {downloading && <p role="status">문서를 내려받고 있어요.</p>}
-      {error && <p role="alert">{error}</p>}
+      {downloading && <SectionMessage>문서를 내려받고 있어요.</SectionMessage>}
+      {error && <SectionMessage kind="danger">{error}</SectionMessage>}
     </div>
   )
 }
