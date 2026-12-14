@@ -1,10 +1,14 @@
 package com.moon.catchup.service.guid;
 
+import java.util.List;
+
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidUpdateRequest;
+import com.moon.catchup.domain.guid.GuidBodyVo;
 import com.moon.catchup.domain.guid.GuidSummaryVo;
 import com.moon.catchup.domain.guid.GuidVo;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Page;
 
 /** 가이드 등록, 조회, 수정과 삭제를 제공한다. */
@@ -21,6 +25,15 @@ public interface GuidService {
      * @throws ApiException 가이드가 존재하지 않는 경우 (GUID_NOT_FOUND)
      */
     public GuidVo get(long guidId);
+
+    /**
+     * 저장된 가이드의 본문을 저장 순서대로 조회한다.
+     *
+     * @param guidId 조회할 가이드 식별자
+     * @return 저장된 본문 목록. 본문을 저장한 적 없는 가이드는 빈 목록
+     * @throws ApiException 가이드가 존재하지 않는 경우 (GUID_NOT_FOUND)
+     */
+    public List<GuidBodyVo> getBodyList(long guidId);
 
     /**
      * 가이드 요약을 생성 시각 내림차순으로 페이지 조회한다.
@@ -49,14 +62,30 @@ public interface GuidService {
      *
      * <p>요청 유형을 저장된 가이드 유형과 비교하고 JSONB 템플릿 복사본의 페이지·블록·문단을
      * 기준으로 작성 위치와 순서를 검증한다. 소재와 문체도 검증한 뒤 제목과 작성 설정을
-     * 한 트랜잭션에서 저장하며 기존 템플릿 복사본을 보존한다. 제목과 작성 설정이 같으면
+     * 한 트랜잭션에서 저장하며 기존 템플릿 복사본과 본문을 보존한다. 제목과 작성 설정이 같으면
      * 기존 JSONB와 수정 시각을 유지한다. 작성 설정 비교에는 기존 소스 객체를 식별자로 복원한 값을 사용한다.
      *
      * @param guidId 수정할 가이드 식별자
      * @param req Bean Validation을 통과한 가이드 수정 요청
      * @throws ApiException 가이드 또는 선택한 소스가 없거나 유형과 작성 위치가 유효하지 않은 경우
+     * @throws OptimisticLockingFailureException 조회 후 가이드가 변경되거나 삭제된 경우
      */
     public void update(long guidId, GuidUpdateRequest req);
+
+    /**
+     * 저장된 가이드의 한 블록 또는 문단에 본문을 저장한다.
+     *
+     * <p>1부터 시작하는 페이지 번호와 텍스트 블록 또는 문단 식별자를 저장된 템플릿
+     * 복사본에서 확인한다. 빈 문자열과 앞뒤 공백을 그대로 저장하며 같은 본문을
+     * 다시 저장하면 수정 시각을 유지한다. 다른 대상의 본문, 템플릿 복사본과 작성 설정을 보존한다.
+     * 조회 후 같은 행이 변경되면 낙관적 잠금으로 후행 쓰기를 거부한다.
+     *
+     * @param guidId 수정할 가이드 식별자
+     * @param body 대상 위치와 저장할 본문
+     * @throws ApiException 가이드가 없거나 대상 위치 또는 본문이 유효하지 않은 경우
+     * @throws OptimisticLockingFailureException 조회 후 가이드가 변경되거나 삭제된 경우
+     */
+    public void updateBody(long guidId, GuidBodyVo body);
 
     /**
      * 식별자로 대상 가이드를 삭제한다.

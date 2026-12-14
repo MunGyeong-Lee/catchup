@@ -1,5 +1,6 @@
 package com.moon.catchup.service.guid;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +26,7 @@ import com.moon.catchup.domain.guid.CoverLetterPageVo;
 import com.moon.catchup.domain.guid.CoverLetterParagraphVo;
 import com.moon.catchup.domain.guid.GridGuidContentVo;
 import com.moon.catchup.domain.guid.GridGuidPageVo;
+import com.moon.catchup.domain.guid.GuidBodyVo;
 import com.moon.catchup.domain.guid.GuidBlockVo;
 import com.moon.catchup.domain.guid.GuidContentVo;
 import com.moon.catchup.domain.guid.GuidEntity;
@@ -41,6 +43,7 @@ import com.moon.catchup.domain.template.GridTemplatePageVo;
 import com.moon.catchup.domain.template.GridTemplateStructureVo;
 import com.moon.catchup.domain.template.ParagraphTemplatePageVo;
 import com.moon.catchup.domain.template.ParagraphTemplateStructureVo;
+import com.moon.catchup.domain.template.TemplateBlockType;
 import com.moon.catchup.domain.template.TemplateEntity;
 import com.moon.catchup.repository.guid.GuidRepository;
 import com.moon.catchup.repository.source.SourceRepository;
@@ -72,6 +75,13 @@ public class GuidServiceImpl implements GuidService {
     public GuidVo get(long guidId) {
         GuidEntity guid = this.getGuide(guidId);
         return GuidVo.from(guid, restoreContent(guid));
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional(readOnly = true)
+    public List<GuidBodyVo> getBodyList(long guidId) {
+        return GuidBodyVo.restoreList(this.getGuide(guidId).getContent());
     }
 
     /**
@@ -144,6 +154,70 @@ public class GuidServiceImpl implements GuidService {
         Map<String, Object> updatedFields = new HashMap<>(storedFields);
         updatedFields.put("pages", updatedPages);
         guid.update(update.getTitle(), updatedFields);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public void updateBody(long guidId, GuidBodyVo body) {
+        GuidEntity guid = this.getGuide(guidId);
+        if (body == null || body.getText() == null) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, Map.of("body", "본문 값이 필요합니다."));
+        }
+        if (body.getPageNumber() < 1 || !containsBodyTarget(guid, body)) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED,
+                    Map.of("targetId", "저장된 페이지에 본문을 작성할 대상이 없습니다."));
+        }
+
+        List<GuidBodyVo> updatedBodyList = new ArrayList<>(GuidBodyVo.restoreList(guid.getContent()));
+        int bodyIndex = IntStream.range(0, updatedBodyList.size())
+                .filter(index -> matchesBodyTarget(updatedBodyList.get(index), body))
+                .findFirst()
+                .orElse(updatedBodyList.size());
+        if (bodyIndex == updatedBodyList.size()) {
+            updatedBodyList.add(body);
+        } else {
+            updatedBodyList.set(bodyIndex, body);
+        }
+
+        Map<String, Object> storedFields = new HashMap<>(guid.getContent());
+        storedFields.put(GuidBodyVo.STORED_LIST_KEY, updatedBodyList.stream().map(GuidBodyVo::toStoredFields).toList());
+        guid.update(guid.getTitle(), storedFields);
+    }
+
+    /**
+     * 페이지 번호와 대상 식별자가 저장된 본문의 위치와 같은지 확인한다.
+     *
+     * @param existingBody 기존 본문
+     * @param body 저장할 본문
+     * @return 두 본문이 같은 페이지의 같은 대상을 가리키는지 여부
+     */
+    private static boolean matchesBodyTarget(GuidBodyVo existingBody, GuidBodyVo body) {
+        return existingBody.getPageNumber() == body.getPageNumber() && existingBody.getTargetId() == body.getTargetId();
+    }
+
+    /**
+     * 저장된 복사본에서 텍스트 블록 또는 자기소개서 문단을 찾는다.
+     *
+     * @param guid 저장된 가이드
+     * @param body 양수 페이지 번호를 가진 본문
+     * @return 대상이 해당 페이지에서 본문을 지원하는지 여부
+     */
+    private static boolean containsBodyTarget(GuidEntity guid, GuidBodyVo body) {
+        Map<?, ?> templateStructure = (Map<?, ?>) guid.getContent().get("templateStructure");
+        int pageIndex = body.getPageNumber() - 1;
+        return switch (guid.getGuidType()) {
+            case RESUME, CAREER_DESCRIPTION, PORTFOLIO -> {
+                List<GridTemplatePageVo> pageList = GridTemplateStructureVo.from(templateStructure).getPages();
+                yield pageIndex < pageList.size() && pageList.get(pageIndex).getBlocks().stream()
+                        .anyMatch(block -> block.getId() == body.getTargetId()
+                                && block.getType() == TemplateBlockType.TEXT);
+            }
+            case COVER_LETTER -> {
+                List<ParagraphTemplatePageVo> pageList = ParagraphTemplateStructureVo.from(templateStructure).getPages();
+                yield pageIndex < pageList.size() && pageList.get(pageIndex).getParagraphIds().contains(body.getTargetId());
+            }
+        };
     }
 
     /** {@inheritDoc} */
