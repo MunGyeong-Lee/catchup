@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import AiConnectionPanel from './AiConnectionPanel.jsx'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import ListPagination from './ListPagination.jsx'
 import SourceDetail from './SourceDetail.jsx'
@@ -426,7 +427,7 @@ function GuideDraft({
 
   if (!editing) return draft
   return (
-    <GuideScreen title="저장된 가이드" closeLabel="가이드 상세 닫기" busy={submitting}
+    <GuideScreen title="저장된 가이드" closeLabel="가이드 상세 닫기" busy={submitting} showAiConnection
       onBack={() => requestExit(onBack)}>
       <GuideOpen disabled={submitting} onOpenGuide={nextId => {
         if (String(documentId) !== nextId) requestExit(() => onOpenGuide(nextId))
@@ -472,7 +473,7 @@ function GuideOpen({ disabled, onOpenGuide }) {
   )
 }
 
-function GuideScreen({ title, closeLabel, onBack, busy, children }) {
+function GuideScreen({ title, closeLabel, onBack, busy, showAiConnection, children }) {
   const backButton = useRef(null)
   useEffect(() => { backButton.current.focus() }, [])
 
@@ -486,6 +487,7 @@ function GuideScreen({ title, closeLabel, onBack, busy, children }) {
           </button>
           <h1>{title}</h1>
         </header>
+        {showAiConnection && <AiConnectionPanel />}
         {children}
       </main>
     </div>
@@ -522,7 +524,7 @@ function NewGuide({ onBack, sourceTypes, onOpenGuide }) {
   const detailTemplate = detail?.data?.documentType === documentType ? detail.data : null
 
   return (
-    <GuideScreen title="가이드 만들기" closeLabel="가이드 작성 닫기" onBack={onBack} busy={submitting}>
+    <GuideScreen title="가이드 만들기" closeLabel="가이드 작성 닫기" onBack={onBack} busy={submitting} showAiConnection>
       <GuideOpen disabled={submitting} onOpenGuide={onOpenGuide} />
       <fieldset className="guid-template-fields" disabled={submitting || saved}>
         <label className="guid-field">가이드 유형
