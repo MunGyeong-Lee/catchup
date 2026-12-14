@@ -88,7 +88,24 @@ public class GuidGetIntegrationTest {
                 {"storagePath":"private/guide-attachment","secret":"internal-test-value"}
                 """, guidId)).isEqualTo(1);
 
-        JsonNode actual = this.readJson(this.request(GUID_PATH + "/" + guidId).GET().build(), 200);
+        HttpRequest getRequest = this.request(GUID_PATH + "/" + guidId).GET().build();
+        assertThat(this.readJson(getRequest, 200).path("response").path("bodies"))
+                .isEqualTo(this.jsonMapper.createArrayNode());
+
+        String targetField = coverLetter ? "paragraph_id" : "block_id";
+        ArrayNode storedBodyList = this.jsonMapper.createArrayNode();
+        for (JsonNode body : detail.path("bodies")) {
+            storedBodyList.addObject().put("pageNumber", body.path("page_number").asInt())
+                    .put("targetId", body.path(targetField).asInt()).put("text", body.path("content").asString());
+        }
+        assertThat(storedBodyList.size()).isEqualTo(2);
+        assertThat(storedBodyList.get(0).path("text").asString()).startsWith("  ").endsWith("  ");
+        assertThat(storedBodyList.get(1).path("text").asString()).isEmpty();
+        assertThat(this.jdbcTemplate.update("""
+                UPDATE guids SET content = content || jsonb_build_object('bodies', CAST(? AS jsonb)) WHERE guid_id = ?
+                """, this.jsonMapper.writeValueAsString(storedBodyList), guidId)).isEqualTo(1);
+
+        JsonNode actual = this.readJson(getRequest, 200);
         JsonNode actualDetail = actual.path("response");
         assertThat(actualDetail.has("template_id")).isFalse();
         assertThat(actualDetail.path("template_structure")).isEqualTo(detail.path("template_structure"));
@@ -147,7 +164,7 @@ public class GuidGetIntegrationTest {
         assertThat(examples.propertyNames()).containsExactlyInAnyOrder("GRID", "COVER_LETTER");
         for (String exampleName : List.of("GRID", "COVER_LETTER")) {
             JsonNode exampleDetail = examples.path(exampleName).path("value").path("response");
-            assertThat(exampleDetail.propertyNames()).contains("template_structure", "pages")
+            assertThat(exampleDetail.propertyNames()).contains("template_structure", "pages", "bodies")
                     .doesNotContain("template_id");
         }
 
@@ -163,6 +180,14 @@ public class GuidGetIntegrationTest {
         }
         JsonNode detailSchema = schemas.path("GuidDetailsResponse");
         assertThat(detailSchema.path("oneOf").size()).isEqualTo(2);
+        assertThat(detailSchema.path("required").valueStream().map(JsonNode::asString)).contains("bodies");
+        assertThat(detailSchema.path("properties").path("bodies").path("items").path("$ref").asString())
+                .endsWith("/GuidBodyResponse");
+        JsonNode bodySchema = schemas.path("GuidBodyResponse");
+        assertThat(bodySchema.path("properties").propertyNames())
+                .containsExactlyInAnyOrder("page_number", "block_id", "paragraph_id", "content");
+        assertThat(bodySchema.path("required").valueStream().map(JsonNode::asString))
+                .containsExactlyInAnyOrder("page_number", "content");
         JsonNode discriminator = detailSchema.path("discriminator");
         assertThat(discriminator.path("propertyName").asString()).isEqualTo("guid_type");
         assertThat(discriminator.path("mapping").propertyNames())
