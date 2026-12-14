@@ -1,9 +1,13 @@
 package com.moon.catchup.controller.guid;
 
+import java.time.Instant;
+
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.common.http.PageResponse;
 import com.moon.catchup.common.http.ResponseVo;
+import com.moon.catchup.controller.guid.dto.GuidBodiesUpdateRequest;
+import com.moon.catchup.controller.guid.dto.GuidBodiesUpdateResponse;
 import com.moon.catchup.controller.guid.dto.GuidBodyUpdateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateResponse;
@@ -20,6 +24,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -99,13 +104,43 @@ public class GuidController implements GuidDocs {
             this.guidService.updateBody(documentId, GuidBodyVo.of(req.getPageNumber(), targetId, req.getContent()),
                     targetLayout);
         } catch (OptimisticLockingFailureException updateFailure) {
-            RuntimeException resolvedFailure = this.resolveUpdateFailure(documentId, updateFailure);
-            if (resolvedFailure != updateFailure) {
-                throw resolvedFailure;
-            }
-            throw new ApiException(ErrorCode.GUID_BODY_CONFLICT, updateFailure);
+            throw this.resolveBodyUpdateFailure(documentId, updateFailure);
         }
         return ResponseVo.buildResponse();
+    }
+
+    /**
+     * 가이드 본문 일괄 저장
+     *
+     * @param documentId 수정할 가이드 식별자
+     * @param req 가이드 유형, 예상 수정 시각과 저장할 본문 목록
+     * @return 저장된 수정 시각을 담은 공통 성공 응답
+     * @throws ApiException 가이드가 없거나 요청 검증 또는 동시 저장에 실패한 경우
+     */
+    @Override
+    @PatchMapping(path = "/api/documents/{documentId}/bodies", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseVo updateBodies(
+            @PathVariable("documentId") long documentId, @Valid @RequestBody GuidBodiesUpdateRequest req) {
+        try {
+            Instant updatedAt = this.guidService.updateBodies(documentId, req);
+            return ResponseVo.buildResponse(new GuidBodiesUpdateResponse(updatedAt));
+        } catch (OptimisticLockingFailureException updateFailure) {
+            throw this.resolveBodyUpdateFailure(documentId, updateFailure);
+        }
+    }
+
+    /**
+     * 본문 수정 경합을 가이드 삭제 또는 저장 충돌 오류로 변환한다.
+     *
+     * @param documentId 수정할 가이드 식별자
+     * @param updateFailure 저장 시 발생한 잠금 예외
+     * @return 삭제가 먼저 확정되면 404 오류, 가이드가 남아 있으면 409 오류
+     */
+    private RuntimeException resolveBodyUpdateFailure(long documentId, OptimisticLockingFailureException updateFailure) {
+        RuntimeException resolvedFailure = this.resolveUpdateFailure(documentId, updateFailure);
+        return resolvedFailure == updateFailure
+                ? new ApiException(ErrorCode.GUID_BODY_CONFLICT, updateFailure)
+                : resolvedFailure;
     }
 
     /**

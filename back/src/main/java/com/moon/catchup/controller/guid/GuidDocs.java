@@ -2,6 +2,8 @@ package com.moon.catchup.controller.guid;
 
 import com.moon.catchup.common.http.PageResponse;
 import com.moon.catchup.common.http.ResponseVo;
+import com.moon.catchup.controller.guid.dto.GuidBodiesUpdateRequest;
+import com.moon.catchup.controller.guid.dto.GuidBodiesUpdateResponse;
 import com.moon.catchup.controller.guid.dto.GuidBodyUpdateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateResponse;
@@ -58,6 +60,43 @@ public interface GuidDocs {
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
     public ResponseVo updateBody(@Parameter(description = "등록 응답의 guid_id", required = true,
             schema = @Schema(type = "integer", format = "int64")) long documentId, GuidBodyUpdateRequest req);
+
+    /**
+     * 본문 일괄 저장의 요청과 성공·실패 응답을 문서화한다.
+     *
+     * @param documentId 저장된 가이드 식별자
+     * @param req 가이드 유형, 예상 수정 시각과 저장할 본문 목록
+     * @return 저장된 수정 시각을 담은 공통 성공 응답
+     */
+    @Operation(summary = "가이드 본문 일괄 저장",
+            description = "상세 조회의 updated_at을 정밀도 그대로 expected_updated_at에 전달합니다. "
+                    + "모든 대상이 유효할 때 하나의 트랜잭션에서 지정한 본문만 저장합니다. "
+                    + "같은 페이지와 대상의 조합은 한 번만 지정할 수 있습니다. "
+                    + "빈 문자열과 공백을 그대로 저장하며, 값이 같으면 수정 시각을 유지합니다.",
+            requestBody = @RequestBody(required = true, content = @Content(mediaType = "application/json",
+                    schema = @Schema(implementation = GuidBodiesUpdateRequest.class),
+                    examples = {
+                            @ExampleObject(name = "GRID", value = """
+                                    {"guid_type":"RESUME","expected_updated_at":"2026-11-22T10:00:00.123456Z",
+                                     "bodies":[{"page_number":1,"block_id":2,"content":"  편집한 본문  "}]}
+                                    """),
+                            @ExampleObject(name = "COVER_LETTER", value = """
+                                    {"guid_type":"COVER_LETTER","expected_updated_at":"2026-11-22T10:00:00.123456Z",
+                                     "bodies":[{"page_number":2,"paragraph_id":1,"content":""}]}
+                                    """)
+                    })))
+    @ApiResponse(responseCode = "200", description = "본문 저장 성공과 저장 버전의 updated_at",
+            content = @Content(mediaType = "application/json",
+                    schema = @Schema(implementation = GuidBodiesUpdateEnvelope.class)))
+    @ApiResponse(responseCode = "400", description = "잘못된 JSON이나 항목 형식은 INVALID_REQUEST, "
+            + "필수값 누락, 유형 불일치, 유효하지 않거나 중복된 대상은 VALIDATION_FAILED를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
+    @ApiResponse(responseCode = "404", description = "가이드가 없거나 삭제가 먼저 확정되면 GUID_NOT_FOUND를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
+    @ApiResponse(responseCode = "409", description = "수정 시각 불일치나 동시 저장 충돌은 GUID_BODY_CONFLICT를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
+    public ResponseVo updateBodies(@Parameter(description = "등록 응답의 guid_id", required = true,
+            schema = @Schema(type = "integer", format = "int64")) long documentId, GuidBodiesUpdateRequest req);
 
     /**
      * 가이드 상세 조회의 경로 식별자와 유형별 응답을 문서화한다.
@@ -352,6 +391,17 @@ public interface GuidDocs {
         private String errorMessage;
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED)
         private GuidCreateResponse response;
+    }
+
+    /** OpenAPI에 표시할 본문 일괄 저장의 정상 응답 구조다. */
+    @Getter
+    public static final class GuidBodiesUpdateEnvelope {
+        @Schema(types = "null", requiredMode = Schema.RequiredMode.REQUIRED)
+        private String error;
+        @Schema(name = "error_message", types = "null", requiredMode = Schema.RequiredMode.REQUIRED)
+        private String errorMessage;
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+        private GuidBodiesUpdateResponse response;
     }
 
     /** OpenAPI에 표시할 수정과 삭제의 공통 성공 응답 구조다. */

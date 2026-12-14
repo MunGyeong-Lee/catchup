@@ -13,6 +13,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -220,6 +221,194 @@ public class GuidUpdateIntegrationTest {
         assertThat(afterSettings.path("bodies")).isEqualTo(afterOverwrite.path("bodies"));
     }
 
+    /** 두 레이아웃에서 여러 페이지의 본문을 저장하고 PUT과 공통 저장 상태를 확인한다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"GRID", "COVER_LETTER"})
+    public void savesBodiesAcrossPagesUsingOpenApiExample(String exampleName) throws Exception {
+        boolean cover = exampleName.equals("COVER_LETTER");
+        String targetKey = cover ? "paragraph_id" : "block_id";
+        String structure = cover
+                ? """
+                  {"pages":[{"headingId":1,"paragraphIds":[1,2,3]},{"headingId":2,"paragraphIds":[1]}]}
+                  """
+                : """
+                  {"pages":[{"orientation":"PORTRAIT","blocks":[
+                    {"id":1,"type":"TEXT","title":"첫째","placement":{"row":1,"column":1,"columnSpan":12,"rowSpan":1}},
+                    {"id":2,"type":"TEXT","title":"둘째","placement":{"row":2,"column":2,"columnSpan":8,"rowSpan":1}},
+                    {"id":3,"type":"TEXT","title":"셋째","placement":{"row":3,"column":1,"columnSpan":12,"rowSpan":1}}
+                  ]},{"orientation":"LANDSCAPE","blocks":[
+                    {"id":1,"type":"TEXT","title":"다음 페이지","placement":{"row":1,"column":3,"columnSpan":6,"rowSpan":1}},
+                    {"id":2,"type":"IMAGE_PLACEHOLDER","title":null,
+                     "placement":{"row":2,"column":3,"columnSpan":6,"rowSpan":1}}
+                  ]}]}
+                  """;
+        JsonNode openApi = this.read(this.request("/v3/api-docs").GET().build(), 200);
+        JsonNode operation = openApi.at("/paths/~1api~1documents~1{documentId}~1bodies/patch");
+        assertThat(operation.path("responses").propertyNames()).containsExactlyInAnyOrder("200", "400", "404", "409");
+        assertThat(operation.at("/requestBody/required").asBoolean()).isTrue();
+        JsonNode schemas = openApi.at("/components/schemas");
+        JsonNode schema = schemas.path("GuidBodiesUpdateRequest");
+        assertThat(schema.path("oneOf").size()).isEqualTo(2);
+        assertThat(schema.at("/discriminator/propertyName").asString()).isEqualTo("guid_type");
+        assertThat(schema.at("/properties/expected_updated_at/format").asString()).isEqualTo("date-time");
+        assertThat(schema.path("required").valueStream().map(JsonNode::asString))
+                .contains("guid_type", "expected_updated_at");
+        JsonNode itemSchema = schemas.path(cover ? "CoverLetterGuidBodyItemRequest" : "GridGuidBodyItemRequest");
+        assertThat(itemSchema.path("required").valueStream().map(JsonNode::asString))
+                .containsExactlyInAnyOrder("page_number", targetKey, "content");
+        assertThat(itemSchema.at("/properties/content/type").asString()).isEqualTo("string");
+        assertThat(schemas.at("/GuidBodiesUpdateResponse/properties/updated_at/format").asString())
+                .isEqualTo("date-time");
+        JsonNode layoutSchema = schemas.path(cover ? "CoverLetterGuidBodiesUpdateRequest" : "GridGuidBodiesUpdateRequest");
+        JsonNode bodiesSchema = layoutSchema.at("/allOf/1/properties/bodies");
+        assertThat(bodiesSchema.path("minItems").asInt()).isEqualTo(1);
+
+        ObjectNode batch = (ObjectNode) operation.at("/requestBody/content/application~1json/examples/"
+                + exampleName + "/value").deepCopy();
+        String guidType = batch.path("guid_type").asString();
+        long templateId = this.insertTemplate(guidType, structure);
+        ObjectNode createPayload = (ObjectNode) openApi.at("/paths/~1api~1documents/post/requestBody/content/"
+                + "application~1json/examples/" + exampleName + "/value").deepCopy();
+        createPayload.put("template_id", templateId);
+        if (cover) {
+            createPayload.withArray("pages").get(0).withArray("paragraphs").addObject()
+                    .put("paragraph_id", 3).put("guidelines", "");
+            createPayload.withArray("pages").addObject().put("page_number", 2)
+                    .putArray("paragraphs").addObject().put("paragraph_id", 1).put("guidelines", "");
+        } else {
+            createPayload.withArray("pages").get(0).withArray("blocks").addObject().put("block_id", 2);
+            createPayload.withArray("pages").get(0).withArray("blocks").addObject().put("block_id", 3);
+            createPayload.withArray("pages").addObject().put("page_number", 2)
+                    .putArray("blocks").addObject().put("block_id", 1);
+            createPayload.withArray("pages").get(1).withArray("blocks").addObject().put("block_id", 2);
+        }
+        long guidId = this.create(createPayload);
+
+        ObjectNode outside = this.bodyItem(targetKey, 1, 3, "대상 밖 본문");
+        ObjectNode overwritten = this.bodyItem(targetKey, 1, 1, "기존 본문");
+        this.read(this.putBody(guidId, outside.toString()), 200);
+        this.read(this.putBody(guidId, overwritten.toString()), 200);
+        OffsetDateTime preciseVersion = OffsetDateTime.parse("2026-11-22T10:00:00.123456Z");
+        this.jdbcTemplate.update("UPDATE guids SET updated_at = ? WHERE guid_id = ?", preciseVersion, guidId);
+        JsonNode before = this.detail(guidId);
+        assertThat(before.path("updated_at").asString()).isEqualTo(preciseVersion.toString());
+        batch.put("expected_updated_at", before.path("updated_at").asString());
+        ObjectNode firstPageFirstTarget = this.bodyItem(targetKey, 1, 1, "");
+        ObjectNode firstPageSecondTarget = this.bodyItem(targetKey, 1, 2, "  ");
+        ObjectNode secondPageFirstTarget = this.bodyItem(targetKey, 2, 1, "둘째 페이지");
+        batch.putArray("bodies").add(firstPageSecondTarget).add(secondPageFirstTarget).add(firstPageFirstTarget);
+
+        ObjectNode roundedVersion = batch.deepCopy().put("expected_updated_at", "2026-11-22T10:00:00.123Z");
+        this.assertError(this.patchBodies(guidId, roundedVersion), 409, "GUID_BODY_CONFLICT");
+        ObjectNode invalidTarget = batch.deepCopy();
+        invalidTarget.withArray("bodies").add(this.bodyItem(targetKey, 2, 2, "잘못된 대상"));
+        this.assertError(this.patchBodies(guidId, invalidTarget), 400, "VALIDATION_FAILED");
+        String otherType = cover ? "RESUME" : "COVER_LETTER";
+        String otherTargetKey = cover ? "block_id" : "paragraph_id";
+        String conflictingTypes = """
+                {"guid_type":"%s","guid_type":"%s","expected_updated_at":"%s","bodies":[%s]}
+                """.formatted(otherType, guidType, preciseVersion, this.bodyItem(otherTargetKey, 1, 1, "잘못된 유형"));
+        this.assertError(this.patchBodies(guidId, conflictingTypes), 400, "VALIDATION_FAILED");
+        assertThat(this.detail(guidId)).isEqualTo(before);
+        JsonNode saved = this.read(this.patchBodies(guidId, batch), 200);
+        JsonNode after = this.detail(guidId);
+        assertThat(saved.at("/response/updated_at")).isEqualTo(after.path("updated_at"));
+        assertThat(after.path("updated_at")).isNotEqualTo(before.path("updated_at"));
+        assertThat(after.path("bodies").valueStream().toList())
+                .containsExactly(outside, firstPageFirstTarget, firstPageSecondTarget, secondPageFirstTarget);
+        for (String field : List.of("title", "template_structure", "pages", "created_at", "status")) {
+            assertThat(after.path(field)).isEqualTo(before.path(field));
+        }
+        this.assertError(this.patchBodies(guidId, batch), 409, "GUID_BODY_CONFLICT");
+        assertThat(this.detail(guidId)).isEqualTo(after);
+
+        batch.put("expected_updated_at", saved.at("/response/updated_at").asString());
+        assertThat(this.read(this.patchBodies(guidId, batch), 200)).isEqualTo(saved);
+        assertThat(this.detail(guidId)).isEqualTo(after);
+        createPayload.remove("template_id");
+        createPayload.put("title", "일괄 저장 후 제목 수정");
+        this.read(this.put(Long.toString(guidId), createPayload.toString()), 200);
+        JsonNode afterSettings = this.detail(guidId);
+        assertThat(afterSettings.path("bodies")).isEqualTo(after.path("bodies"));
+        assertThat(afterSettings.path("title").asString()).isEqualTo("일괄 저장 후 제목 수정");
+        this.read(this.putBody(guidId, overwritten.toString()), 200);
+        assertThat(this.detail(guidId).path("bodies").valueStream().toList())
+                .containsExactly(outside, overwritten, firstPageSecondTarget, secondPageFirstTarget);
+    }
+
+    /** 유효한 항목과 잘못된 위치 또는 중복이 함께 오면 기존 저장 상태를 보존한다. */
+    @Test
+    public void rejectsInvalidBatchesAtomically() throws Exception {
+        long guidId = this.createGridGuide(this.insertTemplate("RESUME", GRID_STRUCTURE));
+        ObjectNode firstBody = this.bodyItem("block_id", 1, 1, "기존 본문");
+        this.read(this.putBody(guidId, firstBody.toString()), 200);
+        JsonNode before = this.detail(guidId);
+        ObjectNode batch = this.jsonMapper.createObjectNode().put("guid_type", "RESUME")
+                .put("expected_updated_at", before.path("updated_at").asString());
+        ObjectNode valid = firstBody.deepCopy().put("content", "반영되지 않을 본문");
+        for (ObjectNode invalid : List.of(
+                this.bodyItem("block_id", 1, 1, "중복"),
+                this.bodyItem("block_id", 1, 99, "없는 블록"),
+                this.bodyItem("block_id", 2, 1, "없는 페이지"))) {
+            batch.putArray("bodies").add(valid).add(invalid);
+            this.assertError(this.patchBodies(guidId, batch), 400, "VALIDATION_FAILED");
+        }
+
+        batch.putArray("bodies").add(valid);
+        batch.put("guid_type", "PORTFOLIO");
+        this.assertError(this.patchBodies(guidId, batch), 400, "VALIDATION_FAILED");
+        batch.put("guid_type", "RESUME");
+        batch.putArray("bodies").add(valid).add(valid.deepCopy().putNull("paragraph_id"));
+        this.assertError(this.patchBodies(guidId, batch), 400, "INVALID_REQUEST");
+        assertThat(this.detail(guidId)).isEqualTo(before);
+        batch.putArray("bodies").add(valid);
+        this.assertError(this.patchBodies(Long.MAX_VALUE, batch), 404, "GUID_NOT_FOUND");
+    }
+
+    /** 현재 저장 버전을 가진 두 일괄 요청이 실제 PostgreSQL에서 경합하면 한 요청만 적용한다. */
+    @Test
+    public void returnsConflictWhenConcurrentBatchSaveWins() throws Exception {
+        long guidId = this.createGridGuide(this.insertTemplate("RESUME", GRID_STRUCTURE));
+        String updatedAt = this.detail(guidId).path("updated_at").asString();
+        ObjectNode firstBatch = this.batchWithOneBlock(updatedAt, "첫 번째 저장");
+        ObjectNode secondBatch = this.batchWithOneBlock(updatedAt, "두 번째 저장");
+        try (Connection lockingConnection = this.dataSource.getConnection()) {
+            lockingConnection.setAutoCommit(false);
+            try {
+                int lockingPid;
+                try (PreparedStatement lock = lockingConnection.prepareStatement(
+                        "SELECT pg_backend_pid() FROM guids WHERE guid_id = ? FOR UPDATE")) {
+                    lock.setLong(1, guidId);
+                    try (ResultSet result = lock.executeQuery()) {
+                        assertThat(result.next()).isTrue();
+                        lockingPid = result.getInt(1);
+                    }
+                }
+                CompletableFuture<HttpResponse<String>> firstSave = this.httpClient.sendAsync(
+                        this.patchBodies(guidId, firstBatch), HttpResponse.BodyHandlers.ofString());
+                this.awaitBlockedUpdates(lockingPid, 1);
+                CompletableFuture<HttpResponse<String>> secondSave = this.httpClient.sendAsync(
+                        this.patchBodies(guidId, secondBatch), HttpResponse.BodyHandlers.ofString());
+                this.awaitBlockedUpdates(lockingPid, 2);
+                lockingConnection.commit();
+
+                HttpResponse<String> firstResponse = firstSave.get(10, TimeUnit.SECONDS);
+                HttpResponse<String> secondResponse = secondSave.get(10, TimeUnit.SECONDS);
+                assertThat(List.of(firstResponse.statusCode(), secondResponse.statusCode()))
+                        .containsExactlyInAnyOrder(200, 409);
+                boolean firstWon = firstResponse.statusCode() == 200;
+                JsonNode success = this.readResponse(firstWon ? firstResponse : secondResponse, 200);
+                JsonNode conflict = this.readResponse(firstWon ? secondResponse : firstResponse, 409);
+                assertThat(conflict.path("error").asString()).isEqualTo("GUID_BODY_CONFLICT");
+                JsonNode after = this.detail(guidId);
+                assertThat(after.path("updated_at")).isEqualTo(success.at("/response/updated_at"));
+                assertThat(after.path("bodies")).isEqualTo((firstWon ? firstBatch : secondBatch).path("bodies"));
+            } finally {
+                lockingConnection.rollback();
+            }
+        }
+    }
+
     /** DTO를 직접 바인딩하고 서비스 호출 없이 문자열과 대상 형식 규칙을 확인한다. */
     @Test
     public void validatesBodyRequestDto() {
@@ -390,13 +579,18 @@ public class GuidUpdateIntegrationTest {
 
     /** 삭제가 먼저 커밋돼 실제 가이드 수정이 실패하면 대상 없음으로 응답한다. */
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    public void returnsGuideNotFoundWhenConcurrentDeleteWins(boolean bodyUpdate) throws Exception {
+    @ValueSource(strings = {"settings", "single", "batch"})
+    public void returnsGuideNotFoundWhenConcurrentDeleteWins(String updateType) throws Exception {
         long guidId = this.createGridGuide(this.insertTemplate("RESUME", GRID_STRUCTURE));
-        HttpRequest save = bodyUpdate ? this.putBody(guidId, """
-                {"page_number":1,"block_id":1,"content":"삭제와 경합하는 본문"}
-                """) : this.put(Long.toString(guidId), GRID_UPDATE);
-        if (bodyUpdate) {
+        String content = "삭제와 경합하는 본문";
+        HttpRequest save = switch (updateType) {
+            case "single" -> this.putBody(guidId, this.bodyItem("block_id", 1, 1, content).toString());
+            case "batch" -> this.patchBodies(guidId,
+                    this.batchWithOneBlock(this.detail(guidId).path("updated_at").asString(), content));
+            case "settings" -> this.put(Long.toString(guidId), GRID_UPDATE);
+            default -> throw new IllegalArgumentException(updateType);
+        };
+        if (updateType.equals("single")) {
             this.assertError(this.putBody(Long.MAX_VALUE, """
                     {"page_number":1,"block_id":1,"content":""}
                     """), 404, "GUID_NOT_FOUND");
@@ -528,6 +722,31 @@ public class GuidUpdateIntegrationTest {
     private HttpRequest putBody(long guidId, String payload) {
         return this.request(GUID_PATH + "/" + guidId + "/bodies").header("Content-Type", JSON)
                 .PUT(HttpRequest.BodyPublishers.ofString(payload)).build();
+    }
+
+    /** 대상 위치와 본문을 HTTP 요청 항목으로 만든다. */
+    private ObjectNode bodyItem(String targetKey, int pageNumber, int targetId, String content) {
+        return this.jsonMapper.createObjectNode().put("page_number", pageNumber)
+                .put(targetKey, targetId).put("content", content);
+    }
+
+    /** 이력서 가이드의 첫 블록을 수정하는 일괄 요청을 만든다. */
+    private ObjectNode batchWithOneBlock(String updatedAt, String content) {
+        ObjectNode batch = this.jsonMapper.createObjectNode()
+                .put("guid_type", "RESUME").put("expected_updated_at", updatedAt);
+        batch.putArray("bodies").add(this.bodyItem("block_id", 1, 1, content));
+        return batch;
+    }
+
+    /** 일괄 본문 저장 요청에 JSON을 연결한다. */
+    private HttpRequest patchBodies(long guidId, ObjectNode payload) {
+        return this.patchBodies(guidId, payload.toString());
+    }
+
+    /** 중복 키처럼 JSON 트리로 표현할 수 없는 일괄 요청을 보낸다. */
+    private HttpRequest patchBodies(long guidId, String payload) {
+        return this.request(GUID_PATH + "/" + guidId + "/bodies").header("Content-Type", JSON)
+                .method("PATCH", HttpRequest.BodyPublishers.ofString(payload)).build();
     }
 
     /** 실제 HTTP 요청의 응답을 읽는다. */
