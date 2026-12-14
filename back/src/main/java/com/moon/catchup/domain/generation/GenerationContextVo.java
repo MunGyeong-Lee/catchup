@@ -1,5 +1,7 @@
 package com.moon.catchup.domain.generation;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
 
 /**
@@ -21,7 +23,12 @@ public final class GenerationContextVo {
      * @param orderInPage 페이지 내 구조 순서
      * @param content 저장 문자열 또는 null
      */
-    private GenerationContextVo(GenerationTargetVo position, String title, int orderInPage, String content) {
+    @JsonCreator
+    private GenerationContextVo(
+            @JsonProperty("position") GenerationTargetVo position,
+            @JsonProperty("title") String title,
+            @JsonProperty("orderInPage") int orderInPage,
+            @JsonProperty("content") String content) {
         this.position = position;
         this.title = title;
         this.orderInPage = orderInPage;

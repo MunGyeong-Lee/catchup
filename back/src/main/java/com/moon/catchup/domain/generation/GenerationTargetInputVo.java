@@ -2,6 +2,8 @@ package com.moon.catchup.domain.generation;
 
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
 
 /** 생성 대상의 현재 본문, 선택 소스와 작성 설정을 담는다. */
@@ -27,10 +29,16 @@ public final class GenerationTargetInputVo {
      * @param pageGuidelines 자기소개서 문항 지침
      * @param paragraphGuidelines 자기소개서 문단 지침
      */
-    private GenerationTargetInputVo(GenerationContextVo current, List<GenerationSourceInputVo> materialList,
-                                    String directMaterial, GenerationSourceInputVo writingStyle,
-                                    String directWritingStyle, String example, String pageGuidelines,
-                                    String paragraphGuidelines) {
+    @JsonCreator
+    private GenerationTargetInputVo(
+            @JsonProperty("current") GenerationContextVo current,
+            @JsonProperty("materialList") List<GenerationSourceInputVo> materialList,
+            @JsonProperty("directMaterial") String directMaterial,
+            @JsonProperty("writingStyle") GenerationSourceInputVo writingStyle,
+            @JsonProperty("directWritingStyle") String directWritingStyle,
+            @JsonProperty("example") String example,
+            @JsonProperty("pageGuidelines") String pageGuidelines,
+            @JsonProperty("paragraphGuidelines") String paragraphGuidelines) {
         this.current = current;
         this.materialList = List.copyOf(materialList);
         this.directMaterial = directMaterial;

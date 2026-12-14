@@ -60,3 +60,31 @@ ALTER TABLE guids DROP COLUMN IF EXISTS structure_version;
 
 -- guids.template_id를 매핑하는 기존 앱 인스턴스를 모두 교체한 뒤 적용한다.
 ALTER TABLE guids DROP COLUMN IF EXISTS template_id;
+
+-- 가이드와 연결 정보가 삭제된 뒤에도 접수 시점의 생성 작업과 입력을 복원한다.
+CREATE TABLE IF NOT EXISTS generation_jobs (
+    job_id uuid PRIMARY KEY,
+    document_id bigint NOT NULL CHECK (document_id > 0),
+    requester_id uuid NOT NULL,
+    connection_id uuid NOT NULL,
+    requested_document_updated_at timestamptz NOT NULL,
+    input_snapshot jsonb NOT NULL CHECK (jsonb_typeof(input_snapshot) = 'object'),
+    target_key jsonb NOT NULL CHECK (jsonb_typeof(target_key) = 'array' AND target_key <> '[]'::jsonb),
+    status text NOT NULL,
+    application_status text CHECK (application_status IN ('APPLIED', 'EDIT_CONFLICT')),
+    draft_contents jsonb CHECK (jsonb_typeof(draft_contents) = 'array'),
+    failure_reason text CHECK (failure_reason IN ('CONNECTION_UNAVAILABLE', 'USAGE_LIMIT_REACHED', 'GENERATION_FAILED')),
+    revision bigint NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT generation_jobs_state_check CHECK (
+        (status IN ('QUEUED', 'RUNNING') AND application_status IS NULL AND draft_contents IS NULL AND failure_reason IS NULL)
+        OR (status = 'FAILED' AND application_status IS NULL AND draft_contents IS NULL AND failure_reason IS NOT NULL)
+        OR (status = 'SUCCEEDED' AND application_status IS NOT NULL AND draft_contents IS NOT NULL
+            AND jsonb_array_length(draft_contents) = jsonb_array_length(target_key) AND failure_reason IS NULL)
+    )
+);
+
+-- 대상이 많아도 B-tree 항목 크기 제한에 걸리지 않도록 정규화한 목록을 고정 길이로 인덱싱한다.
+CREATE UNIQUE INDEX IF NOT EXISTS generation_jobs_active_target_unique
+    ON generation_jobs (requester_id, document_id, sha256(target_key::text::bytea))
+    WHERE status IN ('QUEUED', 'RUNNING');

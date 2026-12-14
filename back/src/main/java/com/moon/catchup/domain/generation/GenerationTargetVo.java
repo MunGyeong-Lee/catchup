@@ -1,5 +1,7 @@
 package com.moon.catchup.domain.generation;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 
@@ -17,7 +19,11 @@ public final class GenerationTargetVo {
      * @param blockId 그리드 블록 식별자 또는 null
      * @param paragraphId 자기소개서 문단 식별자 또는 null
      */
-    private GenerationTargetVo(int pageNumber, Integer blockId, Integer paragraphId) {
+    @JsonCreator
+    private GenerationTargetVo(
+            @JsonProperty("pageNumber") int pageNumber,
+            @JsonProperty("blockId") Integer blockId,
+            @JsonProperty("paragraphId") Integer paragraphId) {
         this.pageNumber = pageNumber;
         this.blockId = blockId;
         this.paragraphId = paragraphId;
