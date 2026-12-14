@@ -1,0 +1,198 @@
+package com.moon.catchup.service.generation;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+
+import java.time.Instant;
+import java.util.List;
+
+import com.moon.catchup.common.http.ApiException;
+import com.moon.catchup.common.http.ErrorCode;
+import com.moon.catchup.domain.generation.GenerationContextVo;
+import com.moon.catchup.domain.generation.GenerationInputVo;
+import com.moon.catchup.domain.generation.GenerationTargetInputVo;
+import com.moon.catchup.domain.generation.GenerationTargetVo;
+import com.moon.catchup.domain.guid.GuidBodyVo;
+import com.moon.catchup.domain.source.SourceType;
+import com.moon.catchup.service.guid.GuidService;
+import jakarta.persistence.EntityManager;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
+
+/** PostgreSQL 가이드에서 생성 입력과 현재 편집 문맥을 복사하는 흐름을 검증한다. */
+@SpringBootTest
+@Transactional
+public class GenerationInputIntegrationTest {
+    @Autowired private GenerationInputService generationInputService;
+    @Autowired private GuidService guidService;
+    @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private EntityManager entityManager;
+
+    /** 선택한 그리드 블록의 입력과 다른 페이지의 편집 본문을 같은 저장 시각 기준으로 복사한다. */
+    @Test
+    public void copiesGridMaterialsAndOtherPagesWithEditedBody() {
+        long companyId = this.insertSource("TARGET_COMPANY", """
+                {"companyName":"지원회사","jobTitle":"백엔드"}
+                """);
+        long styleId = this.insertSource("WRITING_STYLE", """
+                {"content":"간결하게"}
+                """);
+        long guidId = this.insertGrid(companyId, styleId);
+        this.guidService.updateBody(guidId, GuidBodyVo.of(2, 8, " 최신 편집 "));
+        this.entityManager.flush();
+        this.entityManager.clear();
+        Instant updatedAt = this.guidService.get(guidId).getUpdatedAt();
+
+        GenerationInputVo all = this.generationInputService.createForAll(guidId);
+        assertThat(all.getContextList()).isEmpty();
+        assertThat(all.getTargetList()).extracting(target -> target.getCurrent().getPosition())
+                .containsExactly(GenerationTargetVo.ofBlock(1, 8), GenerationTargetVo.ofBlock(1, 2),
+                        GenerationTargetVo.ofBlock(2, 8));
+
+        GenerationInputVo input = this.generationInputService.createForSelected(guidId,
+                List.of(GenerationTargetVo.ofBlock(1, 8)));
+
+        assertThat(input.getDocumentId()).isEqualTo(guidId);
+        assertThat(input.getRequestedDocumentUpdatedAt()).isEqualTo(updatedAt);
+        GenerationTargetInputVo target = input.getTargetList().getFirst();
+        assertThat(target.getCurrent().getPosition()).isEqualTo(GenerationTargetVo.ofBlock(1, 8));
+        assertThat(target.getCurrent().getContent()).isEmpty();
+        assertThat(target.getMaterialList()).singleElement().satisfies(source -> {
+            assertThat(source.getSourceType()).isEqualTo(SourceType.TARGET_COMPANY);
+            assertThat(source.getDetails()).containsEntry("jobTitle", "백엔드");
+        });
+        assertThat(target.getDirectMaterial()).isEqualTo("직접 소재");
+        assertThat(target.getWritingStyle().getDetails()).containsEntry("content", "간결하게");
+        assertThat(target.getDirectWritingStyle()).isEqualTo("직접 문체");
+        assertThat(target.getExample()).isEqualTo("예시");
+        assertThat(input.getContextList()).extracting(GenerationContextVo::getPosition)
+                .containsExactly(GenerationTargetVo.ofBlock(1, 2), GenerationTargetVo.ofBlock(2, 8));
+        assertThat(input.getContextList()).extracting(GenerationContextVo::getTitle).containsExactly("미저장", "두 번째 페이지");
+        assertThat(input.getContextList()).extracting(GenerationContextVo::getOrderInPage).containsExactly(3, 1);
+        assertThat(input.getContextList()).extracting(GenerationContextVo::getContent).containsExactly(null, " 최신 편집 ");
+
+        this.jdbcTemplate.update("""
+                UPDATE sources SET details = '{"companyName":"변경된 회사"}'::jsonb WHERE source_id = ?
+                """, companyId);
+        this.guidService.updateBody(guidId, GuidBodyVo.of(2, 8, "후속 편집"));
+        this.entityManager.flush();
+        this.entityManager.clear();
+        assertThat(target.getMaterialList().getFirst().getDetails()).containsEntry("jobTitle", "백엔드");
+        assertThat(input.getContextList().getLast().getContent()).isEqualTo(" 최신 편집 ");
+        assertThatExceptionOfType(UnsupportedOperationException.class)
+                .isThrownBy(() -> target.getMaterialList().getFirst().getDetails().clear());
+        assertThatExceptionOfType(UnsupportedOperationException.class).isThrownBy(input.getTargetList()::clear);
+    }
+
+    /** 전체·선택 생성 결과의 순서와 페이지별 같은 문단 ID 및 빈 지침을 검증한다. */
+    @Test
+    public void preservesCoverLetterOrderAndBlankSettings() {
+        long guidId = this.insertGuide("COVER_LETTER", """
+                {"templateStructure":{"pages":[{"headingId":1,"paragraphIds":[9,2]},
+                                               {"headingId":2,"paragraphIds":[9]}]},
+                 "pages":[
+                   {"pageNumber":1,"question":"지원 동기","materials":{"sourceIds":[]},"guidelines":"문항 지침",
+                    "paragraphs":[{"paragraphId":9,"guidelines":""},{"paragraphId":2,"guidelines":"성과부터"}]},
+                   {"pageNumber":2,"question":"포부",
+                    "paragraphs":[{"paragraphId":9,"guidelines":"구체적으로"}]}]}
+                """);
+        GenerationTargetVo first = GenerationTargetVo.ofParagraph(1, 9);
+        GenerationTargetVo second = GenerationTargetVo.ofParagraph(1, 2);
+        GenerationTargetVo last = GenerationTargetVo.ofParagraph(2, 9);
+
+        GenerationInputVo all = this.generationInputService.createForAll(guidId);
+        assertThat(all.getContextList()).isEmpty();
+        assertThat(all.getTargetList()).extracting(target -> target.getCurrent().getPosition())
+                .containsExactly(first, second, last);
+        assertThat(all.getTargetList()).extracting(target -> target.getCurrent().getContent())
+                .containsExactly(null, null, null);
+        assertThat(all.getTargetList().getFirst().getMaterialList()).isEmpty();
+        assertThat(all.getTargetList().getFirst().getParagraphGuidelines()).isEmpty();
+        assertThat(all.getTargetList().getFirst().getPageGuidelines()).isEqualTo("문항 지침");
+
+        GenerationInputVo selected = this.generationInputService.createForSelected(guidId, List.of(last, first));
+        assertThat(selected.getTargetList()).extracting(target -> target.getCurrent().getPosition())
+                .containsExactly(first, last);
+        assertThat(selected.getContextList()).singleElement().satisfies(context -> {
+            assertThat(context.getPosition()).isEqualTo(second);
+            assertThat(context.getTitle()).isEqualTo("지원 동기");
+            assertThat(context.getOrderInPage()).isEqualTo(2);
+        });
+    }
+
+    /** 잘못된 위치는 거부하고, 관련 없는 블록의 삭제된 소재는 참고 문맥에 영향을 주지 않는다. */
+    @Test
+    public void validatesWritableTargetsAndSelectedReferences() {
+        long sourceId = this.insertSource("OTHER_TEXT", "{\"content\":\"참고\"}");
+        long guidId = this.insertGrid(sourceId, sourceId);
+        assertThatExceptionOfType(ApiException.class)
+                .isThrownBy(() -> this.generationInputService.createForSelected(guidId,
+                        List.of(GenerationTargetVo.ofBlock(1, 7))))
+                .satisfies(error -> assertThat(error.getCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));
+        assertThatExceptionOfType(ApiException.class)
+                .isThrownBy(() -> this.generationInputService.createForAll(guidId))
+                .satisfies(error -> assertThat(error.getFieldErrors()).containsKey("writing_style"));
+
+        this.jdbcTemplate.update("DELETE FROM sources WHERE source_id = ?", sourceId);
+        this.entityManager.clear();
+        assertThat(this.generationInputService.createForSelected(guidId, List.of(GenerationTargetVo.ofBlock(2, 8)))
+                .getContextList()).hasSize(2);
+        assertThatExceptionOfType(ApiException.class)
+                .isThrownBy(() -> this.generationInputService.createForAll(guidId))
+                .satisfies(error -> assertThat(error.getCode()).isEqualTo(ErrorCode.SOURCE_NOT_FOUND));
+    }
+
+    /**
+     * 반복된 블록 ID와 이미지 자리가 포함된 두 페이지 그리드 가이드를 저장한다.
+     * @param materialId 첫 블록의 소재 식별자
+     * @param styleId 첫 블록의 문체 식별자
+     * @return 저장된 가이드 식별자
+     */
+    private long insertGrid(long materialId, long styleId) {
+        return this.insertGuide("RESUME", """
+                {"templateStructure":{"pages":[
+                  {"orientation":"PORTRAIT","blocks":[
+                    {"id":8,"type":"TEXT","title":"첫 블록","placement":{"row":1,"column":1,"columnSpan":12,"rowSpan":1}},
+                    {"id":7,"type":"IMAGE_PLACEHOLDER","placement":{"row":2,"column":1,"columnSpan":12,"rowSpan":1}},
+                    {"id":2,"type":"TEXT","title":"미저장","placement":{"row":3,"column":1,"columnSpan":12,"rowSpan":1}}]},
+                  {"orientation":"PORTRAIT","blocks":[
+                    {"id":8,"type":"TEXT","title":"두 번째 페이지",
+                     "placement":{"row":1,"column":1,"columnSpan":12,"rowSpan":1}}]}]},
+                 "pages":[
+                   {"pageNumber":1,"blocks":[{"blockId":8,"materials":{"sourceIds":[%d],"directInput":"직접 소재"},
+                    "writingStyle":{"sourceId":%d,"directInput":"직접 문체"},"example":"예시"},
+                    {"blockId":7},{"blockId":2}]},
+                   {"pageNumber":2,"blocks":[{"blockId":8}]}],
+                 "bodies":[{"pageNumber":2,"targetId":8,"text":"기존 본문"},{"pageNumber":1,"targetId":8,"text":""}]}
+                """.formatted(materialId, styleId));
+    }
+
+    /**
+     * 저장 형식의 가이드 픽스처를 삽입한다.
+     * @param type 가이드 유형
+     * @param content 가이드 콘텐츠 JSON
+     * @return 저장된 가이드 식별자
+     */
+    private long insertGuide(String type, String content) {
+        return this.jdbcTemplate.queryForObject("""
+                INSERT INTO guids (guid_type, title, status, content)
+                VALUES (?, '가이드', 'DRAFT', CAST(? AS jsonb)) RETURNING guid_id
+                """, Long.class, type, content);
+    }
+
+    /**
+     * 생성에서 참조할 소스 픽스처를 삽입한다.
+     * @param type 소스 유형
+     * @param details 저장할 상세 JSON
+     * @return 저장된 소스 식별자
+     */
+    private long insertSource(String type, String details) {
+        return this.jdbcTemplate.queryForObject("""
+                INSERT INTO sources (source_type, name, details)
+                VALUES (?, '소스', CAST(? AS jsonb)) RETURNING source_id
+                """, Long.class, type, details);
+    }
+}
