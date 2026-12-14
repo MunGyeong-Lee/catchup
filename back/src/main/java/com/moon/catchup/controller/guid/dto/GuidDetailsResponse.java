@@ -1,6 +1,7 @@
 package com.moon.catchup.controller.guid.dto;
 
 import java.time.Instant;
+import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.moon.catchup.domain.guid.CoverLetterGuidContentVo;
@@ -53,6 +54,11 @@ public abstract sealed class GuidDetailsResponse permits GridGuidDetailsResponse
             requiredMode = Schema.RequiredMode.REQUIRED)
     private final Instant updatedAt;
 
+    /** 저장 순서의 본문 목록 */
+    @JsonProperty("bodies")
+    @Schema(description = "저장된 본문 목록. 저장한 본문이 없으면 빈 배열", requiredMode = Schema.RequiredMode.REQUIRED)
+    private final List<GuidBodyResponse> bodies;
+
     /**
      * 저장된 가이드의 공통 필드를 초기화한다.
      *
@@ -65,6 +71,9 @@ public abstract sealed class GuidDetailsResponse permits GridGuidDetailsResponse
         this.status = guid.getStatus();
         this.createdAt = guid.getCreatedAt();
         this.updatedAt = guid.getUpdatedAt();
+        this.bodies = guid.getBodyList().stream()
+                .map(body -> GuidBodyResponse.from(body, guid.getGuidType()))
+                .toList();
     }
 
     /**

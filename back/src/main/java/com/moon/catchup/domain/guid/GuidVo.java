@@ -1,6 +1,7 @@
 package com.moon.catchup.domain.guid;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 
 import com.moon.catchup.domain.guid.GuidEntity.GuidStatus;
@@ -16,6 +17,7 @@ public final class GuidVo {
     private final Instant createdAt;
     private final Instant updatedAt;
     private final GuidContentVo content;
+    private final List<GuidBodyVo> bodyList;
 
     /**
      * 등록할 가이드의 값을 초기화한다.
@@ -32,6 +34,7 @@ public final class GuidVo {
         this.createdAt = null;
         this.updatedAt = null;
         this.content = content;
+        this.bodyList = List.of();
     }
 
     /**
@@ -48,6 +51,7 @@ public final class GuidVo {
         this.createdAt = guid.getCreatedAt();
         this.updatedAt = guid.getUpdatedAt();
         this.content = content;
+        this.bodyList = GuidBodyVo.restoreList(guid.getContent());
     }
 
     /**
@@ -65,7 +69,7 @@ public final class GuidVo {
     }
 
     /**
-     * 저장된 공통 정보와 이미 복원한 콘텐츠를 결합한다.
+     * 같은 엔티티에서 읽은 공통 정보, 구조와 작성 설정, 본문을 결합한다.
      *
      * @param guid 저장된 가이드 엔티티
      * @param content 저장된 유형에 맞는 콘텐츠

@@ -24,12 +24,14 @@ public interface GuidDocs {
      * 가이드 상세 조회의 경로 식별자와 유형별 응답을 문서화한다.
      *
      * @param documentId 저장된 가이드 식별자
-     * @return 저장된 템플릿 복사본과 작성 설정을 담은 공통 응답
+     * @return 같은 저장 상태의 템플릿 복사본, 작성 설정과 본문을 담은 공통 응답
      */
     @Operation(summary = "가이드 상세 조회",
             description = "등록 응답의 guid_id로 가이드를 조회합니다. "
-                    + "가이드에 저장된 템플릿 복사본과 작성 설정을 저장 순서대로 반환합니다. "
-                    + "원본 템플릿을 삭제한 뒤에도 조회할 수 있습니다.")
+                    + "가이드의 같은 저장 상태에서 템플릿 복사본, 작성 설정과 본문을 반환합니다. "
+                    + "본문은 저장 순서의 bodies 배열에 있으며, 저장한 본문이 없으면 빈 배열입니다. "
+                    + "그리드형은 block_id, 자기소개서는 paragraph_id를 page_number와 함께 반환합니다. "
+                    + "빈 문자열과 공백을 그대로 반환하며, 원본 템플릿을 삭제한 뒤에도 조회할 수 있습니다.")
     @ApiResponse(responseCode = "200", description = "유형별 가이드 상세",
             content = @Content(mediaType = "application/json",
                     schema = @Schema(implementation = GuidDetailsEnvelope.class),
@@ -39,6 +41,8 @@ public interface GuidDocs {
                                       "guid_id":42,"guid_type":"RESUME","title":"이력서 가이드",
                                       "status":"DRAFT","created_at":"2026-11-22T10:00:00Z",
                                       "updated_at":"2026-11-22T10:00:00Z",
+                                      "bodies":[{"page_number":1,"block_id":2,"content":"  정산 배치를 개선했습니다.  "},
+                                                {"page_number":1,"block_id":1,"content":""}],
                                       "template_structure":{"pages":[{"orientation":"PORTRAIT","blocks":[
                                         {"id":2,"type":"TEXT","title":"경력",
                                          "placement":{"row":1,"column":1,"column_span":12,"row_span":1}},
@@ -55,6 +59,8 @@ public interface GuidDocs {
                                       "guid_id":43,"guid_type":"COVER_LETTER","title":"자기소개서 가이드",
                                       "status":"DRAFT","created_at":"2026-11-22T10:00:00Z",
                                       "updated_at":"2026-11-22T10:00:00Z",
+                                      "bodies":[{"page_number":1,"paragraph_id":1,"content":"  지원 동기  "},
+                                                {"page_number":2,"paragraph_id":1,"content":""}],
                                       "template_structure":{"pages":[{"heading_id":1,"paragraph_ids":[2,1]},
                                                                      {"heading_id":2,"paragraph_ids":[1]}]},
                                       "pages":[{"page_number":1,"question":"지원 동기는 무엇인가요?",
