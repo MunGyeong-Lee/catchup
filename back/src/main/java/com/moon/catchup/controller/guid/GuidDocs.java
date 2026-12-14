@@ -2,6 +2,7 @@ package com.moon.catchup.controller.guid;
 
 import com.moon.catchup.common.http.PageResponse;
 import com.moon.catchup.common.http.ResponseVo;
+import com.moon.catchup.controller.guid.dto.GuidBodyUpdateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateResponse;
 import com.moon.catchup.controller.guid.dto.GuidDetailsResponse;
@@ -20,6 +21,44 @@ import lombok.Getter;
 /** 가이드 등록, 목록·상세 조회, 수정과 삭제 API의 요청과 응답을 문서화한다. */
 @Tag(name = "Guides")
 public interface GuidDocs {
+    /**
+     * 단일 대상 본문 저장의 요청과 성공·실패 응답을 문서화한다.
+     *
+     * @param documentId 저장된 가이드 식별자
+     * @param req 페이지 번호, 대상 식별자와 본문
+     * @return 응답 데이터가 없는 공통 성공 응답
+     */
+    @Operation(summary = "가이드 본문 저장",
+            description = "page_number와 함께 그리드형의 block_id 또는 자기소개서의 paragraph_id 중 "
+                    + "가이드 유형에 맞는 키 하나를 지정합니다. content는 필수 문자열이며 빈 문자열과 공백을 "
+                    + "그대로 저장합니다. 다른 대상의 본문과 작성 설정을 보존합니다. "
+                    + "수정 버전 없이 순서대로 저장에 성공하면 마지막 값을 적용합니다.",
+            requestBody = @RequestBody(required = true, content = @Content(mediaType = "application/json",
+                    schema = @Schema(implementation = GuidBodyUpdateRequest.class),
+                    examples = {
+                            @ExampleObject(name = "GRID", value = """
+                                    {"page_number":1,"block_id":2,"content":"  편집한 본문  "}
+                                    """),
+                            @ExampleObject(name = "COVER_LETTER", value = """
+                                    {"page_number":1,"paragraph_id":2,"content":""}
+                                    """)
+                    })))
+    @ApiResponse(responseCode = "200", description = "본문 저장 성공",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class),
+                    examples = @ExampleObject(value = """
+                            {"error":null,"error_message":null,"response":null}
+                            """)))
+    @ApiResponse(responseCode = "400",
+            description = "요청 형식이 잘못되면 INVALID_REQUEST, 필수값, 대상 키의 개수·유형 또는 "
+                    + "저장된 템플릿 복사본의 본문 위치가 유효하지 않으면 VALIDATION_FAILED를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
+    @ApiResponse(responseCode = "404", description = "가이드가 없거나 삭제가 먼저 확정되면 GUID_NOT_FOUND를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
+    @ApiResponse(responseCode = "409", description = "동시 저장의 낙관적 잠금 충돌은 GUID_BODY_CONFLICT를 반환합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
+    public ResponseVo updateBody(@Parameter(description = "등록 응답의 guid_id", required = true,
+            schema = @Schema(type = "integer", format = "int64")) long documentId, GuidBodyUpdateRequest req);
+
     /**
      * 가이드 상세 조회의 경로 식별자와 유형별 응답을 문서화한다.
      *

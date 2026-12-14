@@ -4,11 +4,14 @@ import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.common.http.PageResponse;
 import com.moon.catchup.common.http.ResponseVo;
+import com.moon.catchup.controller.guid.dto.GuidBodyUpdateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateResponse;
 import com.moon.catchup.controller.guid.dto.GuidDetailsResponse;
 import com.moon.catchup.controller.guid.dto.GuidListResponse;
 import com.moon.catchup.controller.guid.dto.GuidUpdateRequest;
+import com.moon.catchup.domain.guid.GuidBodyVo;
+import com.moon.catchup.domain.template.TemplateLayoutType;
 import com.moon.catchup.service.guid.GuidService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -64,7 +67,7 @@ public class GuidController implements GuidDocs {
      * @param documentId 수정할 가이드 식별자
      * @param req 가이드 유형, 제목과 페이지별 작성 설정
      * @return 응답 데이터가 없는 공통 성공 응답
-     * @throws ApiException 가이드, 원본 템플릿 또는 소스가 없거나 작성 설정이 유효하지 않은 경우
+     * @throws ApiException 가이드 또는 소스가 없거나 작성 설정이 유효하지 않은 경우
      */
     @Override
     @PutMapping(path = "/api/documents/{documentId}", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -73,6 +76,34 @@ public class GuidController implements GuidDocs {
             this.guidService.update(documentId, req);
         } catch (OptimisticLockingFailureException updateFailure) {
             throw this.resolveUpdateFailure(documentId, updateFailure);
+        }
+        return ResponseVo.buildResponse();
+    }
+
+    /**
+     * 가이드 본문 저장
+     *
+     * @param documentId 수정할 가이드 식별자
+     * @param req 저장할 단일 대상의 위치와 본문
+     * @return 응답 데이터가 없는 공통 성공 응답
+     * @throws ApiException 가이드가 없거나 위치가 유효하지 않거나 동시 저장이 충돌한 경우
+     */
+    @Override
+    @PutMapping(path = "/api/documents/{documentId}/bodies", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseVo updateBody(
+            @PathVariable("documentId") long documentId, @Valid @RequestBody GuidBodyUpdateRequest req) {
+        boolean paragraphTarget = req.getParagraphId() != null;
+        int targetId = paragraphTarget ? req.getParagraphId() : req.getBlockId();
+        TemplateLayoutType targetLayout = paragraphTarget ? TemplateLayoutType.PARAGRAPH : TemplateLayoutType.GRID;
+        try {
+            this.guidService.updateBody(documentId, GuidBodyVo.of(req.getPageNumber(), targetId, req.getContent()),
+                    targetLayout);
+        } catch (OptimisticLockingFailureException updateFailure) {
+            RuntimeException resolvedFailure = this.resolveUpdateFailure(documentId, updateFailure);
+            if (resolvedFailure != updateFailure) {
+                throw resolvedFailure;
+            }
+            throw new ApiException(ErrorCode.GUID_BODY_CONFLICT, updateFailure);
         }
         return ResponseVo.buildResponse();
     }
