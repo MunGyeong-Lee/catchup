@@ -8,6 +8,7 @@ import com.moon.catchup.controller.guid.dto.GuidUpdateRequest;
 import com.moon.catchup.domain.guid.GuidBodyVo;
 import com.moon.catchup.domain.guid.GuidSummaryVo;
 import com.moon.catchup.domain.guid.GuidVo;
+import com.moon.catchup.domain.template.TemplateLayoutType;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Page;
 
@@ -86,6 +87,17 @@ public interface GuidService {
      * @throws OptimisticLockingFailureException 조회 후 가이드가 변경되거나 삭제된 경우
      */
     public void updateBody(long guidId, GuidBodyVo body);
+
+    /**
+     * 요청이 지정한 대상 유형을 확인하고 {@link #updateBody(long, GuidBodyVo)}의 규칙으로 본문을 저장한다.
+     *
+     * @param guidId 수정할 가이드 식별자
+     * @param body 대상 위치와 저장할 본문
+     * @param targetLayout 블록이면 GRID, 문단이면 PARAGRAPH
+     * @throws ApiException 가이드가 없거나 대상 유형, 위치 또는 본문이 유효하지 않은 경우
+     * @throws OptimisticLockingFailureException 조회 후 가이드가 변경되거나 삭제된 경우
+     */
+    public void updateBody(long guidId, GuidBodyVo body, TemplateLayoutType targetLayout);
 
     /**
      * 식별자로 대상 가이드를 삭제한다.

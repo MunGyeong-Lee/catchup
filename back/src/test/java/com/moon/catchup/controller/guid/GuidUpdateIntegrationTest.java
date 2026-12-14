@@ -1,6 +1,7 @@
 package com.moon.catchup.controller.guid;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.net.URI;
@@ -19,6 +20,10 @@ import java.util.concurrent.TimeUnit;
 
 import javax.sql.DataSource;
 
+import com.moon.catchup.controller.guid.dto.GuidBodyUpdateRequest;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.Validation;
+import jakarta.validation.ValidatorFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -29,6 +34,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.exc.MismatchedInputException;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -150,6 +156,178 @@ public class GuidUpdateIntegrationTest {
         assertThat(this.detail(guidId)).isEqualTo(after);
     }
 
+    /** OpenAPI의 두 요청 예시로 실제 본문을 저장하고 상세 응답과 기존 수정 API를 검증한다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"GRID", "COVER_LETTER"})
+    public void savesBodyUsingOpenApiExample(String exampleName) throws Exception {
+        JsonNode openApi = this.read(this.request("/v3/api-docs").GET().build(), 200);
+        JsonNode operation = openApi.at("/paths/~1api~1documents~1{documentId}~1bodies/put");
+        assertThat(operation.path("responses").propertyNames()).containsExactlyInAnyOrder("200", "400", "404", "409");
+        assertThat(operation.at("/requestBody/required").asBoolean()).isTrue();
+        JsonNode schema = openApi.at("/components/schemas/GuidBodyUpdateRequest");
+        assertThat(schema.path("required").valueStream().map(JsonNode::asString))
+                .containsExactlyInAnyOrder("page_number", "content");
+        assertThat(schema.path("properties").propertyNames())
+                .containsExactlyInAnyOrder("page_number", "block_id", "paragraph_id", "content");
+        assertThat(schema.at("/properties/content/type").asString()).isEqualTo("string");
+        ObjectNode body = (ObjectNode) operation.at("/requestBody/content/application~1json/examples/" + exampleName
+                + "/value");
+        boolean cover = exampleName.equals("COVER_LETTER");
+        String targetKey = cover ? "paragraph_id" : "block_id";
+        JsonNode createExample = openApi.at("/paths/~1api~1documents/post/requestBody/content/application~1json/examples/"
+                + exampleName + "/value");
+        ObjectNode createPayload = (ObjectNode) createExample.deepCopy();
+        String guidType = createPayload.path("guid_type").asString();
+        createPayload.put("template_id", this.insertTemplate(guidType, cover ? COVER_STRUCTURE
+                : GRID_STRUCTURE.replace("\"id\":1", "\"id\":2")));
+        if (!cover) {
+            ((ObjectNode) createPayload.at("/pages/0/blocks/0")).put("block_id", 2);
+        }
+        long guidId = this.create(createPayload);
+        JsonNode before = this.detail(guidId);
+        assertThat(before.path("bodies").size()).isZero();
+
+        JsonNode success = this.read(this.putBody(guidId, body.toString()), 200);
+        assertThat(success).isEqualTo(this.jsonMapper.readTree("""
+                {"error":null,"error_message":null,"response":null}
+                """));
+        JsonNode firstSave = this.detail(guidId);
+        assertThat(firstSave.at("/bodies/0")).isEqualTo(body);
+        for (String field : List.of("title", "template_structure", "pages")) {
+            assertThat(firstSave.path(field)).isEqualTo(before.path(field));
+        }
+
+        if (cover) {
+            ObjectNode otherBody = body.deepCopy().put(targetKey, 1).put("content", "다른 문단");
+            this.read(this.putBody(guidId, otherBody.toString()), 200);
+            assertThat(this.detail(guidId).at("/bodies/1")).isEqualTo(otherBody);
+            this.assertError(this.putBody(guidId, """
+                    {"page_number":1,"block_id":1,"content":""}
+                    """), 400, "VALIDATION_FAILED");
+        }
+        JsonNode beforeOverwrite = this.detail(guidId);
+        ObjectNode lastBody = body.deepCopy().put("content", "  ");
+        this.read(this.putBody(guidId, lastBody.toString()), 200);
+        JsonNode afterOverwrite = this.detail(guidId);
+        assertThat(afterOverwrite.at("/bodies/0")).isEqualTo(lastBody);
+        assertThat(afterOverwrite.at("/bodies/1")).isEqualTo(beforeOverwrite.at("/bodies/1"));
+
+        createPayload.remove("template_id");
+        createPayload.put("title", "기존 API에서 수정한 제목");
+        this.read(this.put(Long.toString(guidId), createPayload.toString()), 200);
+        JsonNode afterSettings = this.detail(guidId);
+        assertThat(afterSettings.path("title").asString()).isEqualTo("기존 API에서 수정한 제목");
+        assertThat(afterSettings.path("bodies")).isEqualTo(afterOverwrite.path("bodies"));
+    }
+
+    /** DTO를 직접 바인딩하고 서비스 호출 없이 문자열과 대상 형식 규칙을 확인한다. */
+    @Test
+    public void validatesBodyRequestDto() {
+        JsonMapper mapper = JsonMapper.builder().build();
+        GuidBodyUpdateRequest valid = mapper.readValue("""
+                {"page_number":1,"block_id":1,"content":"  "}
+                """, GuidBodyUpdateRequest.class);
+        GuidBodyUpdateRequest invalid = mapper.readValue("""
+                {"page_number":1,"block_id":1,"paragraph_id":1,"content":null}
+                """, GuidBodyUpdateRequest.class);
+
+        try (ValidatorFactory validatorFactory = Validation.buildDefaultValidatorFactory()) {
+            assertThat(validatorFactory.getValidator().validate(valid)).isEmpty();
+            assertThat(valid.getContent()).isEqualTo("  ");
+            assertThat(validatorFactory.getValidator().validate(invalid))
+                    .extracting(ConstraintViolation::getPropertyPath)
+                    .map(Object::toString)
+                    .containsExactlyInAnyOrder("singleTarget", "content");
+        }
+        assertThatThrownBy(() -> mapper.readValue("""
+                {"page_number":1,"block_id":1,"content":42}
+                """, GuidBodyUpdateRequest.class)).isInstanceOf(MismatchedInputException.class);
+    }
+
+    /** 본문 형식, 대상 키와 복사본의 위치가 잘못되면 저장값을 보존한다. */
+    @Test
+    public void rejectsInvalidBodyTargetsAndContent() throws Exception {
+        long guidId = this.createGridGuide(this.insertTemplate("RESUME", GRID_STRUCTURE));
+        this.read(this.putBody(guidId, """
+                {"page_number":1,"block_id":1,"content":"기존 본문"}
+                """), 200);
+        JsonNode before = this.detail(guidId);
+        for (String payload : List.of(
+                """
+                {"page_number":1,"block_id":1,"paragraph_id":1,"content":""}
+                """, """
+                {"page_number":1,"content":""}
+                """, """
+                {"page_number":1,"paragraph_id":1,"content":""}
+                """, """
+                {"page_number":2,"block_id":1,"content":""}
+                """, """
+                {"page_number":1,"block_id":2,"content":""}
+                """, """
+                {"page_number":1,"block_id":1,"content":null}
+                """, """
+                {"page_number":1,"block_id":1}
+                """, """
+                {"page_number":null,"block_id":1,"content":""}
+                """)) {
+            this.assertError(this.putBody(guidId, payload), 400, "VALIDATION_FAILED");
+        }
+        for (String payload : List.of(
+                """
+                {"page_number":1,"block_id":1,"paragraph_id":null,"content":""}
+                """, """
+                {"page_number":1,"block_id":1,"content":42}
+                """, """
+                {"page_number":1,"block_id":1,"content":false}
+                """, """
+                {"page_number":1,"block_id":1,"content":{}}
+                """, """
+                {"page_number":1,"block_id":1,"content":[]}
+                """)) {
+            this.assertError(this.putBody(guidId, payload), 400, "INVALID_REQUEST");
+        }
+        assertThat(this.detail(guidId)).isEqualTo(before);
+    }
+
+    /** 실제 두 HTTP 저장이 같은 행을 읽으면 한 요청만 확정되고 다른 요청은 409를 받는다. */
+    @Test
+    public void returnsConflictWhenConcurrentBodySaveWins() throws Exception {
+        long guidId = this.createGridGuide(this.insertTemplate("RESUME", GRID_STRUCTURE));
+        try (Connection lockingConnection = this.dataSource.getConnection()) {
+            lockingConnection.setAutoCommit(false);
+            int lockingPid;
+            try (PreparedStatement lock = lockingConnection.prepareStatement(
+                    "SELECT pg_backend_pid() FROM guids WHERE guid_id = ? FOR UPDATE")) {
+                lock.setLong(1, guidId);
+                try (ResultSet result = lock.executeQuery()) {
+                    assertThat(result.next()).isTrue();
+                    lockingPid = result.getInt(1);
+                }
+            }
+            try {
+                CompletableFuture<HttpResponse<String>> firstSave = this.httpClient.sendAsync(this.putBody(guidId, """
+                        {"page_number":1,"block_id":1,"content":"첫 번째 요청"}
+                        """), HttpResponse.BodyHandlers.ofString());
+                this.awaitBlockedUpdates(lockingPid, 1);
+                CompletableFuture<HttpResponse<String>> secondSave = this.httpClient.sendAsync(this.putBody(guidId, """
+                        {"page_number":1,"block_id":1,"content":"두 번째 요청"}
+                        """), HttpResponse.BodyHandlers.ofString());
+                this.awaitBlockedUpdates(lockingPid, 2);
+                lockingConnection.commit();
+                HttpResponse<String> firstResponse = firstSave.get(10, TimeUnit.SECONDS);
+                HttpResponse<String> secondResponse = secondSave.get(10, TimeUnit.SECONDS);
+                assertThat(List.of(firstResponse.statusCode(), secondResponse.statusCode()))
+                        .containsExactlyInAnyOrder(200, 409);
+                HttpResponse<String> conflict = firstResponse.statusCode() == 409 ? firstResponse : secondResponse;
+                assertThat(this.readResponse(conflict, 409).path("error").asString()).isEqualTo("GUID_BODY_CONFLICT");
+                assertThat(this.detail(guidId).at("/bodies/0/content").asString())
+                        .isEqualTo(firstResponse.statusCode() == 200 ? "첫 번째 요청" : "두 번째 요청");
+            } finally {
+                lockingConnection.rollback();
+            }
+        }
+    }
+
     /** 경로를 64비트 정수로 변환할 수 없는 요청을 거절한다. */
     @ParameterizedTest
     @ValueSource(strings = {"invalid", "9223372036854775808"})
@@ -211,9 +389,18 @@ public class GuidUpdateIntegrationTest {
     }
 
     /** 삭제가 먼저 커밋돼 실제 가이드 수정이 실패하면 대상 없음으로 응답한다. */
-    @Test
-    public void returnsGuideNotFoundWhenConcurrentDeleteWins() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    public void returnsGuideNotFoundWhenConcurrentDeleteWins(boolean bodyUpdate) throws Exception {
         long guidId = this.createGridGuide(this.insertTemplate("RESUME", GRID_STRUCTURE));
+        HttpRequest save = bodyUpdate ? this.putBody(guidId, """
+                {"page_number":1,"block_id":1,"content":"삭제와 경합하는 본문"}
+                """) : this.put(Long.toString(guidId), GRID_UPDATE);
+        if (bodyUpdate) {
+            this.assertError(this.putBody(Long.MAX_VALUE, """
+                    {"page_number":1,"block_id":1,"content":""}
+                    """), 404, "GUID_NOT_FOUND");
+        }
         try (Connection deletingConnection = this.dataSource.getConnection()) {
             deletingConnection.setAutoCommit(false);
             int deletingPid;
@@ -227,9 +414,9 @@ public class GuidUpdateIntegrationTest {
                 assertThat(delete.executeUpdate()).isEqualTo(1);
             }
             CompletableFuture<HttpResponse<String>> pending = this.httpClient.sendAsync(
-                    this.put(Long.toString(guidId), GRID_UPDATE), HttpResponse.BodyHandlers.ofString());
+                    save, HttpResponse.BodyHandlers.ofString());
             try {
-                this.awaitBlockedUpdate(deletingPid, pending);
+                this.awaitBlockedUpdates(deletingPid, 1);
                 deletingConnection.commit();
                 JsonNode error = this.readResponse(pending.get(10, TimeUnit.SECONDS), 404);
                 assertThat(error.path("error").asString()).isEqualTo("GUID_NOT_FOUND");
@@ -239,6 +426,7 @@ public class GuidUpdateIntegrationTest {
             }
         }
         this.assertError(this.request(GUID_PATH + "/" + guidId).GET().build(), 404, "GUID_NOT_FOUND");
+        this.assertError(save, 404, "GUID_NOT_FOUND");
     }
 
     /** 가이드가 남아 있는 일반 DB 저장 실패는 공통 서버 오류를 반환한다. */
@@ -253,23 +441,31 @@ public class GuidUpdateIntegrationTest {
         assertThat(this.detail(guidId)).isEqualTo(before);
     }
 
-    /** PUT의 행 갱신이 삭제 트랜잭션을 기다릴 때까지 PostgreSQL 잠금을 확인한다. */
-    private void awaitBlockedUpdate(int deletingPid, CompletableFuture<HttpResponse<String>> pending)
-            throws InterruptedException {
+    /**
+     * PostgreSQL에서 가이드 행을 잠근 트랜잭션을 직간접으로 기다리는 갱신을 확인한다.
+     *
+     * @param blockingPid 행을 잠근 세션의 PID
+     * @param expectedCount 잠금을 기다려야 하는 갱신 수
+     */
+    private void awaitBlockedUpdates(int blockingPid, int expectedCount) throws InterruptedException {
         long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
-        while (!pending.isDone() && System.nanoTime() < deadline) {
-            Boolean blocked = this.jdbcTemplate.queryForObject("""
-                    SELECT EXISTS (
-                        SELECT 1 FROM pg_stat_activity
-                        WHERE ? = ANY(pg_blocking_pids(pid)) AND query ILIKE 'update guids %'
+        while (System.nanoTime() < deadline) {
+            Integer blockedCount = this.jdbcTemplate.queryForObject("""
+                    WITH RECURSIVE blocked(pid) AS (
+                        SELECT CAST(? AS integer)
+                        UNION
+                        SELECT activity.pid FROM pg_stat_activity activity
+                        JOIN blocked blocker ON blocker.pid = ANY(pg_blocking_pids(activity.pid))
+                        WHERE activity.query ILIKE 'update guids %'
                     )
-                    """, Boolean.class, deletingPid);
-            if (Boolean.TRUE.equals(blocked)) {
+                    SELECT COUNT(*) - 1 FROM blocked
+                    """, Integer.class, blockingPid);
+            if (Integer.valueOf(expectedCount).equals(blockedCount)) {
                 return;
             }
             Thread.sleep(20);
         }
-        throw new AssertionError("The guide UPDATE did not wait for the uncommitted DELETE");
+        throw new AssertionError("Expected " + expectedCount + " blocked guide UPDATE statements");
     }
 
     /** 실제 등록 API로 기본 그리드 가이드를 등록한다. */
@@ -319,6 +515,18 @@ public class GuidUpdateIntegrationTest {
     /** 수정 요청에 JSON 본문을 연결한다. */
     private HttpRequest put(String documentId, String payload) {
         return this.request(GUID_PATH + "/" + documentId).header("Content-Type", JSON)
+                .PUT(HttpRequest.BodyPublishers.ofString(payload)).build();
+    }
+
+    /**
+     * 단일 대상 본문 저장 요청에 JSON을 연결한다.
+     *
+     * @param guidId 수정할 가이드 식별자
+     * @param payload 본문 저장 요청 JSON
+     * @return 본문 저장 HTTP 요청
+     */
+    private HttpRequest putBody(long guidId, String payload) {
+        return this.request(GUID_PATH + "/" + guidId + "/bodies").header("Content-Type", JSON)
                 .PUT(HttpRequest.BodyPublishers.ofString(payload)).build();
     }
 

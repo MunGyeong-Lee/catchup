@@ -45,6 +45,7 @@ import com.moon.catchup.domain.template.ParagraphTemplatePageVo;
 import com.moon.catchup.domain.template.ParagraphTemplateStructureVo;
 import com.moon.catchup.domain.template.TemplateBlockType;
 import com.moon.catchup.domain.template.TemplateEntity;
+import com.moon.catchup.domain.template.TemplateLayoutType;
 import com.moon.catchup.repository.guid.GuidRepository;
 import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.repository.template.TemplateRepository;
@@ -160,7 +161,20 @@ public class GuidServiceImpl implements GuidService {
     @Override
     @Transactional
     public void updateBody(long guidId, GuidBodyVo body) {
+        this.updateBody(guidId, body, null);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public void updateBody(long guidId, GuidBodyVo body, TemplateLayoutType targetLayout) {
         GuidEntity guid = this.getGuide(guidId);
+        TemplateLayoutType storedLayout = guid.getGuidType() == GuidType.COVER_LETTER
+                ? TemplateLayoutType.PARAGRAPH : TemplateLayoutType.GRID;
+        if (targetLayout != null && targetLayout != storedLayout) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED,
+                    Map.of("targetId", "저장된 가이드 유형에 맞는 본문 대상을 지정해 주세요."));
+        }
         if (body == null || body.getText() == null) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED, Map.of("body", "본문 값이 필요합니다."));
         }
