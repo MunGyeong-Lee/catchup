@@ -1,11 +1,15 @@
 package com.moon.catchup.service.ai;
 
+import com.moon.catchup.common.http.ApiException;
+import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.domain.ai.AiAccountConnectionStatus;
 import com.moon.catchup.domain.ai.AiAccountIdentityVo;
 import com.moon.catchup.domain.ai.AiConnectionCredentialsVo;
 import com.moon.catchup.domain.ai.AiConnectionCredentialsVo.State;
+import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository.LockedConnection;
+import com.moon.catchup.repository.ai.AiConnectionCredentialRepository.LockedInstallation;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -25,6 +29,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.prefs.BackingStoreException;
 import java.util.prefs.Preferences;
 import lombok.RequiredArgsConstructor;
@@ -150,22 +155,58 @@ public class AiAccountConnectionService {
      * @throws InterruptedException 호출자가 작업을 중단한 경우
      */
     public AiAccountConnectionStatus refresh(UUID localUserId, UUID connectionId) throws InterruptedException {
-        return this.aiConnectionCredentialRepository.withLock(connectionId, connection -> {
-            AiConnectionCredentialsVo current = loadForUser(connection, localUserId);
-            if (current.getState() != State.ACTIVE || !current.hasDirectScope() || current.getRefreshToken() == null
-                    || current.getExpiresAt().isAfter(Instant.now().plusSeconds(REFRESH_LEEWAY_SECONDS))) {
-                return getStatus(current);
-            }
+        return this.aiConnectionCredentialRepository.withLock(connectionId,
+                connection -> getStatus(this.refreshCredentials(connection, localUserId, connectionId)));
+    }
 
-            AiConnectionCredentialsVo refreshed = this.openAiAccountConnector.refresh(current);
-            if (refreshed == null) {
-                refreshed = AiConnectionCredentialsVo.withoutTokens(current.getIdentity(), State.SIGN_IN_REQUIRED);
-            } else {
-                validateRegistration(refreshed, localUserId, connectionId);
-            }
-            connection.save(refreshed);
-            return getStatus(refreshed);
-        });
+    /**
+     * 보호된 현재 설치 연결에서 플랜 권한을 확인한 뒤 내부 제공자 작업을 실행한다.
+     *
+     * <p>설치 잠금과 연결 잠금을 순서대로 유지해 실행 중 계정 전환과 해제를 막는다.
+     * 작업은 토큰을 반환하거나 기록하지 않고 제공자 요청에만 사용해야 한다.
+     *
+     * @param operation 검증된 액세스 토큰으로 실행할 내부 제공자 작업
+     * @param <T> 제공자 작업 결과의 타입
+     * @return 제공자 작업 결과
+     * @throws ApiException 현재 연결이 없거나 사용 권한 또는 자격을 확보할 수 없는 경우
+     * @throws InterruptedException 잠금 대기 또는 토큰 갱신이 중단된 경우
+     */
+    protected <T> T withCurrentPlanAccess(Function<String, T> operation) throws InterruptedException {
+        try (LockedInstallation ignored = this.aiConnectionCredentialRepository.tryLockInstallation()
+                .orElseThrow(() -> new ApiException(ErrorCode.AI_CONNECTION_BUSY))) {
+            AiInstallationConnectionVo installation = this.aiConnectionCredentialRepository.loadInstallation()
+                    .filter(saved -> saved.getConnectionId() != null)
+                    .orElseThrow(() -> new ApiException(ErrorCode.AI_CONNECTION_NOT_REGISTERED));
+            UUID connectionId = installation.getConnectionId();
+            UUID localUserId = installation.getLocalUserId();
+            return this.aiConnectionCredentialRepository.withLock(connectionId, connection -> {
+                AiConnectionCredentialsVo credentials = this.refreshCredentials(connection, localUserId, connectionId);
+                if (getStatus(credentials) != AiAccountConnectionStatus.READY) {
+                    throw new ApiException(ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED);
+                }
+                return operation.apply(credentials.getAccessToken());
+            });
+        } catch (IllegalStateException e) {
+            throw new ApiException(ErrorCode.AI_CONNECTION_UNAVAILABLE);
+        }
+    }
+
+    private AiConnectionCredentialsVo refreshCredentials(LockedConnection connection, UUID localUserId,
+            UUID connectionId) throws InterruptedException {
+        AiConnectionCredentialsVo current = loadForUser(connection, localUserId);
+        if (current.getState() != State.ACTIVE || !current.hasDirectScope() || current.getRefreshToken() == null
+                || current.getExpiresAt().isAfter(Instant.now().plusSeconds(REFRESH_LEEWAY_SECONDS))) {
+            return current;
+        }
+
+        AiConnectionCredentialsVo refreshed = this.openAiAccountConnector.refresh(current);
+        if (refreshed == null) {
+            refreshed = AiConnectionCredentialsVo.withoutTokens(current.getIdentity(), State.SIGN_IN_REQUIRED);
+        } else {
+            validateRegistration(refreshed, localUserId, connectionId);
+        }
+        connection.save(refreshed);
+        return refreshed;
     }
 
     /**
