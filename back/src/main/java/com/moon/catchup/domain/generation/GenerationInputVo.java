@@ -3,6 +3,8 @@ package com.moon.catchup.domain.generation;
 import java.time.Instant;
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.moon.catchup.domain.guid.GuidType;
 import com.moon.catchup.domain.guid.GuidVo;
 import lombok.Getter;
@@ -19,16 +21,25 @@ public final class GenerationInputVo {
 
     /**
      * 가이드 메타데이터와 검증된 대상 및 문맥 목록을 복사한다.
-     * @param guid 복원한 가이드
+     * @param documentId 가이드 식별자
+     * @param guidType 가이드 유형
+     * @param title 가이드 제목
+     * @param requestedDocumentUpdatedAt 입력을 복사한 가이드 수정 시각
      * @param targetList {@link GenerationTargetInputVo 생성 대상 입력} 목록
      * @param contextList 다른 작성 위치의 {@link GenerationContextVo 문맥} 목록
      */
-    private GenerationInputVo(GuidVo guid, List<GenerationTargetInputVo> targetList,
-                              List<GenerationContextVo> contextList) {
-        this.documentId = guid.getGuidId();
-        this.guidType = guid.getGuidType();
-        this.title = guid.getTitle();
-        this.requestedDocumentUpdatedAt = guid.getUpdatedAt();
+    @JsonCreator
+    private GenerationInputVo(
+            @JsonProperty("documentId") long documentId,
+            @JsonProperty("guidType") GuidType guidType,
+            @JsonProperty("title") String title,
+            @JsonProperty("requestedDocumentUpdatedAt") Instant requestedDocumentUpdatedAt,
+            @JsonProperty("targetList") List<GenerationTargetInputVo> targetList,
+            @JsonProperty("contextList") List<GenerationContextVo> contextList) {
+        this.documentId = documentId;
+        this.guidType = guidType;
+        this.title = title;
+        this.requestedDocumentUpdatedAt = requestedDocumentUpdatedAt;
         this.targetList = List.copyOf(targetList);
         this.contextList = List.copyOf(contextList);
     }
@@ -42,6 +53,7 @@ public final class GenerationInputVo {
      */
     public static GenerationInputVo of(GuidVo guid, List<GenerationTargetInputVo> targetList,
                                        List<GenerationContextVo> contextList) {
-        return new GenerationInputVo(guid, targetList, contextList);
+        return new GenerationInputVo(guid.getGuidId(), guid.getGuidType(), guid.getTitle(), guid.getUpdatedAt(),
+                targetList, contextList);
     }
 }

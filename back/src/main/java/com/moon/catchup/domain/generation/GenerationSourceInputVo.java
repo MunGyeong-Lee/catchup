@@ -5,6 +5,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.moon.catchup.domain.source.SourceEntity;
 import com.moon.catchup.domain.source.SourceType;
 import lombok.Getter;
@@ -19,15 +21,31 @@ public final class GenerationSourceInputVo {
 
     /**
      * 선택한 소스의 메타데이터와 JSONB 상세 값을 복사한다.
-     * @param source 현재 저장된 소스
+     * @param sourceId 선택한 소스 식별자
+     * @param sourceType 선택한 소스 유형
+     * @param name 선택한 소스 이름
+     * @param details 저장된 JSONB 상세 값
+     */
+    @JsonCreator
+    private GenerationSourceInputVo(
+            @JsonProperty("sourceId") long sourceId,
+            @JsonProperty("sourceType") SourceType sourceType,
+            @JsonProperty("name") String name,
+            @JsonProperty("details") Map<String, Object> details) {
+        this.sourceId = sourceId;
+        this.sourceType = sourceType;
+        this.name = name;
+        Map<String, Object> copiedDetails = new LinkedHashMap<>();
+        details.forEach((key, value) -> copiedDetails.put(key, copyJsonValue(value)));
+        this.details = Collections.unmodifiableMap(copiedDetails);
+    }
+
+    /**
+     * 저장된 소스에서 선택 입력을 초기화한다.
+     * @param source 검증한 소스
      */
     private GenerationSourceInputVo(SourceEntity source) {
-        this.sourceId = source.getId();
-        this.sourceType = source.getType();
-        this.name = source.getName();
-        Map<String, Object> copiedDetails = new LinkedHashMap<>();
-        source.getDetails().forEach((key, value) -> copiedDetails.put(key, copyJsonValue(value)));
-        this.details = Collections.unmodifiableMap(copiedDetails);
+        this(source.getId(), source.getType(), source.getName(), source.getDetails());
     }
 
     /**
