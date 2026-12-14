@@ -3,6 +3,7 @@ package com.moon.catchup.controller.guid.dto;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Instant;
 import java.util.Set;
 
 import com.moon.catchup.domain.guid.GuidType;
@@ -16,6 +17,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.exc.InvalidTypeIdException;
+import tools.jackson.databind.exc.MismatchedInputException;
 import tools.jackson.databind.exc.UnrecognizedPropertyException;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -165,5 +167,72 @@ public class GuidUpdateRequestTest {
         assertThat(this.validate(this.readRequest(payload)))
                 .extracting(violation -> violation.getPropertyPath().toString())
                 .containsExactly(field);
+    }
+
+    /** 그리드와 자기소개서의 본문을 유형별 DTO로 읽고 시간 정밀도와 공백을 보존한다. */
+    @ParameterizedTest
+    @CsvSource({"RESUME,block_id", "CAREER_DESCRIPTION,block_id", "PORTFOLIO,block_id",
+            "COVER_LETTER,paragraph_id"})
+    public void bindsBatchBodies(String guidType, String targetKey) {
+        GuidBodiesUpdateRequest request = this.readBatchRequest(guidType, """
+                "expected_updated_at":"2026-11-22T10:00:00.123456Z",
+                "bodies":[{"page_number":1,"%s":3,"content":"  "}]
+                """.formatted(targetKey));
+        assertThat(request.getGuidType()).isEqualTo(GuidType.valueOf(guidType));
+        assertThat(request.getExpectedUpdatedAt()).isEqualTo(Instant.parse("2026-11-22T10:00:00.123456Z"));
+        assertThat(VALIDATOR_FACTORY.getValidator().validate(request)).isEmpty();
+        String content = switch (request) {
+            case GridGuidBodiesUpdateRequest grid -> grid.getBodyList().getFirst().getContent();
+            case CoverLetterGuidBodiesUpdateRequest cover -> cover.getBodyList().getFirst().getContent();
+        };
+        assertThat(content).isEqualTo("  ");
+    }
+
+    /** 두 레이아웃에서 시간, 본문 목록과 각 항목의 필수값을 검사한다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"RESUME", "COVER_LETTER"})
+    public void requiresBatchFields(String guidType) {
+        GuidBodiesUpdateRequest emptyBatch = this.readBatchRequest(guidType, "\"bodies\":[]");
+        assertThat(VALIDATOR_FACTORY.getValidator().validate(emptyBatch))
+                .extracting(violation -> violation.getPropertyPath().toString())
+                .containsExactlyInAnyOrder("expectedUpdatedAt", "bodyList");
+        GuidBodiesUpdateRequest invalidItems = this.readBatchRequest(guidType, """
+                "expected_updated_at":"2026-11-22T10:00:00Z","bodies":[null,{}]
+                """);
+        String targetField = guidType.equals("COVER_LETTER") ? "paragraphId" : "blockId";
+        assertThat(VALIDATOR_FACTORY.getValidator().validate(invalidItems))
+                .extracting(violation -> violation.getPropertyPath().toString())
+                .containsExactlyInAnyOrder("bodyList[0].<list element>", "bodyList[1].pageNumber",
+                        "bodyList[1].content", "bodyList[1]." + targetField);
+    }
+
+    /** 숫자 타임스탬프와 문자열로 자동 변환될 수 있는 본문을 거절한다. */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "\"expected_updated_at\":42",
+            "\"expected_updated_at\":\"2026-11-22\"",
+            "\"bodies\":[{\"page_number\":1,\"block_id\":3,\"content\":42}]"
+    })
+    public void rejectsInvalidBatchFieldTypes(String fields) {
+        assertThatThrownBy(() -> this.readBatchRequest("RESUME", fields))
+                .isInstanceOf(MismatchedInputException.class);
+    }
+
+    /** 그리드의 문단 키와 자기소개서의 블록 키를 거절한다. */
+    @ParameterizedTest
+    @CsvSource({"RESUME,paragraph_id", "COVER_LETTER,block_id"})
+    public void rejectsOtherLayoutBatchTarget(String guidType, String targetKey) {
+        assertThatThrownBy(() -> this.readBatchRequest(guidType, """
+                "bodies":[{"page_number":1,"%s":3,"content":""}]
+                """.formatted(targetKey)))
+                .isInstanceOf(UnrecognizedPropertyException.class)
+                .hasMessageContaining(targetKey);
+    }
+
+    /** 유형과 필드를 본문 일괄 저장 DTO로 바인딩한다. */
+    private GuidBodiesUpdateRequest readBatchRequest(String guidType, String fields) {
+        return this.jsonMapper.readValue("""
+                {"guid_type":"%s",%s}
+                """.formatted(guidType, fields), GuidBodiesUpdateRequest.class);
     }
 }

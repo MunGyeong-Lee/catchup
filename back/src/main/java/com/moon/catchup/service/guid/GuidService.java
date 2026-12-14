@@ -1,8 +1,10 @@
 package com.moon.catchup.service.guid;
 
+import java.time.Instant;
 import java.util.List;
 
 import com.moon.catchup.common.http.ApiException;
+import com.moon.catchup.controller.guid.dto.GuidBodiesUpdateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidUpdateRequest;
 import com.moon.catchup.domain.guid.GuidBodyVo;
@@ -98,6 +100,21 @@ public interface GuidService {
      * @throws OptimisticLockingFailureException 조회 후 가이드가 변경되거나 삭제된 경우
      */
     public void updateBody(long guidId, GuidBodyVo body, TemplateLayoutType targetLayout);
+
+    /**
+     * 같은 가이드에서 여러 블록 또는 문단의 본문을 한 트랜잭션으로 저장한다.
+     *
+     * <p>가이드 유형과 수정 시각을 확인한 뒤 모든 대상의 위치와 중복을 검증한다.
+     * 요청한 본문만 교체하며 빈 문자열과 공백을 유지한다. 값이 같으면 수정 시각을 유지하고,
+     * 실제로 변경하면 PostgreSQL에 저장된 정밀도의 수정 시각을 반환한다.
+     *
+     * @param guidId 수정할 가이드 식별자
+     * @param req Bean Validation을 통과한 본문 일괄 저장 요청
+     * @return 일괄 저장이 적용된 가이드의 수정 시각
+     * @throws ApiException 가이드가 없거나 유형, 대상 또는 요청 수정 시각이 유효하지 않은 경우
+     * @throws OptimisticLockingFailureException 쓰기 전에 가이드가 변경되거나 삭제된 경우
+     */
+    public Instant updateBodies(long guidId, GuidBodiesUpdateRequest req);
 
     /**
      * 식별자로 대상 가이드를 삭제한다.

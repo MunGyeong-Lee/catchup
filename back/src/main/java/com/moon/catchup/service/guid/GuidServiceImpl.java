@@ -1,7 +1,9 @@
 package com.moon.catchup.service.guid;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -9,14 +11,17 @@ import java.util.stream.IntStream;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
+import com.moon.catchup.controller.guid.dto.CoverLetterGuidBodiesUpdateRequest;
 import com.moon.catchup.controller.guid.dto.CoverLetterGuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.CoverLetterGuidUpdateRequest;
 import com.moon.catchup.controller.guid.dto.CoverLetterPageRequest;
 import com.moon.catchup.controller.guid.dto.CoverLetterParagraphRequest;
+import com.moon.catchup.controller.guid.dto.GridGuidBodiesUpdateRequest;
 import com.moon.catchup.controller.guid.dto.GridGuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GridGuidPageRequest;
 import com.moon.catchup.controller.guid.dto.GridGuidUpdateRequest;
 import com.moon.catchup.controller.guid.dto.GuidBlockRequest;
+import com.moon.catchup.controller.guid.dto.GuidBodiesUpdateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidMaterialsRequest;
 import com.moon.catchup.controller.guid.dto.GuidUpdateRequest;
@@ -178,36 +183,97 @@ public class GuidServiceImpl implements GuidService {
         if (body == null || body.getText() == null) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED, Map.of("body", "본문 값이 필요합니다."));
         }
+        validateBodyTarget(guid, body);
+        applyBodyUpdates(guid, Map.of(BodyTarget.from(body), body));
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public Instant updateBodies(long guidId, GuidBodiesUpdateRequest req) {
+        GuidEntity guid = this.getGuide(guidId);
+        boolean coverLetter = guid.getGuidType() == GuidType.COVER_LETTER;
+        if (guid.getGuidType() != req.getGuidType()
+                || coverLetter != (req instanceof CoverLetterGuidBodiesUpdateRequest)) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED,
+                    Map.of("guid_type", "저장된 가이드와 요청한 가이드 유형이 일치해야 합니다."));
+        }
+        if (!guid.getUpdatedAt().equals(req.getExpectedUpdatedAt())) {
+            throw new ApiException(ErrorCode.GUID_BODY_CONFLICT);
+        }
+
+        List<GuidBodyVo> requestedBodyList = switch (req) {
+            case GridGuidBodiesUpdateRequest gridRequest -> gridRequest.getBodyList().stream()
+                    .map(item -> GuidBodyVo.of(item.getPageNumber(), item.getBlockId(), item.getContent()))
+                    .toList();
+            case CoverLetterGuidBodiesUpdateRequest coverLetterRequest -> coverLetterRequest.getBodyList().stream()
+                    .map(item -> GuidBodyVo.of(item.getPageNumber(), item.getParagraphId(), item.getContent()))
+                    .toList();
+        };
+
+        Map<BodyTarget, GuidBodyVo> requestedBodiesByTarget = new LinkedHashMap<>();
+        for (GuidBodyVo body : requestedBodyList) {
+            validateBodyTarget(guid, body);
+            if (requestedBodiesByTarget.putIfAbsent(BodyTarget.from(body), body) != null) {
+                throw new ApiException(ErrorCode.VALIDATION_FAILED,
+                        Map.of("bodies", "같은 페이지의 같은 본문 대상은 한 번만 지정해 주세요."));
+            }
+        }
+
+        Map<String, Object> previousContent = guid.getContent();
+        applyBodyUpdates(guid, requestedBodiesByTarget);
+        if (previousContent.equals(guid.getContent())) {
+            return guid.getUpdatedAt();
+        }
+        this.guidRepository.flush();
+        return this.guidRepository.getStoredUpdatedAt(guidId);
+    }
+
+    /**
+     * 저장된 템플릿 복사본에서 본문을 기록할 수 있는 위치인지 확인한다.
+     *
+     * @param guid 저장된 가이드
+     * @param body 검증할 본문
+     * @throws ApiException 페이지 또는 대상 위치가 유효하지 않은 경우
+     */
+    private static void validateBodyTarget(GuidEntity guid, GuidBodyVo body) {
         if (body.getPageNumber() < 1 || !containsBodyTarget(guid, body)) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED,
                     Map.of("targetId", "저장된 페이지에 본문을 작성할 대상이 없습니다."));
         }
+    }
 
-        List<GuidBodyVo> updatedBodyList = new ArrayList<>(GuidBodyVo.restoreList(guid.getContent()));
-        int bodyIndex = IntStream.range(0, updatedBodyList.size())
-                .filter(index -> matchesBodyTarget(updatedBodyList.get(index), body))
-                .findFirst()
-                .orElse(updatedBodyList.size());
-        if (bodyIndex == updatedBodyList.size()) {
-            updatedBodyList.add(body);
-        } else {
-            updatedBodyList.set(bodyIndex, body);
+    /**
+     * 검증한 본문을 기존 위치에 교체하거나 새 대상이면 요청 순서대로 뒤에 추가한다.
+     *
+     * @param guid 수정할 가이드
+     * @param requestedBodiesByTarget 대상별 검증된 본문
+     */
+    private static void applyBodyUpdates(GuidEntity guid, Map<BodyTarget, GuidBodyVo> requestedBodiesByTarget) {
+        Map<BodyTarget, GuidBodyVo> remainingBodiesByTarget = new LinkedHashMap<>(requestedBodiesByTarget);
+        List<GuidBodyVo> updatedBodyList = new ArrayList<>();
+        for (GuidBodyVo existingBody : GuidBodyVo.restoreList(guid.getContent())) {
+            GuidBodyVo replacement = remainingBodiesByTarget.remove(BodyTarget.from(existingBody));
+            updatedBodyList.add(replacement == null ? existingBody : replacement);
         }
+        updatedBodyList.addAll(remainingBodiesByTarget.values());
 
         Map<String, Object> storedFields = new HashMap<>(guid.getContent());
         storedFields.put(GuidBodyVo.STORED_LIST_KEY, updatedBodyList.stream().map(GuidBodyVo::toStoredFields).toList());
         guid.update(guid.getTitle(), storedFields);
     }
 
-    /**
-     * 페이지 번호와 대상 식별자가 저장된 본문의 위치와 같은지 확인한다.
-     *
-     * @param existingBody 기존 본문
-     * @param body 저장할 본문
-     * @return 두 본문이 같은 페이지의 같은 대상을 가리키는지 여부
-     */
-    private static boolean matchesBodyTarget(GuidBodyVo existingBody, GuidBodyVo body) {
-        return existingBody.getPageNumber() == body.getPageNumber() && existingBody.getTargetId() == body.getTargetId();
+    /** 페이지 번호와 대상 식별자로 가이드 내 본문 위치를 구분한다. */
+    private record BodyTarget(int pageNumber, int targetId) {
+        /**
+         * 본문에서 위치를 가져온다.
+         *
+         * @param body 위치를 가져올 본문
+         * @return 가이드 내 본문 위치
+         */
+        private static BodyTarget from(GuidBodyVo body) {
+            return new BodyTarget(body.getPageNumber(), body.getTargetId());
+        }
     }
 
     /**
