@@ -22,9 +22,16 @@ public enum ErrorCode {
     AI_CONNECTION_NOT_REGISTERED(HttpStatus.NOT_FOUND, "현재 ChatGPT 연결이 없어요."),
     AI_CONNECTION_BUSY(HttpStatus.CONFLICT, "진행 중인 ChatGPT 연결 작업이 끝난 후 다시 시도해 주세요."),
 
+    AI_GENERATION_PLAN_ACCESS_REQUIRED(HttpStatus.FORBIDDEN, "ChatGPT 연결과 플랜 사용 권한을 확인해 주세요."),
+    AI_GENERATION_USAGE_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "ChatGPT 설정의 사용량을 확인해 주세요."),
+
     // 5xx 서버 오류
     ATTACHMENT_STORAGE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "첨부 파일을 처리하지 못했어요. 잠시 후 다시 시도해 주세요."),
     AI_CONNECTION_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "ChatGPT 연결 상태를 처리하지 못했어요."),
+    AI_GENERATION_MODEL_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "현재 계정에서 생성 모델을 사용할 수 없어요."),
+    AI_GENERATION_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "ChatGPT로 문단을 생성하지 못했어요."),
+    AI_GENERATION_INVALID_RESPONSE(HttpStatus.BAD_GATEWAY, "ChatGPT가 완성된 문단을 반환하지 않았어요."),
+    AI_GENERATION_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "ChatGPT 문단 생성 시간이 초과됐어요."),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.");
 
     private final HttpStatus status;

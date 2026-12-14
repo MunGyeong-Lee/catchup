@@ -1,0 +1,294 @@
+package com.moon.catchup.service.ai;
+
+import com.moon.catchup.common.http.ApiException;
+import com.moon.catchup.common.http.ErrorCode;
+import com.moon.catchup.domain.ai.AiGeneratedParagraphVo;
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Sign in with ChatGPT로 승인된 플랜에서 OpenAI Responses 문단을 생성한다.
+ *
+ * <p>같은 OAuth 액세스 토큰을 모델 목록과 추론의 Bearer 헤더에 사용한다. 매 요청에서
+ * 공식 Java 예제 모델이 계정의 표시 목록에 있는지 확인한다. Responses 프리뷰 요건에 따라
+ * 저장을 끄고 배열 입력과 SSE를 사용한다. 완료 이벤트의 최종 본문만 결과로 사용한다.
+ * 시간 제한은 응답 본문 읽기를 포함하며 제공자 오류는 재시도나 다른 결제 경로 전환 없이
+ * 고정 오류로 매핑한다. 제공자 본문과 헤더 및 로컬 토큰은 오류에 첨부하지 않는다.
+ *
+ * @see <a href="https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference">Models and inference</a>
+ * @see <a href="https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations">Preview limitations</a>
+ * @see <a href="https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery">Errors and recovery</a>
+ */
+@Service
+public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationProvider {
+    private static final String MODEL = "gpt-6.2-sol";
+    private static final int MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+
+    private final AiAccountConnectionService aiAccountConnectionService;
+    private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
+            .followRedirects(HttpClient.Redirect.NEVER).build();
+    private final JsonMapper jsonMapper = JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+    private final URI apiBaseUri;
+    private final Duration requestTimeout;
+
+    /** 공식 HTTPS API와 요청당 2분 제한으로 제공자를 구성한다. */
+    @Autowired
+    public OpenAiParagraphGenerationProvider(AiAccountConnectionService aiAccountConnectionService) {
+        this(aiAccountConnectionService, URI.create("https://api.openai.com/v1/"), Duration.ofMinutes(2));
+    }
+
+    /**
+     * 통신 대상과 제한을 지정해 대역에서 동일한 HTTP 계약을 검증할 수 있게 한다.
+     *
+     * @param aiAccountConnectionService 보호 연결과 토큰 갱신을 담당하는 서비스
+     * @param apiBaseUri 슬래시로 끝나는 API 기본 URI
+     * @param requestTimeout 본문 수신을 포함한 요청당 제한 시간
+     */
+    protected OpenAiParagraphGenerationProvider(AiAccountConnectionService aiAccountConnectionService, URI apiBaseUri,
+            Duration requestTimeout) {
+        this.aiAccountConnectionService = aiAccountConnectionService;
+        this.apiBaseUri = apiBaseUri;
+        this.requestTimeout = requestTimeout;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public AiGeneratedParagraphVo generate(UUID targetId, String input) {
+        if (targetId == null || input == null || input.isBlank()) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST);
+        }
+        try {
+            return this.aiAccountConnectionService.withCurrentPlanAccess(accessToken -> {
+                this.requireModel(accessToken);
+                String paragraph = this.requestParagraph(accessToken, input);
+                return AiGeneratedParagraphVo.of(targetId, paragraph);
+            });
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ApiException(ErrorCode.AI_GENERATION_UNAVAILABLE);
+        }
+    }
+
+    private void requireModel(String accessToken) {
+        HttpRequest request = this.request("models", accessToken, "application/json").GET().build();
+        JsonNode modelList = this.exchange(request, this::readJson).path("models");
+        if (!modelList.isArray()) {
+            throw invalidResponse();
+        }
+        for (JsonNode model : modelList) {
+            if (MODEL.equals(model.path("slug").asString()) && "list".equals(model.path("visibility").asString())) {
+                return;
+            }
+        }
+        throw new ApiException(ErrorCode.AI_GENERATION_MODEL_UNAVAILABLE);
+    }
+
+    private String requestParagraph(String accessToken, String input) {
+        String body = this.jsonMapper.writeValueAsString(Map.of(
+                "model", MODEL,
+                "input", List.of(Map.of("role", "user", "content", input)),
+                "instructions", "Write exactly one plain-text paragraph on a single line.",
+                "store", false,
+                "stream", true));
+        HttpRequest request = this.request("responses", accessToken, "text/event-stream")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        return this.exchange(request, this::readParagraph);
+    }
+
+    private HttpRequest.Builder request(String path, String accessToken, String accept) {
+        try {
+            return HttpRequest.newBuilder(this.apiBaseUri.resolve(path)).timeout(this.requestTimeout)
+                    .header("Authorization", "Bearer " + accessToken)
+                    .header("Accept", accept);
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(ErrorCode.AI_CONNECTION_UNAVAILABLE);
+        }
+    }
+
+    private <T> T exchange(HttpRequest request, ResponseReader<T> reader) {
+        FutureTask<T> result = new FutureTask<>(() -> {
+            HttpResponse<InputStream> response = this.httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            try (InputStream body = response.body()) {
+                if (response.statusCode() != 200) {
+                    throw providerError(response.statusCode(), this.readErrorCode(body));
+                }
+                if ("text/event-stream".equals(request.headers().firstValue("Accept").orElse(""))
+                        && !response.headers().firstValue("Content-Type").orElse("").split(";", 2)[0].strip()
+                                .equalsIgnoreCase("text/event-stream")) {
+                    throw invalidResponse();
+                }
+                return reader.read(body);
+            }
+        });
+        Thread.startVirtualThread(result);
+        try {
+            return result.get(this.requestTimeout.toNanos(), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            throw new ApiException(ErrorCode.AI_GENERATION_TIMEOUT);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ApiException(ErrorCode.AI_GENERATION_UNAVAILABLE);
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof ApiException failure) {
+                throw failure;
+            }
+            if (cause instanceof HttpTimeoutException) {
+                throw new ApiException(ErrorCode.AI_GENERATION_TIMEOUT);
+            }
+            if (cause instanceof JacksonException || cause instanceof CharacterCodingException) {
+                throw invalidResponse();
+            }
+            throw new ApiException(ErrorCode.AI_GENERATION_UNAVAILABLE);
+        } finally {
+            result.cancel(true);
+        }
+    }
+
+    private JsonNode readJson(InputStream body) throws IOException {
+        byte[] bytes = body.readNBytes(MAX_RESPONSE_BYTES + 1);
+        if (bytes.length == 0 || bytes.length > MAX_RESPONSE_BYTES) {
+            throw invalidResponse();
+        }
+        return this.jsonMapper.readTree(bytes);
+    }
+
+    private String readErrorCode(InputStream body) throws IOException {
+        try {
+            return this.readJson(body).path("error").path("code").asString("");
+        } catch (JacksonException | ApiException e) {
+            // 게이트웨이 거절은 구조화된 Responses 오류 본문이 없을 수 있다.
+            return "";
+        }
+    }
+
+    private String readParagraph(InputStream body) throws IOException {
+        BufferedInputStream stream = new BufferedInputStream(body);
+        ByteArrayOutputStream line = new ByteArrayOutputStream();
+        StringBuilder eventData = new StringBuilder();
+        boolean previousWasCarriageReturn = false;
+        // UTF-8 줄과 SSE 프레임 경계를 보존하면서 전체 수신량을 제한한다.
+        for (int byteCount = 0; byteCount < MAX_RESPONSE_BYTES; byteCount++) {
+            int nextByte = stream.read();
+            if (nextByte < 0) {
+                break;
+            }
+            if (previousWasCarriageReturn && nextByte == '\n') {
+                previousWasCarriageReturn = false;
+                continue;
+            }
+            previousWasCarriageReturn = nextByte == '\r';
+            if (!previousWasCarriageReturn && nextByte != '\n') {
+                line.write(nextByte);
+                continue;
+            }
+            String field = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(line.toByteArray())).toString();
+            line.reset();
+            if (field.isEmpty() && !eventData.isEmpty()) {
+                String paragraph = this.readEvent(eventData.toString());
+                if (paragraph != null) {
+                    return paragraph;
+                }
+                eventData.setLength(0);
+            } else if (field.startsWith("data:")) {
+                String data = field.substring("data:".length());
+                eventData.append(data.startsWith(" ") ? data.substring(1) : data).append('\n');
+            }
+        }
+        throw invalidResponse();
+    }
+
+    private String readEvent(String eventData) {
+        JsonNode event = this.jsonMapper.readTree(eventData);
+        JsonNode response = event.path("response");
+        return switch (event.path("type").asString("")) {
+            case "response.completed" -> readCompletedParagraph(response);
+            case "response.failed" -> throw providerError(200, response.path("error").path("code").asString(""));
+            case "error" -> throw providerError(200, event.path("code").asString(""));
+            case "response.incomplete", "" -> throw invalidResponse();
+            default -> null;
+        };
+    }
+
+    private static String readCompletedParagraph(JsonNode response) {
+        JsonNode outputList = response.path("output");
+        if (!"completed".equals(response.path("status").asString()) || !outputList.isArray()) {
+            throw invalidResponse();
+        }
+        String paragraph = null;
+        for (JsonNode output : outputList) {
+            String type = output.path("type").asString();
+            if ("reasoning".equals(type)) {
+                continue;
+            }
+            JsonNode contentList = output.path("content");
+            if (!"message".equals(type) || !"assistant".equals(output.path("role").asString())
+                    || !"completed".equals(output.path("status").asString()) || !contentList.isArray()
+                    || contentList.size() != 1 || paragraph != null) {
+                throw invalidResponse();
+            }
+            JsonNode content = contentList.get(0);
+            JsonNode text = content.path("text");
+            if (!"output_text".equals(content.path("type").asString()) || !text.isString()) {
+                throw invalidResponse();
+            }
+            paragraph = text.asString();
+        }
+        if (paragraph == null) {
+            throw invalidResponse();
+        }
+        return paragraph;
+    }
+
+    private static ApiException providerError(int status, String code) {
+        ErrorCode errorCode = switch (code) {
+            case "subscription_sharing_usage_limit_exceeded" -> ErrorCode.AI_GENERATION_USAGE_LIMIT;
+            case "subscription_sharing_user_not_eligible", "subscription_sharing_invalid_user",
+                    "chatpass_v2_scope_not_authorized", "chatpass_v2_invalid_authorization_context" ->
+                    ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED;
+            case "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable",
+                    "subscription_sharing_route_not_supported", "subscription_sharing_unsupported_capability" ->
+                    ErrorCode.AI_GENERATION_UNAVAILABLE;
+            default -> switch (status) {
+                case 401, 403 -> ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED;
+                case 429 -> ErrorCode.AI_GENERATION_USAGE_LIMIT;
+                default -> ErrorCode.AI_GENERATION_UNAVAILABLE;
+            };
+        };
+        return new ApiException(errorCode);
+    }
+
+    private static ApiException invalidResponse() {
+        return new ApiException(ErrorCode.AI_GENERATION_INVALID_RESPONSE);
+    }
+
+    @FunctionalInterface
+    private interface ResponseReader<T> {
+        public T read(InputStream body) throws IOException;
+    }
+}
