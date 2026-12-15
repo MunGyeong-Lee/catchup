@@ -130,6 +130,10 @@ public class GenerationInputIntegrationTest {
         long guidId = this.insertGrid(sourceId, sourceId);
         assertThatExceptionOfType(ApiException.class)
                 .isThrownBy(() -> this.generationInputService.createForSelected(guidId,
+                        List.of(GenerationTargetVo.ofBlock(1, 9))))
+                .satisfies(error -> assertThat(error.getCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));
+        assertThatExceptionOfType(ApiException.class)
+                .isThrownBy(() -> this.generationInputService.createForSelected(guidId,
                         List.of(GenerationTargetVo.ofBlock(1, 7))))
                 .satisfies(error -> assertThat(error.getCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));
         assertThatExceptionOfType(ApiException.class)
@@ -157,14 +161,15 @@ public class GenerationInputIntegrationTest {
                   {"orientation":"PORTRAIT","blocks":[
                     {"id":8,"type":"TEXT","title":"첫 블록","placement":{"row":1,"column":1,"columnSpan":12,"rowSpan":1}},
                     {"id":7,"type":"IMAGE_PLACEHOLDER","placement":{"row":2,"column":1,"columnSpan":12,"rowSpan":1}},
-                    {"id":2,"type":"TEXT","title":"미저장","placement":{"row":3,"column":1,"columnSpan":12,"rowSpan":1}}]},
+                    {"id":2,"type":"TEXT","title":"미저장","placement":{"row":3,"column":1,"columnSpan":12,"rowSpan":1}},
+                    {"id":9,"type":"TABLE","placement":{"row":4,"column":1,"columnSpan":12,"rowSpan":1}}]},
                   {"orientation":"PORTRAIT","blocks":[
                     {"id":8,"type":"TEXT","title":"두 번째 페이지",
                      "placement":{"row":1,"column":1,"columnSpan":12,"rowSpan":1}}]}]},
                  "pages":[
                    {"pageNumber":1,"blocks":[{"blockId":8,"materials":{"sourceIds":[%d],"directInput":"직접 소재"},
                     "writingStyle":{"sourceId":%d,"directInput":"직접 문체"},"example":"예시"},
-                    {"blockId":7},{"blockId":2}]},
+                    {"blockId":7},{"blockId":2},{"blockId":9}]},
                    {"pageNumber":2,"blocks":[{"blockId":8}]}],
                  "bodies":[{"pageNumber":2,"targetId":8,"text":"기존 본문"},{"pageNumber":1,"targetId":8,"text":""}]}
                 """.formatted(materialId, styleId));

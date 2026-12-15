@@ -10,7 +10,7 @@ import lombok.Getter;
 /** 일괄 저장이 확정한 가이드의 수정 시각을 전달한다. */
 @Getter
 @AllArgsConstructor
-@Schema(description = "가이드 본문 일괄 저장 응답")
+@Schema(description = "가이드 내용 저장 응답")
 public final class GuidBodiesUpdateResponse {
     /** 저장된 가이드의 최종 수정 시각 */
     @JsonProperty("updated_at")

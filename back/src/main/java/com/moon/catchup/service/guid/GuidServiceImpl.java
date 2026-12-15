@@ -31,10 +31,11 @@ import com.moon.catchup.domain.guid.CoverLetterPageVo;
 import com.moon.catchup.domain.guid.CoverLetterParagraphVo;
 import com.moon.catchup.domain.guid.GridGuidContentVo;
 import com.moon.catchup.domain.guid.GridGuidPageVo;
-import com.moon.catchup.domain.guid.GuidBodyVo;
 import com.moon.catchup.domain.guid.GuidBlockVo;
+import com.moon.catchup.domain.guid.GuidBodyVo;
 import com.moon.catchup.domain.guid.GuidContentVo;
 import com.moon.catchup.domain.guid.GuidEntity;
+import com.moon.catchup.domain.guid.GuidImageVo;
 import com.moon.catchup.domain.guid.GuidMaterialsVo;
 import com.moon.catchup.domain.guid.GuidSummaryVo;
 import com.moon.catchup.domain.guid.GuidType;
@@ -54,7 +55,9 @@ import com.moon.catchup.domain.template.TemplateLayoutType;
 import com.moon.catchup.repository.guid.GuidRepository;
 import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.repository.template.TemplateRepository;
+import com.moon.catchup.service.source.SourceAttachmentCleanup;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -74,6 +77,7 @@ public class GuidServiceImpl implements GuidService {
     private final GuidRepository guidRepository;
     private final TemplateRepository templateRepository;
     private final SourceRepository sourceRepository;
+    private final ApplicationEventPublisher applicationEventPublisher;
 
     /** {@inheritDoc} */
     @Override
@@ -327,9 +331,14 @@ public class GuidServiceImpl implements GuidService {
     @Override
     @Transactional
     public void delete(long guidId) {
-        if (this.guidRepository.deleteGuide(guidId) == 0) {
-            throw new ApiException(ErrorCode.GUID_NOT_FOUND);
+        GuidEntity guid = this.guidRepository.findForUpdateByGuidId(guidId)
+                .orElseThrow(() -> new ApiException(ErrorCode.GUID_NOT_FOUND));
+        List<String> keyList = GuidImageVo.restoreList(guid.getContent()).stream()
+                .map(image -> GuidImageStorage.key(guidId, image.getImageId())).toList();
+        if (!keyList.isEmpty()) {
+            this.applicationEventPublisher.publishEvent(new SourceAttachmentCleanup.Removed(keyList));
         }
+        this.guidRepository.delete(guid);
     }
 
     /**

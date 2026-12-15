@@ -30,7 +30,7 @@ import org.springframework.data.domain.Sort;
 public class GuidListTest {
     private final GuidRepository guidRepository = mock(GuidRepository.class);
     private final GuidService guidService = new GuidServiceImpl(this.guidRepository,
-            mock(TemplateRepository.class), mock(SourceRepository.class));
+            mock(TemplateRepository.class), mock(SourceRepository.class), event -> {});
 
     /** 변환한 페이지에 페이지 정보와 가이드의 목록 표시 필드를 보존한다. */
     @Test

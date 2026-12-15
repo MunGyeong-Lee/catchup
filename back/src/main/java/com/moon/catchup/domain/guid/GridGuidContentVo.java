@@ -1,5 +1,6 @@
 package com.moon.catchup.domain.guid;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -12,6 +13,8 @@ import lombok.Getter;
 public final class GridGuidContentVo implements GuidContentVo {
     private final GridTemplateStructureVo templateStructure;
     private final List<GridGuidPageVo> pages;
+    private final List<GuidTableVo> tables;
+    private final List<GuidImageVo> images;
 
     /**
      * 그리드형 템플릿 복사본과 작성 설정을 초기화한다.
@@ -22,6 +25,8 @@ public final class GridGuidContentVo implements GuidContentVo {
     private GridGuidContentVo(GridTemplateStructureVo templateStructure, List<GridGuidPageVo> pages) {
         this.templateStructure = templateStructure;
         this.pages = pages;
+        this.tables = List.of();
+        this.images = List.of();
     }
 
     /**
@@ -45,6 +50,8 @@ public final class GridGuidContentVo implements GuidContentVo {
         Map<?, ?> storedStructure = (Map<?, ?>) fields.get("templateStructure");
         List<?> storedPageList = (List<?>) fields.get("pages");
         this.templateStructure = GridTemplateStructureVo.from(storedStructure);
+        this.tables = GuidTableVo.restoreList(fields);
+        this.images = GuidImageVo.restoreList(fields);
         this.pages = storedPageList.stream()
                 .map(page -> GridGuidPageVo.from((Map<?, ?>) page))
                 .toList();
@@ -67,7 +74,15 @@ public final class GridGuidContentVo implements GuidContentVo {
      */
     @Override
     public Map<String, Object> toStoredFields() {
-        return Map.of("templateStructure", this.templateStructure.toStoredFields(),
-                "pages", this.pages.stream().map(GridGuidPageVo::toStoredFields).toList());
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put("templateStructure", this.templateStructure.toStoredFields());
+        fields.put("pages", this.pages.stream().map(GridGuidPageVo::toStoredFields).toList());
+        if (!this.tables.isEmpty()) {
+            fields.put("tables", this.tables.stream().map(GuidTableVo::toStoredFields).toList());
+        }
+        if (!this.images.isEmpty()) {
+            fields.put("images", this.images.stream().map(GuidImageVo::toStoredFields).toList());
+        }
+        return Map.copyOf(fields);
     }
 }
