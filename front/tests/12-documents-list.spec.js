@@ -8,6 +8,11 @@ const chromiumPath = process.env.CATCHUP_CHROMIUM
 const browserOptions = { skip: !(browserUrl && playwrightModule && chromiumPath)
   && 'Configure the browser and frontend with an empty, disposable Catchup database' }
 
+async function assertNoGuideIdForm(page) {
+  assert.equal(await page.getByLabel('저장된 가이드 ID').count(), 0)
+  assert.equal(await page.getByRole('button', { name: '가이드 열기', exact: true }).count(), 0)
+}
+
 test('lists saved guides, retries a failed request, and returns from page-two detail', browserOptions, async () => {
   const { chromium } = createRequire(import.meta.url)(playwrightModule)
   const browser = await chromium.launch({ executablePath: chromiumPath })
@@ -75,6 +80,7 @@ test('lists saved guides, retries a failed request, and returns from page-two de
     assert.equal((await detailResponse).status(), 200)
     await page.getByRole('heading', { name: '저장된 가이드' }).waitFor()
     assert.equal(await page.getByLabel('가이드 제목').inputValue(), '목록 가이드 1')
+    await assertNoGuideIdForm(page)
     await page.getByRole('button', { name: '가이드 상세 닫기' }).click()
     await oldest.waitFor()
     assert.equal(await pagination.getByRole('button', { name: '2 페이지' }).getAttribute('aria-current'), 'page')
@@ -82,7 +88,8 @@ test('lists saved guides, retries a failed request, and returns from page-two de
 
     await page.getByRole('button', { name: '가이드 생성', exact: true }).click()
     await page.getByRole('heading', { name: '가이드 만들기' }).waitFor()
-    await page.getByLabel('저장된 가이드 ID').waitFor()
+    await page.getByRole('heading', { name: '템플릿 선택' }).waitFor()
+    await assertNoGuideIdForm(page)
   } finally {
     await browser.close()
   }
@@ -122,6 +129,7 @@ test('keeps library navigation available on the guide list', browserOptions, asy
       .getByRole('button', { name: '가이드 생성', exact: true })
     await createGuide.click()
     await page.getByRole('heading', { name: '가이드 만들기' }).waitFor()
+    await assertNoGuideIdForm(page)
     assert.equal(await page.getByRole('region', { name: 'ChatGPT 연결' }).count(), 0)
     await page.getByRole('button', { name: '가이드 작성 닫기' }).click()
     await createGuide.waitFor()
