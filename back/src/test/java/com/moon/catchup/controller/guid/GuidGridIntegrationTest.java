@@ -1,6 +1,7 @@
 package com.moon.catchup.controller.guid;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -21,6 +22,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
@@ -32,7 +34,16 @@ import java.util.zip.CRC32;
 
 import javax.imageio.ImageIO;
 
+import com.moon.catchup.common.http.ApiException;
+import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.common.storage.s3.S3ObjectStorage;
+import com.moon.catchup.domain.export.DocumentExportInputVo;
+import com.moon.catchup.domain.export.DocumentExportInputVo.ElementVo;
+import com.moon.catchup.domain.export.DocumentExportInputVo.ImageVo;
+import com.moon.catchup.domain.export.DocumentExportInputVo.TableVo;
+import com.moon.catchup.domain.export.DocumentExportInputVo.TextVo;
+import com.moon.catchup.domain.template.TemplatePageOrientation;
+import com.moon.catchup.service.export.DocumentExportInputReader;
 import com.moon.catchup.service.guid.GuidImageStorage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,6 +64,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class GuidGridIntegrationTest {
     private static final String PAGE = """
             {"orientation":"PORTRAIT","blocks":[
+              {"id":3,"type":"TEXT","title":"제외","placement":{"row":3,"column":1,"columnSpan":12,"rowSpan":1}},
               {"id":1,"type":"TABLE","title":null,"placement":{"row":1,"column":1,"columnSpan":12,"rowSpan":1}},
               {"id":2,"type":"IMAGE_PLACEHOLDER","title":null,"placement":{"row":2,"column":1,"columnSpan":12,"rowSpan":1}}]}
             """;
@@ -64,6 +76,7 @@ public class GuidGridIntegrationTest {
     @LocalServerPort private int port;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private JsonMapper jsonMapper;
+    @Autowired private DocumentExportInputReader documentExportInputReader;
     @Autowired private GuidImageStorage guidImageStorage;
     @MockitoBean private S3ObjectStorage s3ObjectStorage;
     private long guidId;
@@ -80,9 +93,9 @@ public class GuidGridIntegrationTest {
                 RETURNING guid_id
                 """, Long.class, """
                 {"templateStructure":{"pages":[%s,%s]},"pages":[
-                  {"pageNumber":1,"blocks":[{"blockId":1},{"blockId":2}]},
-                  {"pageNumber":2,"blocks":[{"blockId":1},{"blockId":2}]}]}
-                """.formatted(PAGE, PAGE));
+                  {"pageNumber":1,"blocks":[{"blockId":3},{"blockId":1},{"blockId":2}]},
+                  {"pageNumber":2,"blocks":[{"blockId":3},{"blockId":1},{"blockId":2}]}]}
+                """.formatted(PAGE, PAGE.replace("PORTRAIT", "LANDSCAPE")));
         this.sourceId = this.jdbcTemplate.queryForObject("""
                 INSERT INTO sources (source_type,name,details) VALUES ('OTHER_TEXT','사본','{"content":"원본"}')
                 RETURNING source_id
@@ -273,16 +286,7 @@ public class GuidGridIntegrationTest {
         assertThat(this.readStarted.await(5, TimeUnit.SECONDS)).isTrue();
         CompletableFuture<HttpResponse<byte[]>> writer = this.client.sendAsync(write,
                 HttpResponse.BodyHandlers.ofByteArray());
-        try {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-            while (System.nanoTime() < deadline && !this.hasBlockedWriter()) {
-                Thread.sleep(20);
-            }
-            assertThat(this.hasBlockedWriter()).isTrue();
-            assertThat(writer).isNotDone();
-        } finally {
-            this.releaseRead.countDown();
-        }
+        this.assertWriterWaitsForRead(writer);
         assertThat(reader.get(5, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
         assertThat(writer.get(5, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
         this.json("GET", path, "", 404);
@@ -346,10 +350,137 @@ public class GuidGridIntegrationTest {
                 .contains("tables", "images");
     }
 
+    /** 실제 저장 API의 본문, 표, PNG를 복사본 순서로 묶고 소스 파일과 독립적으로 읽는다. */
+    @Test
+    public void readsStoredExportInputInTemplateOrder() throws Exception {
+        this.json("PUT", "/bodies", """
+                {"page_number":2,"block_id":3,"content":""}
+                """, 200);
+        String path = this.saveImage(1);
+        byte[] png = this.readPng(path);
+        this.files.remove("attachments/" + this.attachmentId);
+        this.json("PUT", "/tables", this.target(1, 1, this.version())
+                + ",\"header\":[\"가\",\"나\"],\"rows\":[[\"  \",\"\"],[\"2\",\"1\"]]}", 200);
+        this.json("PUT", "/bodies", """
+                {"page_number":1,"block_id":3,"content":"  한글\\n본문 "}
+                """, 200);
+
+        DocumentExportInputVo input = this.documentExportInputReader.getInput(this.guidId);
+
+        assertThat(input.getTitle()).isEqualTo("검증");
+        assertThat(input.getPages()).hasSize(2);
+        assertThat(input.getPages().getFirst().getOrientation()).isEqualTo(TemplatePageOrientation.PORTRAIT);
+        assertThat(input.getPages().getLast().getOrientation()).isEqualTo(TemplatePageOrientation.LANDSCAPE);
+        List<ElementVo> elementList = input.getPages().getFirst().getElements();
+        assertThat(elementList).extracting(element -> element.getPlacement().getRow()).containsExactly(3, 1, 2);
+        assertThat(((TextVo) elementList.getFirst()).getText()).isEqualTo("  한글\n본문 ");
+        TableVo table = (TableVo) elementList.get(1);
+        assertThat(table.getHeader()).containsExactly("가", "나");
+        assertThat(table.getRows()).containsExactly(List.of("  ", ""), List.of("2", "1"));
+        ImageVo image = (ImageVo) elementList.getLast();
+        assertThat(image.getBytes()).isEqualTo(png);
+        assertThat(image.getWidth()).isEqualTo(7);
+        assertThat(image.getHeight()).isEqualTo(5);
+        assertThat(image.getAlt()).isEqualTo("설명");
+        assertThat(input.getPages().getLast().getElements()).singleElement()
+                .satisfies(element -> assertThat(((TextVo) element).getText()).isEmpty());
+    }
+
+    /** 미등록 자리만 생략하고 등록한 PNG 읽기 실패와 문서 삭제를 구분한다. */
+    @Test
+    public void distinguishesEmptyPagesFromMissingOrUnreadableCopiesAndDeletedGuide() throws Exception {
+        assertThat(this.documentExportInputReader.getInput(this.guidId).getPages()).hasSize(2)
+                .allSatisfy(page -> assertThat(page.getElements()).isEmpty());
+        this.saveImage(1);
+        this.failRead = true;
+        this.assertExportFailure(ErrorCode.INTERNAL_ERROR);
+        this.failRead = false;
+        this.files.clear();
+        this.assertExportFailure(ErrorCode.INTERNAL_ERROR);
+        this.json("DELETE", "", "", 200);
+        this.assertExportFailure(ErrorCode.GUID_NOT_FOUND);
+    }
+
+    /**
+     * 출력 입력을 읽는 동안 편집·교체·삭제가 DB에서 대기하고 이후 재조회가 최신 버전을 읽는지 확인한다.
+     *
+     * @param operation 읽기 중 요청할 변경
+     * @throws Exception HTTP 요청이나 동시 작업이 실패한 경우
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"edit", "replace", "remove", "delete"})
+    public void protectsExportSnapshotUntilPngReadCompletes(String operation) throws Exception {
+        String original = """
+                {"page_number":1,"block_id":3,"content":"이전"}
+                """;
+        this.json("PUT", "/bodies", original, 200);
+        String path = this.saveImage(1);
+        byte[] png = this.readPng(path);
+        HttpRequest write = switch (operation) {
+            case "edit" -> this.request("PUT", "/bodies", original.replace("이전", "수정"));
+            case "replace" -> this.request("PUT", "/images", this.imageRequest(1, this.version()).replace("설명", "교체"));
+            case "remove" -> this.request("DELETE", "/images", this.target(1, 2, this.version()) + "}");
+            default -> this.request("DELETE", "", "");
+        };
+        this.pauseRead = true;
+        CompletableFuture<DocumentExportInputVo> reader = CompletableFuture.supplyAsync(
+                () -> this.documentExportInputReader.getInput(this.guidId));
+        assertThat(this.readStarted.await(5, TimeUnit.SECONDS)).isTrue();
+        CompletableFuture<HttpResponse<byte[]>> writer = this.client.sendAsync(write, HttpResponse.BodyHandlers.ofByteArray());
+        this.assertWriterWaitsForRead(writer);
+        DocumentExportInputVo snapshot = reader.get(5, TimeUnit.SECONDS);
+        assertThat(writer.get(5, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        this.guidImageStorage.reconcile();
+        List<ElementVo> previousList = snapshot.getPages().getFirst().getElements();
+        assertThat(((TextVo) previousList.getFirst()).getText()).isEqualTo("이전");
+        assertThat(((ImageVo) previousList.getLast()).getBytes()).isEqualTo(png);
+        assertThat(((ImageVo) previousList.getLast()).getAlt()).isEqualTo("설명");
+        if ("delete".equals(operation)) {
+            this.assertExportFailure(ErrorCode.GUID_NOT_FOUND);
+            return;
+        }
+        List<ElementVo> currentList = this.documentExportInputReader.getInput(this.guidId)
+                .getPages().getFirst().getElements();
+        switch (operation) {
+            case "edit" -> assertThat(((TextVo) currentList.getFirst()).getText()).isEqualTo("수정");
+            case "replace" -> assertThat(((ImageVo) currentList.getLast()).getAlt()).isEqualTo("교체");
+            case "remove" -> assertThat(currentList).hasSize(1);
+        }
+    }
+
+    /**
+     * 출력 입력 조회가 지정한 업무 오류로 중단되는지 확인한다.
+     *
+     * @param expected 예상 오류 코드
+     */
+    private void assertExportFailure(ErrorCode expected) {
+        assertThatThrownBy(() -> this.documentExportInputReader.getInput(this.guidId))
+                .isInstanceOfSatisfying(ApiException.class, failure -> assertThat(failure.getCode()).isEqualTo(expected));
+    }
+
+    /**
+     * PostgreSQL에서 쓰기가 잠금 대기 상태에 진입한 것을 확인한 후 PNG 읽기를 재개한다.
+     *
+     * @param writer 동시에 실행한 변경 요청
+     * @throws InterruptedException 대기 중 인터럽트가 발생한 경우
+     */
+    private void assertWriterWaitsForRead(CompletableFuture<HttpResponse<byte[]>> writer) throws InterruptedException {
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < deadline && !this.hasBlockedWriter()) {
+                Thread.sleep(20);
+            }
+            assertThat(this.hasBlockedWriter()).isTrue();
+            assertThat(writer).isNotDone();
+        } finally {
+            this.releaseRead.countDown();
+        }
+    }
+
     private boolean hasBlockedWriter() {
         return Boolean.TRUE.equals(this.jdbcTemplate.queryForObject("""
                 SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname=current_database()
-                    AND query ILIKE '%from guids%' AND cardinality(pg_blocking_pids(pid)) > 0)
+                    AND (query ILIKE '%from guids%' OR query ILIKE '%update guids%') AND cardinality(pg_blocking_pids(pid)) > 0)
                 """, Boolean.class));
     }
 

@@ -12,6 +12,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.moon.catchup.domain.export.DocumentExportInputVo;
+import com.moon.catchup.domain.export.DocumentExportInputVo.TextVo;
+import com.moon.catchup.service.export.DocumentExportInputReader;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -32,6 +35,7 @@ public class GuidGetIntegrationTest {
     private static final String JSON = "application/json";
 
     @LocalServerPort private int port;
+    @Autowired private DocumentExportInputReader documentExportInputReader;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private JsonMapper jsonMapper;
 
@@ -48,6 +52,48 @@ public class GuidGetIntegrationTest {
         for (Long templateId : this.templateIdList) {
             this.jdbcTemplate.update("DELETE FROM templates WHERE template_id = ?", templateId);
         }
+    }
+
+    /**
+     * 자기소개서를 등록하고 문단을 역순으로 저장한 후 원본 템플릿 없이 출력 순서를 복원한다.
+     *
+     * @throws IOException HTTP 요청에 실패한 경우
+     * @throws InterruptedException HTTP 요청이 중단된 경우
+     */
+    @Test
+    public void exportsSavedParagraphsInCopiedTemplateOrder() throws IOException, InterruptedException {
+        JsonNode detail = this.detailResponses().at("/200/content/application~1json/examples/COVER_LETTER/value/response");
+        long templateId = this.insertTemplate("COVER_LETTER", detail.path("template_structure"));
+        ObjectNode payload = this.jsonMapper.createObjectNode();
+        payload.put("guid_type", "COVER_LETTER").put("template_id", templateId).put("title", "문단 출력");
+        payload.set("pages", detail.path("pages"));
+        HttpRequest createRequest = this.request(GUID_PATH).header("Content-Type", JSON)
+                .POST(HttpRequest.BodyPublishers.ofString(payload.toString())).build();
+        long guidId = this.readJson(createRequest, 201).at("/response/guid_id").asLong();
+        this.guidIdList.add(guidId);
+        assertThat(this.jdbcTemplate.update("DELETE FROM templates WHERE template_id = ?", templateId)).isEqualTo(1);
+        for (String body : List.of(
+                """
+                {"page_number":2,"paragraph_id":1,"content":"  "}
+                """,
+                """
+                {"page_number":1,"paragraph_id":1,"content":"둘째"}
+                """,
+                """
+                {"page_number":1,"paragraph_id":2,"content":"첫째"}
+                """)) {
+            HttpRequest saveRequest = this.request(GUID_PATH + "/" + guidId + "/bodies").header("Content-Type", JSON)
+                    .PUT(HttpRequest.BodyPublishers.ofString(body)).build();
+            this.readJson(saveRequest, 200);
+        }
+
+        DocumentExportInputVo input = this.documentExportInputReader.getInput(guidId);
+
+        assertThat(input.getPages()).hasSize(2);
+        assertThat(input.getPages().getFirst().getElements()).extracting(element -> ((TextVo) element).getText())
+                .containsExactly("첫째", "둘째");
+        assertThat(input.getPages().getLast().getElements()).extracting(element -> ((TextVo) element).getText())
+                .containsExactly("  ");
     }
 
     /**
