@@ -78,19 +78,41 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
     /** {@inheritDoc} */
     @Override
     public AiGeneratedParagraphVo generate(UUID targetId, String input) {
-        if (targetId == null || input == null || input.isBlank()) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST);
-        }
+        validateInput(targetId, input);
         try {
-            return this.aiAccountConnectionService.withCurrentPlanAccess(accessToken -> {
-                this.requireModel(accessToken);
-                String paragraph = this.requestParagraph(accessToken, input);
-                return AiGeneratedParagraphVo.of(targetId, paragraph);
-            });
+            return this.aiAccountConnectionService.withCurrentPlanAccess(
+                    accessToken -> this.generateParagraph(targetId, input, accessToken));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new ApiException(ErrorCode.AI_GENERATION_UNAVAILABLE);
         }
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public AiGeneratedParagraphVo generate(UUID requesterId, UUID connectionId, UUID targetId, String input) {
+        validateInput(targetId, input);
+        if (requesterId == null || connectionId == null) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST);
+        }
+        try {
+            return this.aiAccountConnectionService.withPlanAccess(requesterId, connectionId,
+                    accessToken -> this.generateParagraph(targetId, input, accessToken));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ApiException(ErrorCode.AI_GENERATION_UNAVAILABLE);
+        }
+    }
+
+    private static void validateInput(UUID targetId, String input) {
+        if (targetId == null || input == null || input.isBlank()) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST);
+        }
+    }
+
+    private AiGeneratedParagraphVo generateParagraph(UUID targetId, String input, String accessToken) {
+        this.requireModel(accessToken);
+        return AiGeneratedParagraphVo.of(targetId, this.requestParagraph(accessToken, input));
     }
 
     private void requireModel(String accessToken) {

@@ -146,6 +146,54 @@ public class OpenAiParagraphGenerationProviderTest {
         assertFalse(body.contains("rotated-refresh-token"));
     }
 
+    /** UI 연결을 B로 바꿔도 고정한 A의 토큰으로만 제공자에 접근한다. */
+    @Test
+    public void usesPinnedConnectionAfterSwitchingCurrentAccount() throws Exception {
+        AiInstallationConnectionVo accountA = this.connectReady();
+        this.connect(Set.of(DIRECT_SCOPE), Instant.now().plusSeconds(3600), "synthetic-account-b-token");
+
+        AiGeneratedParagraphVo result = this.provider.generate(
+                accountA.getLocalUserId(), accountA.getConnectionId(), TARGET_ID, INPUT);
+
+        assertEquals(PARAGRAPH, result.getParagraph());
+        assertEquals(1, this.modelRequests.get());
+        assertEquals(1, this.generationRequests.get());
+        assertEquals("Bearer " + ACCESS_TOKEN, this.modelAuthorization.get());
+        assertEquals("Bearer " + ACCESS_TOKEN, this.generationAuthorization.get());
+        assertEquals(0, this.refreshRequests.get());
+    }
+
+    /** A를 해제하면 현재 B의 자격으로 모델이나 생성 API를 호출하지 않는다. */
+    @Test
+    public void skipsProviderCallsForDisconnectedPinnedAccount() throws Exception {
+        AiInstallationConnectionVo accountA = this.connectReady();
+        this.connect(Set.of(DIRECT_SCOPE), Instant.now().plusSeconds(3600), "synthetic-account-b-token");
+        this.accountService.disconnect(accountA.getLocalUserId(), accountA.getConnectionId());
+
+        ApiException failure = assertThrows(ApiException.class, () -> this.provider.generate(
+                accountA.getLocalUserId(), accountA.getConnectionId(), TARGET_ID, INPUT));
+
+        assertEquals(ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED, failure.getCode());
+        this.assertNoProviderCalls();
+        assertEquals(0, this.refreshRequests.get());
+    }
+
+    /** 고정 연결의 소유권과 부여된 플랜 범위가 일치할 때만 제공자를 호출한다. */
+    @Test
+    public void checksPinnedOwnerAndGrantedPlanScopeBeforeRemoteCalls() throws Exception {
+        AiInstallationConnectionVo account = this.connect(Set.of(), Instant.now().minusSeconds(60), ACCESS_TOKEN);
+
+        ApiException wrongOwner = assertThrows(ApiException.class, () -> this.provider.generate(
+                UUID.randomUUID(), account.getConnectionId(), TARGET_ID, INPUT));
+        ApiException missingScope = assertThrows(ApiException.class, () -> this.provider.generate(
+                account.getLocalUserId(), account.getConnectionId(), TARGET_ID, INPUT));
+
+        assertEquals(ErrorCode.AI_CONNECTION_UNAVAILABLE, wrongOwner.getCode());
+        assertEquals(ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED, missingScope.getCode());
+        this.assertNoProviderCalls();
+        assertEquals(0, this.refreshRequests.get());
+    }
+
     @Test
     public void acceptsCrLfFramingAndMultilineSseData() throws Exception {
         this.connectReady();
@@ -288,11 +336,16 @@ public class OpenAiParagraphGenerationProviderTest {
         assertFalse(result.getParagraph().isBlank(), "Generated result contains a paragraph.");
     }
 
-    private void connectReady() throws InterruptedException {
-        this.connect(Set.of(DIRECT_SCOPE), Instant.now().plusSeconds(3600));
+    private AiInstallationConnectionVo connectReady() throws InterruptedException {
+        return this.connect(Set.of(DIRECT_SCOPE), Instant.now().plusSeconds(3600), ACCESS_TOKEN);
     }
 
     private void connect(Set<String> scopeSet, Instant expiresAt) throws InterruptedException {
+        this.connect(scopeSet, expiresAt, ACCESS_TOKEN);
+    }
+
+    private AiInstallationConnectionVo connect(Set<String> scopeSet, Instant expiresAt, String accessToken)
+            throws InterruptedException {
         try (LockedInstallation lock = this.repository.tryLockInstallation().orElseThrow()) {
             AiInstallationConnectionVo installation = lock.getOrCreate();
             UUID connectionId = UUID.randomUUID();
@@ -300,11 +353,13 @@ public class OpenAiParagraphGenerationProviderTest {
             AiAccountIdentityVo identity = AiAccountIdentityVo.of(connectionId, localUserId,
                     OpenAiAccountConnector.ISSUER, "synthetic-account", "synthetic-client");
             this.repository.withLock(connectionId, connection -> {
-                connection.save(AiConnectionCredentialsVo.of(identity, ACCESS_TOKEN, "synthetic-refresh-token",
+                connection.save(AiConnectionCredentialsVo.of(identity, accessToken, "synthetic-refresh-token",
                         "synthetic-id-token", expiresAt, scopeSet));
                 return null;
             });
-            lock.save(AiInstallationConnectionVo.of(localUserId, connectionId));
+            AiInstallationConnectionVo current = AiInstallationConnectionVo.of(localUserId, connectionId);
+            lock.save(current);
+            return current;
         }
     }
 
