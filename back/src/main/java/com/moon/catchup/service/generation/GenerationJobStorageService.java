@@ -1,24 +1,36 @@
 package com.moon.catchup.service.generation;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.moon.catchup.domain.ai.AiGeneratedParagraphVo;
 import com.moon.catchup.domain.generation.GenerationInputVo;
+import com.moon.catchup.domain.generation.GenerationJobApplicationStatus;
 import com.moon.catchup.domain.generation.GenerationJobEntity;
 import com.moon.catchup.domain.generation.GenerationJobFailureReason;
+import com.moon.catchup.domain.generation.GenerationJobStatus;
+import com.moon.catchup.domain.generation.GenerationTargetInputVo;
+import com.moon.catchup.domain.generation.GenerationTargetVo;
+import com.moon.catchup.domain.guid.GuidBodyVo;
 import com.moon.catchup.repository.generation.GenerationJobRepository;
+import com.moon.catchup.service.guid.GuidService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 가이드 생성 작업의 접수, 선점과 실패 상태를 기록한다. */
+/** 가이드 생성 작업의 접수, 선점과 생성 결과를 기록한다. */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class GenerationJobStorageService {
     private final GenerationJobRepository generationJobRepository;
+    private final GuidService guidService;
     private final ApplicationEventPublisher applicationEventPublisher;
 
     /**
@@ -54,6 +66,42 @@ public class GenerationJobStorageService {
         Optional<GenerationJobEntity> queuedJob = this.generationJobRepository.findNextQueuedForUpdate();
         queuedJob.ifPresent(GenerationJobEntity::markRunning);
         return queuedJob;
+    }
+
+    /**
+     * 실행 중인 작업의 전체 결과를 검증하고 선택 본문과 완료 상태를 한 번에 커밋한다.
+     *
+     * <p>잘못된 응답은 작업만 실패 처리한다. 잠근 가이드의 DB 수정 시각이 접수 시각과
+     * 다르거나 가이드가 삭제되면 초안만 보존한다. 중복 완료 시 작업의 버전 충돌로
+     * 뒤늦은 트랜잭션의 본문 변경도 함께 롤백한다.
+     *
+     * @param event 선점한 작업과 생성된 문단 목록
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void applyDraft(GenerationJobExecutor.DraftGenerated event) {
+        GenerationJobEntity job = this.generationJobRepository.findById(event.jobId()).orElse(null);
+        if (job == null || job.getStatus() != GenerationJobStatus.RUNNING) {
+            return;
+        }
+        GenerationInputVo input = job.getInput();
+        List<GenerationTargetInputVo> targetList = input.getTargetList();
+        if (!event.matchesTargets(targetList.size())) {
+            log.warn("Invalid generation result jobId={} stage=validate", event.jobId());
+            job.markFailed(GenerationJobFailureReason.GENERATION_FAILED);
+            return;
+        }
+
+        List<String> draftList = event.paragraphList().stream().map(AiGeneratedParagraphVo::getParagraph).toList();
+        List<GuidBodyVo> bodyList = new ArrayList<>();
+        for (int index = 0; index < targetList.size(); index++) {
+            GenerationTargetVo position = targetList.get(index).getCurrent().getPosition();
+            int targetId = position.getBlockId() == null ? position.getParagraphId() : position.getBlockId();
+            bodyList.add(GuidBodyVo.of(position.getPageNumber(), targetId, draftList.get(index)));
+        }
+        boolean applied = this.guidService.updateGeneratedBodies(job.getDocumentId(), input.getGuidType(),
+                job.getRequestedDocumentUpdatedAt(), bodyList);
+        job.markSucceeded(applied ? GenerationJobApplicationStatus.APPLIED
+                : GenerationJobApplicationStatus.EDIT_CONFLICT, draftList);
     }
 
     /**

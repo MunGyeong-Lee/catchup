@@ -9,6 +9,7 @@ import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidUpdateRequest;
 import com.moon.catchup.domain.guid.GuidBodyVo;
 import com.moon.catchup.domain.guid.GuidSummaryVo;
+import com.moon.catchup.domain.guid.GuidType;
 import com.moon.catchup.domain.guid.GuidVo;
 import com.moon.catchup.domain.template.TemplateLayoutType;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -115,6 +116,20 @@ public interface GuidService {
      * @throws OptimisticLockingFailureException 쓰기 전에 가이드가 변경되거나 삭제된 경우
      */
     public Instant updateBodies(long guidId, GuidBodiesUpdateRequest req);
+
+    /**
+     * 생성 작업의 완료 트랜잭션에서 접수한 가이드와 같은 저장 상태일 때만 선택 본문을 교체한다.
+     * 가이드 행을 잠근 뒤 유형과 DB 수정 시각을 비교하며 삭제된 가이드를 다시 만들지 않는다.
+     *
+     * @param guidId 접수한 가이드 식별자
+     * @param guidType 접수 당시 가이드 유형
+     * @param expectedUpdatedAt 접수 당시 DB 수정 시각
+     * @param bodyList 검증된 전체 생성 본문
+     * @return 본문을 반영했으면 true, 삭제되거나 저장 상태가 달라졌으면 false
+     * @throws ApiException 본문 위치가 유효하지 않거나 중복된 경우
+     */
+    public boolean updateGeneratedBodies(long guidId, GuidType guidType, Instant expectedUpdatedAt,
+                                         List<GuidBodyVo> bodyList);
 
     /**
      * 식별자로 대상 가이드를 삭제한다.

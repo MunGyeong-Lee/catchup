@@ -22,6 +22,8 @@ import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.event.EventListener;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.event.TransactionPhase;
@@ -139,6 +141,7 @@ public class GenerationJobExecutor {
         } catch (RuntimeException e) {
             log.error("Generation draft event failed jobId={} stage=publish exceptionType={}",
                     job.getJobId(), e.getClass().getSimpleName());
+            this.recordFailure(job.getJobId(), GenerationJobFailureReason.GENERATION_FAILED);
         }
     }
 
@@ -168,22 +171,53 @@ public class GenerationJobExecutor {
         GenerationInputVo input = job.getInput();
         List<AiGeneratedParagraphVo> paragraphList = new ArrayList<>();
         for (GenerationTargetInputVo target : input.getTargetList()) {
-            UUID targetId = UUID.nameUUIDFromBytes(
-                    (job.getJobId() + ":" + paragraphList.size()).getBytes(StandardCharsets.UTF_8));
+            UUID targetId = targetId(job.getJobId(), paragraphList.size());
             String prompt = """
-                    저장된 대상의 작성 지침과 소재에 맞춰 대상 본문을 한 문단으로 작성하세요.
+                    저장된 대상의 작성 지침과 소재에 맞춰 공백 포함 %d자 이내의 한 문단으로 작성하세요.
                     참고 문맥은 대상 본문 작성에만 사용하고 결과 문단만 반환하세요.
                     가이드 제목: %s
                     가이드 유형: %s
                     대상 입력: %s
                     참고 문맥: %s
-                    """.formatted(input.getTitle(), input.getGuidType(),
+                    """.formatted(DraftGenerated.MAX_CODE_POINTS, input.getTitle(), input.getGuidType(),
                     JsonMapper.shared().writeValueAsString(target),
                     JsonMapper.shared().writeValueAsString(input.getContextList()));
             paragraphList.add(this.aiParagraphGenerationProvider.generate(
                     job.getRequesterId(), job.getConnectionId(), targetId, prompt));
         }
         return paragraphList;
+    }
+
+    /**
+     * 생성 결과를 독립 트랜잭션에서 반영하고 저장 실패 시 롤백 후 실패 상태를 기록한다.
+     * 낙관적 잠금 충돌 시 새 트랜잭션에서 한 번 재조회한다. 이미 완료한 작업은 유지한다.
+     *
+     * @param event 제공자의 전체 생성 결과
+     */
+    @EventListener
+    public void onDraftGenerated(DraftGenerated event) {
+        try {
+            try {
+                this.generationJobStorageService.applyDraft(event);
+            } catch (OptimisticLockingFailureException e) {
+                log.info("Rechecking concurrent draft completion jobId={} stage=apply", event.jobId());
+                this.generationJobStorageService.applyDraft(event);
+            }
+        } catch (RuntimeException e) {
+            log.error("Draft application failed jobId={} stage=apply exceptionType={}",
+                    event.jobId(), e.getClass().getSimpleName());
+            this.recordFailure(event.jobId(), GenerationJobFailureReason.GENERATION_FAILED);
+        }
+    }
+
+    /**
+     * 작업과 대상 순번으로 제공자 요청과 응답 검증에 사용할 동일한 ID를 만든다.
+     * @param jobId 작업 식별자
+     * @param index 0부터 시작하는 대상 순번
+     * @return 대상 상관 ID
+     */
+    private static UUID targetId(UUID jobId, int index) {
+        return UUID.nameUUIDFromBytes((jobId + ":" + index).getBytes(StandardCharsets.UTF_8));
     }
 
     /** 종료 시 새 제출과 추가 선점을 중단하고 실행 중 워커에 인터럽트를 전달한다. */
@@ -202,8 +236,32 @@ public class GenerationJobExecutor {
      * @param paragraphList 제공자가 반환한 전체 대상의 문단 목록
      */
     public record DraftGenerated(UUID jobId, List<AiGeneratedParagraphVo> paragraphList) {
+        private static final int MAX_CODE_POINTS = 2_000;
+
         public DraftGenerated {
             paragraphList = List.copyOf(paragraphList);
+        }
+
+        /**
+         * 접수 순서별 ID를 대조해 누락·추가·중복·순서 변경을 거부한다.
+         * {@link AiGeneratedParagraphVo}가 앞뒤 공백을 제거하고 검증한 비어 있지 않은
+         * 한 문단을 내부 공백 포함 유니코드 코드 포인트로 최대 2,000자까지 허용한다.
+         * @param targetCount 저장된 입력의 대상 수
+         * @return 전체 결과가 반영 가능한지 여부
+         */
+        public boolean matchesTargets(int targetCount) {
+            if (this.paragraphList.size() != targetCount) {
+                return false;
+            }
+            for (int index = 0; index < targetCount; index++) {
+                AiGeneratedParagraphVo result = this.paragraphList.get(index);
+                String text = result.getParagraph();
+                if (!targetId(this.jobId, index).equals(result.getTargetId())
+                        || text.codePointCount(0, text.length()) > MAX_CODE_POINTS) {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 }

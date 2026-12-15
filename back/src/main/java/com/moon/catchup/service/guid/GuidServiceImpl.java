@@ -211,6 +211,35 @@ public class GuidServiceImpl implements GuidService {
                     .toList();
         };
 
+        Map<String, Object> previousContent = guid.getContent();
+        validateAndApplyBodies(guid, requestedBodyList);
+        if (previousContent.equals(guid.getContent())) {
+            return guid.getUpdatedAt();
+        }
+        this.guidRepository.flush();
+        return this.guidRepository.getStoredUpdatedAt(guidId);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public boolean updateGeneratedBodies(long guidId, GuidType guidType, Instant expectedUpdatedAt,
+                                          List<GuidBodyVo> bodyList) {
+        GuidEntity guid = this.guidRepository.findForUpdateByGuidId(guidId).orElse(null);
+        if (guid == null || guid.getGuidType() != guidType || !guid.getUpdatedAt().equals(expectedUpdatedAt)) {
+            return false;
+        }
+        validateAndApplyBodies(guid, bodyList);
+        return true;
+    }
+
+    /**
+     * 편집과 생성에서 동일한 위치 및 중복 검증을 마친 뒤 가이드 본문을 한 번에 교체한다.
+     * @param guid 수정할 가이드
+     * @param requestedBodyList 요청한 전체 본문
+     * @throws ApiException 위치가 유효하지 않거나 중복된 경우
+     */
+    private static void validateAndApplyBodies(GuidEntity guid, List<GuidBodyVo> requestedBodyList) {
         Map<BodyTarget, GuidBodyVo> requestedBodiesByTarget = new LinkedHashMap<>();
         for (GuidBodyVo body : requestedBodyList) {
             validateBodyTarget(guid, body);
@@ -220,13 +249,7 @@ public class GuidServiceImpl implements GuidService {
             }
         }
 
-        Map<String, Object> previousContent = guid.getContent();
         applyBodyUpdates(guid, requestedBodiesByTarget);
-        if (previousContent.equals(guid.getContent())) {
-            return guid.getUpdatedAt();
-        }
-        this.guidRepository.flush();
-        return this.guidRepository.getStoredUpdatedAt(guidId);
     }
 
     /**
