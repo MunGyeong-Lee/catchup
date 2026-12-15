@@ -50,6 +50,7 @@ export default function AiConnectionPanel() {
     <section className="ai-connection-panel ui-panel" aria-labelledby="ai-connection-heading">
       <div role="status">
         <h2 id="ai-connection-heading">ChatGPT 연결</h2>
+        <p>초안 생성에는 ChatGPT 플랜 사용량이 차감되며, 한도에 도달하면 생성이 제한될 수 있어요.</p>
         {status && !error && (
           <p className="ai-connection-state" data-ready={status.connectionStatus === 'READY'}>
             {connectionLabels[status.connectionStatus]}

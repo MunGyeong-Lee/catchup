@@ -5,7 +5,8 @@ import { PageState, SectionMessage } from './UiFeedback.jsx'
 import ListPagination from './ListPagination.jsx'
 import SourceDetail from './SourceDetail.jsx'
 import {
-  buildGuideRequest, buildGuideUpdateRequest, fetchGuideDraft, fetchSourcePage, guideDraftKey, saveGuideUpdate,
+  buildGuideRequest, buildGuideUpdateRequest, fetchGuideDraft, fetchSourcePage, guideBodyKey, guideDraftKey,
+  requestGuideGeneration, saveGuideBodies, saveGuideUpdate,
 } from './careerRequests.js'
 import { sourceTypeLabels } from './sourceTypeLabels.js'
 import { isParagraphTemplate, restoreTemplateDraft, templateDocumentTypes } from './templateDraft.js'
@@ -235,26 +236,34 @@ function TemplatePreview({ page, paragraphMode, activeId, onSelect }) {
 }
 
 function GuideDraft({
-  templateId, template: initialTemplate, sourceTypes, onBusy, onSaved, onOpenGuide, savedPageEdits, documentId, onBack, onRequestDelete,
+  templateId, template: initialTemplate, sourceTypes, onBusy, onSaved, onOpenGuide, savedGuide, documentId, onBack, onRequestDelete,
 }) {
   const editing = documentId !== undefined
   const [template, setTemplate] = useState(initialTemplate)
   const [title, setTitle] = useState(initialTemplate.title)
   const [pageNumber, setPageNumber] = useState(1)
   const [activeId, setActiveId] = useState(null)
-  const [pageEdits, setPageEdits] = useState(savedPageEdits ?? {})
+  const [pageEdits, setPageEdits] = useState(savedGuide?.pageEdits ?? {})
   const [submitting, setSubmitting] = useState(false)
   const [guidId, setGuidId] = useState(null)
   const [error, setError] = useState(null)
   const [fieldErrors, setFieldErrors] = useState({})
   const [baseline, setBaseline] = useState(() => editing
-    ? guideDraftKey(initialTemplate, initialTemplate.title, savedPageEdits) : null)
+    ? guideDraftKey(initialTemplate, initialTemplate.title, savedGuide.pageEdits) : null)
   const [updateSaved, setUpdateSaved] = useState(false)
   const [refreshFailed, setRefreshFailed] = useState(false)
   const [pendingExit, setPendingExit] = useState(null)
+  const [savedBodies, setSavedBodies] = useState(savedGuide?.bodies ?? {})
+  const [updatedAt, setUpdatedAt] = useState(savedGuide?.updatedAt)
+  const [bodyEdits, setBodyEdits] = useState({})
+  const [jobId, setJobId] = useState(null)
+  const [generating, setGenerating] = useState(false)
   const inFlight = useRef(false)
   const currentKey = editing ? guideDraftKey(template, title, pageEdits) : null
-  const dirty = editing && currentKey !== baseline
+  const editingDisabled = submitting || refreshFailed || guidId !== null
+  const settingsDirty = editing && currentKey !== baseline
+  const changedBodies = Object.values(bodyEdits)
+  const dirty = settingsDirty || changedBodies.length > 0
   const paragraphMode = isParagraphTemplate(template.documentType)
   const page = template.pages[pageNumber - 1]
   const pageSettings = pageEdits[pageNumber] ?? {}
@@ -262,6 +271,17 @@ function GuideDraft({
   const blockId = block?.id
   const paragraphIndex = paragraphMode ? page.paragraphs.indexOf(activeId) : -1
   const paragraphPending = paragraphMode && paragraphIndex >= 0
+
+  const target = paragraphPending ? { page_number: pageNumber, paragraph_id: activeId }
+    : block?.type === 'TEXT' ? { page_number: pageNumber, block_id: blockId } : null
+  const bodyKey = target && guideBodyKey(target)
+
+  function updateBody(content) {
+    const edits = { ...bodyEdits }
+    if (content === (savedBodies[bodyKey] ?? '')) delete edits[bodyKey]
+    else edits[bodyKey] = { ...target, content }
+    setBodyEdits(edits)
+  }
 
   function changePage(nextPage) {
     setPageNumber(nextPage)
@@ -289,12 +309,13 @@ function GuideDraft({
   async function refreshSavedGuide() {
     try {
       const detail = await fetchGuideDraft(documentId)
-      if (!detail) throw new Error('Guide no longer exists')
+      if (!detail?.updatedAt) throw new Error('Missing saved guide version')
       setTemplate(detail.template)
       setTitle(detail.template.title)
       setPageEdits(detail.pageEdits)
       setPageNumber(current => Math.min(current, detail.template.pages.length))
-      setActiveId(null)
+      setSavedBodies(detail.bodies)
+      setUpdatedAt(detail.updatedAt)
       setBaseline(guideDraftKey(detail.template, detail.template.title, detail.pageEdits))
       setRefreshFailed(false)
     } catch {
@@ -303,7 +324,7 @@ function GuideDraft({
   }
 
   async function retryRefresh() {
-    if (inFlight.current || dirty) return
+    if (inFlight.current || !refreshFailed) return
     inFlight.current = true
     setSubmitting(true)
     try {
@@ -314,9 +335,31 @@ function GuideDraft({
     }
   }
 
+  async function saveChanges() {
+    if (changedBodies.length) {
+      const savedAt = await saveGuideBodies(documentId, template.documentType, updatedAt, changedBodies)
+      setUpdatedAt(savedAt)
+      const nextBodies = { ...savedBodies }
+      for (const body of changedBodies) nextBodies[guideBodyKey(body)] = body.content
+      setSavedBodies(nextBodies)
+      setBodyEdits({})
+    }
+    if (settingsDirty) {
+      const payload = buildGuideUpdateRequest(template, title, pageEdits)
+      await saveGuideUpdate(documentId, payload)
+      setTemplate(previous => ({ ...previous, title: payload.title }))
+      setTitle(payload.title)
+      setBaseline(currentKey)
+    }
+    setUpdateSaved(true)
+  }
+
   async function submitGuide(event) {
     event.preventDefault()
-    if (inFlight.current || guidId !== null || (editing && !dirty)) return
+    const scope = event.nativeEvent.submitter?.value
+    const generate = scope === 'ALL' || scope === 'SELECTED'
+    if (inFlight.current || editingDisabled || (editing && !dirty && !generate)) return
+    if (scope === 'SELECTED' && !target) return
     if (!title.trim()) {
       setError('가이드 제목을 입력해 주세요.')
       return
@@ -325,17 +368,21 @@ function GuideDraft({
     setSubmitting(true)
     onBusy?.(true)
     setError(null)
+    setUpdateSaved(false)
     setFieldErrors({})
     const fallback = '가이드를 저장하지 못했어요. 다시 시도해 주세요.'
     try {
       if (editing) {
-        const payload = buildGuideUpdateRequest(template, title, pageEdits)
-        await saveGuideUpdate(documentId, payload)
-        setTemplate(previous => ({ ...previous, title: payload.title }))
-        setTitle(payload.title)
-        setBaseline(currentKey)
-        setUpdateSaved(true)
-        await refreshSavedGuide()
+        if (dirty) await saveChanges()
+        if (generate) {
+          setGenerating(true)
+          try {
+            setJobId(await requestGuideGeneration(documentId, scope === 'SELECTED' ? target : null))
+          } catch (requestError) {
+            setError(requestError.message)
+          }
+        }
+        if (settingsDirty) await refreshSavedGuide()
         return
       }
       const response = await fetch('/api/documents', {
@@ -358,13 +405,14 @@ function GuideDraft({
     } finally {
       inFlight.current = false
       setSubmitting(false)
+      setGenerating(false)
       onBusy?.(false)
     }
   }
 
   const draft = (
     <form className="guid-draft ui-panel" onSubmit={submitGuide}>
-      <fieldset className="guid-draft-fields" disabled={submitting || guidId !== null}>
+      <fieldset className="guid-draft-fields" disabled={editingDisabled}>
         <label className="guid-field guid-title">가이드 제목
           <input required value={title} onChange={event => setTitle(event.target.value)} />
         </label>
@@ -399,9 +447,13 @@ function GuideDraft({
               <GridSettings key={`${pageNumber}:${blockId}`} settings={pageSettings.blocks?.[blockId] ?? {}}
                 update={updateBlock} sourceTypes={sourceTypes} />
             )}
+            {editing && target && (
+              <TextArea label="본문" value={bodyEdits[bodyKey]?.content ?? savedBodies[bodyKey]} onChange={updateBody} />
+            )}
           </section>
         </div>
       </fieldset>
+      {generating && <SectionMessage>생성 요청을 보내고 있어요.</SectionMessage>}
       {error && (
         <SectionMessage kind="danger">
           <div>
@@ -411,14 +463,15 @@ function GuideDraft({
           </div>
         </SectionMessage>
       )}
+      {jobId && <SectionMessage kind="success">마지막으로 접수된 생성 작업 ID {jobId}</SectionMessage>}
       {guidId !== null && <SectionMessage kind="success">가이드를 저장했어요. 가이드 ID {guidId}</SectionMessage>}
       {updateSaved && !dirty && !refreshFailed && !submitting &&
         <SectionMessage kind="success">가이드를 저장했어요.</SectionMessage>}
       {refreshFailed && (
         <SectionMessage kind="danger">
           <div>
-            <p>가이드는 저장했지만 저장 결과를 다시 불러오지 못했어요.</p>
-            {!dirty && <button type="button" disabled={submitting} onClick={retryRefresh}>다시 불러오기</button>}
+            <p>가이드는 저장했지만 저장 결과를 다시 불러오지 못했어요. 다시 불러오면 편집과 생성을 계속할 수 있어요.</p>
+            <button type="button" disabled={submitting} onClick={retryRefresh}>다시 불러오기</button>
           </div>
         </SectionMessage>
       )}
@@ -426,9 +479,15 @@ function GuideDraft({
         {editing && <button className="button-danger-text" type="button" disabled={submitting}
           onClick={() => onRequestDelete(documentId, template.title)}>가이드 삭제</button>}
         {guidId !== null && <button type="button" onClick={() => onOpenGuide(guidId)}>저장한 가이드 열기</button>}
-        <button className="button-large" type="submit" disabled={submitting || guidId !== null || (editing && !dirty)}>
-          {submitting ? '저장 중…' : '가이드 저장'}
+        <button className="button-large" type="submit" disabled={editingDisabled || (editing && !dirty)}>
+          {submitting && !generating ? '저장 중…' : '가이드 저장'}
         </button>
+        {editing && (
+          <>
+            <button type="submit" value="ALL" disabled={editingDisabled}>전체 생성</button>
+            <button type="submit" value="SELECTED" disabled={editingDisabled || !target}>선택 생성</button>
+          </>
+        )}
       </div>
     </form>
   )
@@ -506,7 +565,7 @@ function SavedGuide({ guideId, onBack, sourceTypes, onOpenGuide, onRequestDelete
   const [result, retry] = useLoad(fetchGuideDraft, guideId)
 
   if (result?.data) {
-    return <GuideDraft onRequestDelete={onRequestDelete} documentId={guideId} template={result.data.template} savedPageEdits={result.data.pageEdits}
+    return <GuideDraft onRequestDelete={onRequestDelete} documentId={guideId} template={result.data.template} savedGuide={result.data}
       sourceTypes={sourceTypes} onBack={onBack} onOpenGuide={onOpenGuide} />
   }
 
