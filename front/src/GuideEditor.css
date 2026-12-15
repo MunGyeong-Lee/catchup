@@ -23,18 +23,6 @@
   margin-top: 16px;
 }
 
-.guid-open {
-  margin-bottom: 16px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  align-content: center;
-  gap: 8px;
-}
-
-.guid-open button { min-height: var(--field-height); }
-.guid-open .guid-field { flex: 1 1 8rem; }
-
 .guid-field {
   display: grid;
   min-width: 0;

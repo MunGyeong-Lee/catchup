@@ -256,7 +256,7 @@ function GuideDraft({
     ? guideDraftKey(initialTemplate, initialTemplate.title, savedGuide.pageEdits) : null)
   const [updateSaved, setUpdateSaved] = useState(false)
   const [refreshFailed, setRefreshFailed] = useState(false)
-  const [pendingExit, setPendingExit] = useState(null)
+  const [confirmExit, setConfirmExit] = useState(false)
   const [savedBodies, setSavedBodies] = useState(savedGuide?.bodies ?? {})
   const [updatedAt, setUpdatedAt] = useState(savedGuide?.updatedAt)
   const [bodyEdits, setBodyEdits] = useState({})
@@ -357,10 +357,10 @@ function GuideDraft({
     updatePage({ blocks: { ...blocks, [blockId]: { ...blocks[blockId], ...values } } })
   }
 
-  function requestExit(action) {
+  function requestExit() {
     if (inFlight.current) return
-    if (dirty) setPendingExit(() => action)
-    else action()
+    if (dirty) setConfirmExit(true)
+    else onBack()
   }
 
   async function refreshSavedGuide() {
@@ -568,10 +568,7 @@ function GuideDraft({
   return (
     <GuideScreen title="저장된 가이드" closeLabel="가이드 상세 닫기" busy={submitting}
       onCloseSettings={showAiSettings ? () => setShowAiSettings(false) : null}
-      onBack={() => requestExit(onBack)}>
-      <GuideOpen disabled={submitting} onOpenGuide={nextId => {
-        if (String(documentId) !== nextId) requestExit(() => onOpenGuide(nextId))
-      }} />
+      onBack={requestExit}>
       <p>가이드 유형 {templateDocumentTypes[template.documentType]}</p>
       {draft}
       {confirmReload && <DiscardGuideDialog discardLabel="입력 버리고 다시 불러오기"
@@ -579,7 +576,7 @@ function GuideDraft({
           setConfirmReload(false)
           setGenerationRefresh('discard')
         }} />}
-      {pendingExit && <DiscardGuideDialog onKeepEditing={() => setPendingExit(null)} onDiscard={pendingExit} />}
+      {confirmExit && <DiscardGuideDialog onKeepEditing={() => setConfirmExit(false)} onDiscard={onBack} />}
     </GuideScreen>
   )
 }
@@ -601,20 +598,6 @@ function DiscardGuideDialog({ onKeepEditing, onDiscard, discardLabel = '저장�
         <button className="button-danger" type="button" onClick={onDiscard}>{discardLabel}</button>
       </div>
     </dialog>
-  )
-}
-
-function GuideOpen({ disabled, onOpenGuide }) {
-  return (
-    <form className="guid-open ui-panel" onSubmit={event => {
-      event.preventDefault()
-      if (!disabled) onOpenGuide(new FormData(event.currentTarget).get('guideId'))
-    }}>
-      <label className="guid-field">저장된 가이드 ID
-        <input name="guideId" inputMode="numeric" pattern="[1-9][0-9]{0,18}" required disabled={disabled} />
-      </label>
-      <button type="submit" className="button-outline" disabled={disabled}>가이드 열기</button>
-    </form>
   )
 }
 
@@ -641,12 +624,12 @@ function GuideScreen({ title, closeLabel, onBack, busy, onCloseSettings, childre
   )
 }
 
-function SavedGuide({ guideId, onBack, sourceTypes, onOpenGuide, onRequestDelete }) {
+function SavedGuide({ guideId, onBack, sourceTypes, onRequestDelete }) {
   const [result, retry] = useLoad(fetchGuideDraft, guideId)
 
   if (result?.data) {
     return <GuideDraft onRequestDelete={onRequestDelete} documentId={guideId} template={result.data.template} savedGuide={result.data}
-      sourceTypes={sourceTypes} onBack={onBack} onOpenGuide={onOpenGuide} />
+      sourceTypes={sourceTypes} onBack={onBack} />
   }
 
   return (
@@ -674,7 +657,6 @@ function NewGuide({ onBack, sourceTypes, onOpenGuide }) {
 
   return (
     <GuideScreen title="가이드 만들기" closeLabel="가이드 작성 닫기" onBack={onBack} busy={submitting}>
-      <GuideOpen disabled={submitting} onOpenGuide={onOpenGuide} />
       <fieldset className="guid-template-fields ui-panel" disabled={submitting || saved}>
         <h2>템플릿 선택</h2>
         <label className="guid-field">가이드 유형
@@ -715,5 +697,5 @@ function NewGuide({ onBack, sourceTypes, onOpenGuide }) {
 export default function GuideEditor({ guideId, onBack, sourceTypes, onOpenGuide, onRequestDelete }) {
   return guideId === null
     ? <NewGuide onBack={onBack} sourceTypes={sourceTypes} onOpenGuide={onOpenGuide} />
-    : <SavedGuide onRequestDelete={onRequestDelete} guideId={guideId} onBack={onBack} sourceTypes={sourceTypes} onOpenGuide={onOpenGuide} />
+    : <SavedGuide onRequestDelete={onRequestDelete} guideId={guideId} onBack={onBack} sourceTypes={sourceTypes} />
 }
