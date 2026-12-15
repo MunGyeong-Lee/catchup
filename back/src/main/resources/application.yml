@@ -12,6 +12,10 @@ spring:
       datetime:
         write-dates-as-timestamps: false
   datasource:
+    hikari:
+      data-source-properties:
+        # 제약 위반 시 PostgreSQL 오류 상세에 포함되는 설치 사용자 ID와 행 데이터를 로그에서 제외한다.
+        logServerErrorDetail: false
     url: 'jdbc:postgresql://localhost:5432/catchup'
     username: '${CATCHUP_DB_USER}'
     password: '${CATCHUP_DB_PASSWORD:}'

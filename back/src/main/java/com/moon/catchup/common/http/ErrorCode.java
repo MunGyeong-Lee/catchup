@@ -15,6 +15,7 @@ public enum ErrorCode {
     SOURCE_NOT_FOUND(HttpStatus.NOT_FOUND, "소스를 찾을 수 없어요."),
     TEMPLATE_NOT_FOUND(HttpStatus.NOT_FOUND, "템플릿을 찾을 수 없어요."),
     GUID_NOT_FOUND(HttpStatus.NOT_FOUND, "가이드를 찾을 수 없어요."),
+    GENERATION_JOB_DUPLICATE(HttpStatus.CONFLICT, "같은 대상의 생성 작업이 진행 중이에요."),
     GUID_BODY_CONFLICT(HttpStatus.CONFLICT, "가이드가 동시에 변경됐어요. 다시 시도해 주세요."),
     ATTACHMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "첨부 파일을 찾을 수 없어요."),
     PAYLOAD_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일당 20MiB, 첨부 합계 100MiB까지 가능합니다."),

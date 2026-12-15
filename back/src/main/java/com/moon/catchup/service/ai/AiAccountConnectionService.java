@@ -33,6 +33,7 @@ import java.util.function.Function;
 import java.util.prefs.BackingStoreException;
 import java.util.prefs.Preferences;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Service;
 
@@ -45,6 +46,7 @@ import org.springframework.stereotype.Service;
  * 재로그인의 브라우저 URI 및 조회 결과에는 토큰을 포함하지 않는다.
  * 설치 식별자는 운영체제 사용자 설정에 저장해 백엔드 재시작 후에도 재사용한다.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 @EnableConfigurationProperties(OpenAiConnectionSettings.class)
@@ -56,6 +58,36 @@ public class AiAccountConnectionService {
     private final OpenAiAccountConnector openAiAccountConnector;
     private final OpenAiConnectionSettings openAiConnectionSettings;
     private final AiConnectionCredentialRepository aiConnectionCredentialRepository;
+
+    /**
+     * 보호된 설치 파일에서 현재 연결을 한 번 읽고 소유자와 저장된 플랜 권한을 확인한다.
+     * 갱신 가능한 자격은 실행 시 고정된 연결의 잠금 안에서 갱신한다.
+     * @return 작업에 고정할 설치 사용자와 연결 식별자
+     * @throws ApiException 연결을 사용할 권한이 없거나 보호 저장소를 읽을 수 없는 경우
+     */
+    public AiInstallationConnectionVo getGenerationConnection() {
+        try {
+            AiInstallationConnectionVo installation = this.aiConnectionCredentialRepository.loadInstallation()
+                    .filter(saved -> saved.getConnectionId() != null)
+                    .orElseThrow(() -> new ApiException(ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED));
+            AiConnectionCredentialsVo credentials = this.aiConnectionCredentialRepository
+                    .loadConnection(installation.getConnectionId())
+                    .filter(saved -> installation.getLocalUserId().equals(saved.getIdentity().getLocalUserId()))
+                    .filter(saved -> installation.getConnectionId().equals(saved.getIdentity().getConnectionId()))
+                    .orElseThrow(() -> new ApiException(ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED));
+            if (credentials.getState() == State.ACTIVE) {
+                validateTokens(credentials);
+            }
+            AiAccountConnectionStatus status = getStatus(credentials);
+            if (status != AiAccountConnectionStatus.READY && status != AiAccountConnectionStatus.REFRESH_REQUIRED) {
+                throw new ApiException(ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED);
+            }
+            return installation;
+        } catch (IllegalStateException exception) {
+            log.error("Generation acceptance failed stage=loadConnection");
+            throw new ApiException(ErrorCode.AI_CONNECTION_UNAVAILABLE);
+        }
+    }
 
     /**
      * 새 연결 ID를 발급하고 시스템 브라우저에서 첫 로그인을 시작한다.
