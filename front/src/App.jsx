@@ -553,10 +553,6 @@ export default function App() {
   }, [guideEditor])
 
   useEffect(() => {
-    if (!showGuideList) guideListTrigger.current?.focus()
-  }, [showGuideList])
-
-  useEffect(() => {
     if (!templateToDelete) {
       templateDeleteFocus.current?.focus()
       templateDeleteFocus.current = null
@@ -662,10 +658,18 @@ export default function App() {
             onSaved={() => setEditingId(null)} notify={notify} />
         </div>
       ) : showList && (
-        <div hidden={detailId !== null || showTemplateEditor || templateId !== null || showGuideList || guideEditor !== null}>
+        <div hidden={detailId !== null || showTemplateEditor || templateId !== null || guideEditor !== null}>
           <SourceList notify={notify} onDetail={openDetail} onEdit={setEditingId} templateEditorOpen={showTemplateEditor}
             onRegister={() => setShowList(false)} onCreateTemplate={() => setShowTemplateEditor(true)}
             onCreateGuide={trigger => openGuide(null, trigger)}
+            guideList={showGuideList && (
+              <GuideList revision={guideListRevision} onRequestDelete={requestGuideDeletion}
+                active={guideEditor === null} onOpenGuide={openGuide} onBack={() => {
+                  setShowGuideList(false)
+                  guideListTrigger.current?.focus()
+                }} />
+            )}
+            onLeaveGuideList={() => setShowGuideList(false)}
             onGuideList={trigger => {
               guideListTrigger.current = trigger
               setShowGuideList(true)
@@ -676,11 +680,6 @@ export default function App() {
       )}
       {detailId !== null && (
         <SourceDetail key={detailId} sourceId={detailId} sourceTypes={sourceTypes} onList={() => setDetailId(null)} />
-      )}
-      {showGuideList && (
-        <div hidden={guideEditor !== null}>
-          <GuideList revision={guideListRevision} onRequestDelete={requestGuideDeletion} active={guideEditor === null} onOpenGuide={openGuide} onBack={() => setShowGuideList(false)} />
-        </div>
       )}
       {guideEditor && (
         <GuideEditor key={guideEditor.guideId ?? 'new'} guideId={guideEditor.guideId} sourceTypes={sourceTypes}
