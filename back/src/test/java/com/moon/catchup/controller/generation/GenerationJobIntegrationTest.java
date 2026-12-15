@@ -212,6 +212,62 @@ public class GenerationJobIntegrationTest {
         this.assertNoJobs();
     }
 
+    /** 잘못된 JSON과 경로 변수도 필터가 출처와 쿼리를 먼저 확인한다. */
+    @Test
+    public void checksOriginBeforeBinding() {
+        this.assertGuardError(this.post("{", "https://example.org", "", "1").join(), 403, "AI_CONNECTION_FORBIDDEN");
+        this.assertGuardError(this.post("{", this.origin, "", "0").join(), 403, "AI_CONNECTION_FORBIDDEN");
+        this.assertGuardError(this.post("{", this.origin, "?q=1", "1").join(), 400, "INVALID_REQUEST");
+        this.assertGuardError(this.post("{").join(), 400, "INVALID_REQUEST");
+        for (String path : List.of("/api/documents/abc/generation-jobs", "/api/documents/1/generation-jobs;v=1",
+                "/api/documents/1/%67eneration-jobs", "/api/ai/connection", "/api/ai/connection/reauthentication")) {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(this.origin + path))
+                    .header("Origin", this.origin).header("X-Catchup-Request", "1")
+                    .header("Sec-Fetch-Site", "cross-site").header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{")).build();
+            this.assertGuardError(this.httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString()).join(),
+                    403, "AI_CONNECTION_FORBIDDEN");
+        }
+        this.assertNoJobs();
+    }
+
+    /** 관리 요청의 본문을 거부하고 다른 경로와 지원하지 않는 메서드는 MVC가 처리한다. */
+    @Test
+    public void limitsGuardToManagedRoutes() {
+        for (String path : List.of("/api/ai/connection", "/api/ai/connection/reauthentication")) {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(this.origin + path))
+                    .header("Origin", this.origin).header("X-Catchup-Request", "1")
+                    .POST(HttpRequest.BodyPublishers.ofString("{}")).build();
+            this.assertGuardError(this.httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString()).join(),
+                    400, "INVALID_REQUEST");
+        }
+        this.assertUnfiltered("GET", "/api/sources?page_number=1", 200);
+        this.assertUnfiltered("GET", "/api/templates?page_number=1", 200);
+        this.assertUnfiltered("GET", "/api/documents/1/generation-jobs", 405);
+        this.assertUnfiltered("PUT", "/api/ai/connection", 405);
+        this.assertUnfiltered("GET", "/api/ai/connection/reauthentication", 405);
+        this.assertUnfiltered("POST", "/api/documents/1/generation-jobs/extra", 404);
+        this.assertUnfiltered("GET", "/auth/callback?state=test", 404);
+    }
+
+    private void assertUnfiltered(String method, String path, int expectedStatus) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(this.origin + path))
+                .header("Sec-Fetch-Site", "cross-site").method(method, HttpRequest.BodyPublishers.noBody()).build();
+        HttpResponse<String> response = this.httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString()).join();
+        assertThat(response.statusCode()).as(path).isEqualTo(expectedStatus);
+        assertThat(response.headers().allValues("Cache-Control")).doesNotContain("no-store");
+    }
+
+    private void assertGuardError(HttpResponse<String> response, int status, String code) {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
+        assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+        JsonNode body = this.jsonMapper.readTree(response.body());
+        assertThat(body.propertyNames()).containsExactlyInAnyOrder("error", "error_message", "response");
+        assertThat(body.get("error").asString()).isEqualTo(code);
+        assertThat(body.get("error_message").asString()).isNotBlank();
+        assertThat(body.get("response").isNull()).isTrue();
+    }
+
     private void assertForbidden() {
         HttpResponse<String> response = this.post(ALL).join();
         assertThat(response.statusCode()).isEqualTo(403);

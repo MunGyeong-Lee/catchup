@@ -9,8 +9,6 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 
 /** 로컬 Catchup의 AI 연결 시작, 재인증, 조회, 해제 계약을 문서화한다. */
 @Tag(name = "ChatGPT Connection")
@@ -28,8 +26,6 @@ public interface AiConnectionDocs {
     /**
      * 새 계정 연결 시작을 문서화한다.
      *
-     * @param request 접근 검증에 사용할 요청
-     * @param response 저장 금지 헤더를 지정할 응답
      * @return 현재 연결과 로그인 진행 상태
      */
     @Operation(summary = "새 ChatGPT 연결 시작", description = MUTATION_DESCRIPTION
@@ -41,13 +37,11 @@ public interface AiConnectionDocs {
             content = @Content(schema = @Schema(implementation = AiConnectionStatusEnvelope.class)))
     @ApiResponse(responseCode = "409", description = "다른 연결 관리 작업 진행 중",
             content = @Content(schema = @Schema(implementation = ResponseVo.class)))
-    public ResponseVo startSignIn(HttpServletRequest request, HttpServletResponse response);
+    public ResponseVo startSignIn();
 
     /**
      * 현재 연결의 재인증을 문서화한다.
      *
-     * @param request 접근 검증에 사용할 요청
-     * @param response 저장 금지 헤더를 지정할 응답
      * @return 현재 연결과 로그인 진행 상태
      */
     @Operation(summary = "현재 ChatGPT 연결 재인증", description = MUTATION_DESCRIPTION
@@ -60,13 +54,11 @@ public interface AiConnectionDocs {
             content = @Content(schema = @Schema(implementation = ResponseVo.class)))
     @ApiResponse(responseCode = "409", description = "다른 연결 관리 작업 진행 중",
             content = @Content(schema = @Schema(implementation = ResponseVo.class)))
-    public ResponseVo startReauthentication(HttpServletRequest request, HttpServletResponse response);
+    public ResponseVo startReauthentication();
 
     /**
      * 현재 연결의 읽기 전용 조회를 문서화한다.
      *
-     * @param request 접근 검증에 사용할 요청
-     * @param response 저장 금지 헤더를 지정할 응답
      * @return 최근에 확정된 연결 상태와 진행 상태
      */
     @Operation(summary = "현재 ChatGPT 연결 상태 조회",
@@ -74,13 +66,11 @@ public interface AiConnectionDocs {
                     + "로그인과 원격 폐기 진행 중에도 최근 확정 상태를 반환합니다.")
     @ApiResponse(responseCode = "200", description = "현재 연결 및 작업 상태",
             content = @Content(schema = @Schema(implementation = AiConnectionStatusEnvelope.class)))
-    public ResponseVo getStatus(HttpServletRequest request, HttpServletResponse response);
+    public ResponseVo getStatus();
 
     /**
      * 현재 연결의 해제를 문서화한다.
      *
-     * @param request 접근 검증에 사용할 요청
-     * @param response 저장 금지 헤더를 지정할 응답
      * @return 로컬 해제 및 원격 폐기 확인 결과
      */
     @Operation(summary = "현재 ChatGPT 연결 해제", description = MUTATION_DESCRIPTION
@@ -91,5 +81,5 @@ public interface AiConnectionDocs {
             content = @Content(schema = @Schema(implementation = AiConnectionStatusEnvelope.class)))
     @ApiResponse(responseCode = "409", description = "다른 연결 관리 작업 진행 중",
             content = @Content(schema = @Schema(implementation = ResponseVo.class)))
-    public ResponseVo disconnect(HttpServletRequest request, HttpServletResponse response);
+    public ResponseVo disconnect();
 }
