@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.after;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -13,11 +14,15 @@ import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -27,15 +32,20 @@ import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.domain.ai.AiGeneratedParagraphVo;
 import com.moon.catchup.domain.generation.GenerationContextVo;
 import com.moon.catchup.domain.generation.GenerationInputVo;
+import com.moon.catchup.domain.generation.GenerationJobApplicationStatus;
 import com.moon.catchup.domain.generation.GenerationJobEntity;
 import com.moon.catchup.domain.generation.GenerationJobFailureReason;
 import com.moon.catchup.domain.generation.GenerationJobStatus;
 import com.moon.catchup.domain.generation.GenerationTargetInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetVo;
+import com.moon.catchup.domain.guid.GuidBodyVo;
 import com.moon.catchup.domain.guid.GuidType;
 import com.moon.catchup.domain.guid.GuidVo;
 import com.moon.catchup.repository.generation.GenerationJobRepository;
+import com.moon.catchup.repository.guid.GuidRepository;
 import com.moon.catchup.service.ai.AiParagraphGenerationProvider;
+import com.moon.catchup.service.generation.GenerationJobExecutor.DraftGenerated;
+import com.moon.catchup.service.guid.GuidService;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -65,8 +75,13 @@ public class GenerationJobExecutionIntegrationTest {
     private final UUID requesterId = UUID.randomUUID();
     private final UUID connectionId = UUID.randomUUID();
 
+    private Long guidId;
+
     @MockitoSpyBean private GenerationJobStorageService generationJobStorageService;
     @Autowired private GenerationJobRepository generationJobRepository;
+    @Autowired private GenerationInputService generationInputService;
+    @Autowired private GuidRepository guidRepository;
+    @MockitoSpyBean private GuidService guidService;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private PlatformTransactionManager transactionManager;
     @Autowired private DraftListener draftListener;
@@ -90,6 +105,9 @@ public class GenerationJobExecutionIntegrationTest {
     /** 작업이 남긴 테스트 데이터만 정리한다. */
     @AfterEach
     public void deleteFixtures() {
+        if (this.guidId != null) {
+            this.jdbcTemplate.update("DELETE FROM guids WHERE guid_id = ?", this.guidId);
+        }
         this.jdbcTemplate.update("DELETE FROM generation_jobs WHERE requester_id = ?", this.requesterId);
     }
 
@@ -111,7 +129,7 @@ public class GenerationJobExecutionIntegrationTest {
         verify(this.aiParagraphGenerationProvider, after(350)).generate(eq(this.requesterId),
                 eq(this.connectionId), any(UUID.class), contains("문단 지침"));
         assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getStatus())
-                .isEqualTo(GenerationJobStatus.RUNNING);
+                .isEqualTo(GenerationJobStatus.SUCCEEDED);
     }
 
     /** 접수를 롤백하면 커밋 이벤트, 작업 행과 AI 실행이 발생하지 않는다. */
@@ -181,6 +199,148 @@ public class GenerationJobExecutionIntegrationTest {
                         .doesNotContain(SENSITIVE_MESSAGE, this.requesterId.toString(), this.connectionId.toString()));
         assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getStatus())
                 .isEqualTo(GenerationJobStatus.RUNNING);
+    }
+
+    /** 실제 실행기가 생성한 블록과 작업을 함께 저장하고 다른 블록의 본문을 보존한다. */
+    @Test
+    public void appliesGridDraftFromWorker() {
+        this.guidId = this.jdbcTemplate.queryForObject("""
+                INSERT INTO guids (guid_type, title, status, content)
+                VALUES ('RESUME', '가이드', 'DRAFT', '{
+                    "templateStructure":{"pages":[{"orientation":"PORTRAIT","blocks":[
+                        {"id":8,"type":"TEXT","title":"첫 블록",
+                         "placement":{"row":1,"column":1,"columnSpan":12,"rowSpan":1}},
+                        {"id":2,"type":"TEXT","title":"둘째",
+                         "placement":{"row":2,"column":1,"columnSpan":12,"rowSpan":1}}]}]},
+                    "pages":[{"pageNumber":1,"blocks":[{"blockId":8},{"blockId":2}]}],
+                    "bodies":[{"pageNumber":1,"targetId":2,"text":"유지"}]}')
+                RETURNING guid_id
+                """, Long.class);
+        GenerationInputVo input = this.generationInputService.createForSelected(this.guidId,
+                List.of(GenerationTargetVo.ofBlock(1, 8)));
+        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId, input);
+
+        Awaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+            GenerationJobEntity job = this.generationJobRepository.findById(jobId).orElseThrow();
+            assertThat(job.getApplicationStatus()).isEqualTo(GenerationJobApplicationStatus.APPLIED);
+            assertThat(job.getDraftContentList()).containsExactly("생성 초안");
+            assertThat(this.guidService.getBodyList(this.guidId)).extracting(GuidBodyVo::getText)
+                    .containsExactly("유지", "생성 초안");
+        });
+    }
+
+    /** 선택한 문단만 반영하고 중복 이벤트가 최종 상태와 다른 문단을 바꾸지 않는다. */
+    @Test
+    public void appliesOnlySelectedBodiesOnce() {
+        DraftGenerated event = this.createDraft();
+        this.generationJobExecutor.onDraftGenerated(event);
+        this.generationJobExecutor.onDraftGenerated(new DraftGenerated(event.jobId(), List.of()));
+
+        GenerationJobEntity job = this.generationJobRepository.findById(event.jobId()).orElseThrow();
+        assertThat(job.getApplicationStatus()).isEqualTo(GenerationJobApplicationStatus.APPLIED);
+        assertThat(job.getDraftContentList()).containsExactly("첫째", "둘째");
+        assertThat(this.guidService.getBodyList(this.guidId)).extracting(GuidBodyVo::getText)
+                .containsExactly("유지", "첫째", "둘째");
+        assertThat(this.guidService.get(this.guidId).getUpdatedAt()).isAfter(job.getRequestedDocumentUpdatedAt());
+    }
+
+    /** 잘못된 두 번째 대상은 첫 문단도 쓰지 않고 작업을 실패시킨다. */
+    @Test
+    public void rejectsDuplicateTargetBeforeWriting() {
+        DraftGenerated event = this.createDraft();
+        AiGeneratedParagraphVo first = event.paragraphList().getFirst();
+        this.generationJobExecutor.onDraftGenerated(new DraftGenerated(event.jobId(), List.of(first, first)));
+        this.assertFailureWithoutChanges(event.jobId());
+    }
+
+    /** 가이드 변경을 DB에 전송한 뒤 작업 완료 전에 실패해도 본문 전체를 롤백한다. */
+    @Test
+    public void rollsBackFlushedBodyBeforeRecordingFailure(CapturedOutput output) {
+        DraftGenerated event = this.createDraft();
+        doAnswer(invocation -> {
+            invocation.callRealMethod();
+            this.guidRepository.flush();
+            throw new IllegalStateException(SENSITIVE_MESSAGE);
+        }).when(this.guidService).updateGeneratedBodies(eq(this.guidId), eq(GuidType.COVER_LETTER),
+                any(Instant.class), any());
+
+        this.generationJobExecutor.onDraftGenerated(event);
+        this.assertFailureWithoutChanges(event.jobId());
+        assertThat(output.getAll()).contains("jobId=" + event.jobId() + " stage=apply")
+                .doesNotContain(SENSITIVE_MESSAGE);
+    }
+
+    /** 삭제된 가이드는 복원하지 않고 작업에서 검증된 초안을 읽을 수 있다. */
+    @Test
+    public void preservesDraftAfterDeletion() {
+        DraftGenerated event = this.createDraft();
+        this.guidService.delete(this.guidId);
+        this.generationJobExecutor.onDraftGenerated(event);
+        this.assertConflict(event.jobId());
+        assertThat(this.guidRepository.findById(this.guidId)).isEmpty();
+    }
+
+    /** 편집 트랜잭션의 잠금 뒤에 대기하는 두 완료 처리가 최신 본문을 보존한다. */
+    @Test
+    public void concurrentCompletionsRespectUncommittedEdit() throws Exception {
+        DraftGenerated event = this.createDraft();
+        try (ExecutorService workers = Executors.newFixedThreadPool(2)) {
+            List<Future<?>> completionList = new TransactionTemplate(this.transactionManager).execute(transaction -> {
+                this.guidService.updateBody(this.guidId, GuidBodyVo.of(1, 9, "최신 편집"));
+                this.guidRepository.flush();
+                Future<?> first = workers.submit(() -> this.generationJobExecutor.onDraftGenerated(event));
+                Future<?> second = workers.submit(() -> this.generationJobExecutor.onDraftGenerated(event));
+                Awaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                        assertThat(this.jdbcTemplate.queryForObject("""
+                                SELECT count(DISTINCT pid) FROM pg_locks
+                                WHERE relation = 'guids'::regclass AND mode = 'RowShareLock'
+                                  AND pid <> pg_backend_pid()
+                                """, Integer.class)).isGreaterThanOrEqualTo(2));
+                return List.of(first, second);
+            });
+            for (Future<?> completion : completionList) {
+                completion.get(5, TimeUnit.SECONDS);
+            }
+        }
+        this.assertConflict(event.jobId());
+        assertThat(this.guidService.getBodyList(this.guidId)).extracting(GuidBodyVo::getText)
+                .containsExactly("유지", "최신 편집");
+    }
+
+    private void assertFailureWithoutChanges(UUID jobId) {
+        GenerationJobEntity job = this.generationJobRepository.findById(jobId).orElseThrow();
+        assertThat(job.getStatus()).isEqualTo(GenerationJobStatus.FAILED);
+        assertThat(job.getFailureReason()).isEqualTo(GenerationJobFailureReason.GENERATION_FAILED);
+        assertThat(job.getDraftContentList()).isEmpty();
+        assertThat(this.guidService.getBodyList(this.guidId)).extracting(GuidBodyVo::getText).containsExactly("유지");
+        assertThat(this.guidService.get(this.guidId).getUpdatedAt()).isEqualTo(job.getRequestedDocumentUpdatedAt());
+    }
+
+    private void assertConflict(UUID jobId) {
+        GenerationJobEntity job = this.generationJobRepository.findById(jobId).orElseThrow();
+        assertThat(job.getStatus()).isEqualTo(GenerationJobStatus.SUCCEEDED);
+        assertThat(job.getApplicationStatus()).isEqualTo(GenerationJobApplicationStatus.EDIT_CONFLICT);
+        assertThat(job.getDraftContentList()).containsExactly("첫째", "둘째");
+    }
+
+    private DraftGenerated createDraft() {
+        this.guidId = this.jdbcTemplate.queryForObject("""
+                INSERT INTO guids (guid_type, title, status, content)
+                VALUES ('COVER_LETTER', '가이드', 'DRAFT', '{
+                    "templateStructure":{"pages":[{"headingId":1,"paragraphIds":[9,2,3]}]},
+                    "pages":[{"pageNumber":1,"question":"질문","paragraphs":[
+                        {"paragraphId":9,"guidelines":""},{"paragraphId":2,"guidelines":""},{"paragraphId":3,"guidelines":""}]}],
+                    "bodies":[{"pageNumber":1,"targetId":3,"text":"유지"}]}')
+                RETURNING guid_id
+                """, Long.class);
+        GenerationInputVo input = this.generationInputService.createForSelected(this.guidId,
+                List.of(GenerationTargetVo.ofParagraph(1, 9), GenerationTargetVo.ofParagraph(1, 2)));
+        GenerationJobEntity job = new GenerationJobEntity(this.requesterId, this.connectionId, input);
+        job.markRunning();
+        UUID jobId = this.generationJobRepository.saveAndFlush(job).getJobId();
+        return new DraftGenerated(jobId, List.of(
+                AiGeneratedParagraphVo.of(UUID.nameUUIDFromBytes((jobId + ":0").getBytes(StandardCharsets.UTF_8)), "첫째"),
+                AiGeneratedParagraphVo.of(UUID.nameUUIDFromBytes((jobId + ":1").getBytes(StandardCharsets.UTF_8)), "둘째")));
     }
 
     private static GenerationInputVo createInput() {

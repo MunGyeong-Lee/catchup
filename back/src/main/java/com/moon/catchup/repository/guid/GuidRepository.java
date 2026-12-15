@@ -1,14 +1,27 @@
 package com.moon.catchup.repository.guid;
 
 import java.time.Instant;
+import java.util.Optional;
 
 import com.moon.catchup.domain.guid.GuidEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 /** 가이드의 저장, 식별자 조회와 삭제를 제공한다. */
 public interface GuidRepository extends JpaRepository<GuidEntity, Long> {
+    /**
+     * 생성 결과의 기준 시각 비교부터 작업 완료까지 가이드 수정과 삭제를 직렬화한다.
+     * 본문이 동일해 UPDATE가 생략될 때도 비교한 행을 커밋까지 보호한다.
+     *
+     * @param guidId 접수한 가이드 식별자
+     * @return 잠금을 얻은 현재 가이드 또는 삭제됐다면 빈 값
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    public Optional<GuidEntity> findForUpdateByGuidId(long guidId);
+
     /**
      * 가이드의 DB 수정 시각을 조회한다.
      *
