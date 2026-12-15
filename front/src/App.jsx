@@ -525,7 +525,6 @@ export default function App() {
   const templateTrigger = useRef(null)
   const detailTrigger = useRef(null)
   const guideTrigger = useRef(null)
-  const guideListTrigger = useRef(null)
   const [toasts, setToasts] = useState([])
   const nextToastId = useRef(0)
 
@@ -661,19 +660,12 @@ export default function App() {
         <div hidden={detailId !== null || showTemplateEditor || templateId !== null || guideEditor !== null}>
           <SourceList notify={notify} onDetail={openDetail} onEdit={setEditingId} templateEditorOpen={showTemplateEditor}
             onRegister={() => setShowList(false)} onCreateTemplate={() => setShowTemplateEditor(true)}
-            onCreateGuide={trigger => openGuide(null, trigger)}
             guideList={showGuideList && (
               <GuideList revision={guideListRevision} onRequestDelete={requestGuideDeletion}
-                active={guideEditor === null} onOpenGuide={openGuide} onBack={() => {
-                  setShowGuideList(false)
-                  guideListTrigger.current?.focus()
-                }} />
+                active={guideEditor === null} onOpenGuide={openGuide} />
             )}
             onLeaveGuideList={() => setShowGuideList(false)}
-            onGuideList={trigger => {
-              guideListTrigger.current = trigger
-              setShowGuideList(true)
-            }}
+            onGuideList={() => setShowGuideList(true)}
             onOpenTemplate={openTemplate} templateListRevision={templateListRevision}
             onRequestTemplateDelete={requestTemplateDeletion} templateListHeading={templateListHeading} />
         </div>

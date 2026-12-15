@@ -78,7 +78,7 @@ function DeleteConfirmation({ source, deleting, onCancel, onDelete }) {
 }
 
 export default function SourceList({
-  onRegister, onDetail, onEdit, onCreateTemplate, onOpenTemplate, onRequestTemplateDelete, onCreateGuide,
+  onRegister, onDetail, onEdit, onCreateTemplate, onOpenTemplate, onRequestTemplateDelete,
   guideList, onGuideList, onLeaveGuideList, templateEditorOpen, templateListRevision, templateListHeading, notify,
 }) {
   const timeZone = localStorage.getItem('catchup.timeZone')
@@ -182,12 +182,8 @@ export default function SourceList({
         <button type="button" aria-current={!guideList && showTemplates ? 'page' : undefined} onClick={() => openLibraryTab('templates')}>
           템플릿
         </button>
-        <button type="button" aria-current={guideList ? 'page' : undefined}
-          onClick={event => onGuideList(event.currentTarget)}>
+        <button type="button" aria-current={guideList ? 'page' : undefined} onClick={onGuideList}>
           가이드 목록
-        </button>
-        <button type="button" onClick={event => onCreateGuide(event.currentTarget)}>
-          가이드 만들기
         </button>
       </CareerLibraryHeader>
       {guideList}

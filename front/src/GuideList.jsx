@@ -21,7 +21,7 @@ async function fetchGuidePage(pageNumber, signal) {
   return page
 }
 
-export default function GuideList({ active, revision, onRequestDelete, onOpenGuide, onBack }) {
+export default function GuideList({ active, revision, onRequestDelete, onOpenGuide }) {
   const [pageNumber, setPageNumber] = useState(1)
   const [result, setResult] = useState(null)
   const [attempt, setAttempt] = useState(0)
@@ -57,7 +57,9 @@ export default function GuideList({ active, revision, onRequestDelete, onOpenGui
     <main className="career-library-content guide-list" aria-labelledby="guide-list-heading">
       <div className="career-library-heading">
         <h1 id="guide-list-heading" ref={heading} tabIndex={-1}>가이드 목록</h1>
-        <button type="button" onClick={onBack}>보관함으로</button>
+        <button className="button-primary" type="button" onClick={event => onOpenGuide(null, event.currentTarget)}>
+          가이드 생성
+        </button>
       </div>
       {!result && <PageState kind="loading" title="가이드를 불러오는 중이에요." />}
       {result?.failed && (
