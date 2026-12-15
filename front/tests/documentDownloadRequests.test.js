@@ -87,3 +87,26 @@ for (const clickFails of [false, true]) {
     }
   })
 }
+
+test('waits for the editor save and requests exactly one download only on success', async ({ mock }) => {
+  const fetch = mock.method(globalThis, 'fetch', async () => new Response('pdf', {
+    headers: { 'Content-Type': 'application/pdf' },
+  }))
+  const { signal } = new AbortController()
+  assert.equal(await fetchDocumentDownload(7, 'PDF', signal, async () => false), null)
+  const save = Promise.withResolvers()
+  const download = fetchDocumentDownload(7, 'PDF', signal, () => save.promise)
+  assert.equal(fetch.mock.callCount(), 0)
+  save.resolve(true)
+  assert.equal((await download).filename, 'document.pdf')
+  assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('leaving the editor during a save prevents the subsequent download', async ({ mock }) => {
+  const fetch = mock.method(globalThis, 'fetch')
+  const controller = new AbortController()
+  const download = fetchDocumentDownload(7, 'PDF', controller.signal, async () => true)
+  controller.abort()
+  assert.equal(await download, null)
+  assert.equal(fetch.mock.callCount(), 0)
+})

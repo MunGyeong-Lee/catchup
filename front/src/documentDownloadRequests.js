@@ -44,7 +44,9 @@ function getDownloadFilename(disposition, extension) {
   return stem + (matchingExtension ? suffix[0] : '.' + extension)
 }
 
-export async function fetchDocumentDownload(documentId, format, signal) {
+export async function fetchDocumentDownload(documentId, format, signal, beforeDownload) {
+  if (beforeDownload && !await beforeDownload()) return null
+  if (signal?.aborted) return null
   const endpoint = '/api/documents/' + encodeURIComponent(documentId) + '/download?format=' + encodeURIComponent(format)
   let response
   try {

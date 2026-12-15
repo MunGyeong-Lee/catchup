@@ -31,6 +31,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.CRC32;
+import java.util.zip.ZipInputStream;
 
 import javax.imageio.ImageIO;
 
@@ -45,6 +46,10 @@ import com.moon.catchup.domain.export.DocumentExportInputVo.TextVo;
 import com.moon.catchup.domain.template.TemplatePageOrientation;
 import com.moon.catchup.service.export.DocumentExportInputReader;
 import com.moon.catchup.service.guid.GuidImageStorage;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.text.PDFTextStripper;
+import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -53,6 +58,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.ContentDisposition;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import tools.jackson.databind.JsonNode;
@@ -338,6 +344,14 @@ public class GuidGridIntegrationTest {
                 HttpResponse.BodyHandlers.ofString());
         JsonNode api = this.jsonMapper.readTree(response.body());
         JsonNode paths = api.path("paths");
+        JsonNode download = paths.path("/api/documents/{documentId}/download").path("get");
+        assertThat(download.at("/responses").propertyNames()).contains("200", "400", "404", "500", "503", "504");
+        assertThat(download.at("/responses/200/content").propertyNames()).containsExactlyInAnyOrder("application/pdf",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "image/jpeg", "application/zip");
+        assertThat(download.at("/responses/200/headers").has("Content-Disposition")).isTrue();
+        assertThat(download.at("/parameters/0/schema/format").asString()).isEqualTo("int64");
+        assertThat(download.at("/parameters/1/required").asBoolean()).isTrue();
+        assertThat(download.at("/parameters/1/schema/enum").toString()).isEqualTo("[\"PDF\",\"DOCX\",\"JPG\"]");
         for (String resource : new String[]{"tables", "images"}) {
             JsonNode operations = paths.path("/api/documents/{documentId}/" + resource);
             assertThat(operations.propertyNames()).contains("put", "delete");
@@ -348,6 +362,84 @@ public class GuidGridIntegrationTest {
         assertThat(read.at("/responses/500/content").has("application/json")).isTrue();
         assertThat(api.at("/components/schemas/GridGuidDetailsResponse/properties").propertyNames())
                 .contains("tables", "images");
+    }
+
+    /** 한 저장 버전을 세 형식으로 읽고, 다시 요청하면 수정된 본문을 사용한다. */
+    @Test
+    public void downloadsCurrentGuideWithTableAndImage() throws Exception {
+        this.saveImage(1);
+        this.json("PUT", "/tables", this.target(1, 1, this.version())
+                + ",\"header\":[\"항목\"],\"rows\":[[\"성공\"]]}", 200);
+        this.json("PUT", "/bodies", """
+                {"page_number":1,"block_id":3,"content":"저장 본문"}
+                """, 200);
+        byte[] pdf = this.download("PDF", "application/pdf", ".pdf");
+        try (PDDocument document = Loader.loadPDF(pdf)) {
+            assertThat(document.getNumberOfPages()).isEqualTo(2);
+            assertThat(new PDFTextStripper().getText(document)).containsSubsequence("저장 본문", "항목", "성공", "설명");
+            assertThat(document.getPage(0).getResources().getXObjectNames()).isNotEmpty();
+        }
+        this.json("PUT", "/bodies", """
+                {"page_number":1,"block_id":3,"content":"수정 본문"}
+                """, 200);
+        byte[] docx = this.download("DOCX", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx");
+        try (XWPFDocument document = new XWPFDocument(new ByteArrayInputStream(docx))) {
+            assertThat(document.getParagraphs().getFirst().getText()).contains("수정 본문");
+            assertThat(document.getTables().getFirst().getText()).contains("항목", "성공");
+            assertThat(document.getAllPictures()).hasSize(1);
+        }
+        byte[] zip = this.download("JPG", "application/zip", ".zip");
+        try (ZipInputStream pages = new ZipInputStream(new ByteArrayInputStream(zip))) {
+            assertThat(pages.getNextEntry().getName()).isEqualTo("page-0001.jpg");
+            assertThat(ImageIO.read(pages).getWidth()).isEqualTo(1240);
+            assertThat(pages.getNextEntry().getName()).isEqualTo("page-0002.jpg");
+            assertThat(ImageIO.read(pages).getWidth()).isEqualTo(1753);
+            assertThat(pages.getNextEntry()).isNull();
+        }
+        this.failRead = true;
+        this.assertDownloadError(this.guidId + "/download?format=JPG", 500, "INTERNAL_ERROR");
+    }
+
+    /** 단일 출력 페이지는 압축하지 않은 JPEG로 전송한다. */
+    @Test
+    public void downloadsSinglePageAsJpeg() throws Exception {
+        this.jdbcTemplate.update("""
+                UPDATE guids SET content=content #- '{templateStructure,pages,1}' #- '{pages,1}' WHERE guid_id=?
+                """, this.guidId);
+        byte[] jpg = this.download("JPG", "image/jpeg", ".jpg");
+        assertThat(ImageIO.read(new ByteArrayInputStream(jpg)).getWidth()).isEqualTo(1240);
+    }
+
+    /** 잘못된 요청은 가이드 조회 전에 공통 입력 오류로 거절한다. */
+    @Test
+    public void rejectsInvalidDownloadBeforeLookup() throws Exception {
+        for (String query : List.of("", "?format=", "?format=pdf", "?format=PDF%20", "?format=PNG")) {
+            this.assertDownloadError("9223372036854775807/download" + query, 400, "INVALID_REQUEST");
+        }
+        this.assertDownloadError("invalid/download?format=PDF", 400, "INVALID_REQUEST");
+        this.assertDownloadError("0/download?format=PDF", 400, "INVALID_REQUEST");
+        this.assertDownloadError("9223372036854775807/download?format=PDF", 404, "GUID_NOT_FOUND");
+    }
+
+    private byte[] download(String format, String contentType, String extension) throws Exception {
+        HttpResponse<byte[]> response = this.client.send(this.request("GET", "/download?format=" + format, ""),
+                HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.headers().firstValue("Content-Type")).contains(contentType);
+        assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+        assertThat(response.headers().firstValueAsLong("Content-Length")).hasValue(response.body().length);
+        ContentDisposition disposition = ContentDisposition.parse(response.headers().firstValue("Content-Disposition").orElseThrow());
+        assertThat(disposition.isAttachment()).isTrue();
+        assertThat(disposition.getFilename()).isEqualTo("검증" + extension);
+        return response.body();
+    }
+
+    private void assertDownloadError(String path, int status, String code) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(this.uri("/api/documents/" + path)).GET().build();
+        HttpResponse<String> response = this.client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(status);
+        assertThat(response.headers().firstValue("Content-Disposition")).isEmpty();
+        assertThat(this.jsonMapper.readTree(response.body()).path("error").asString()).isEqualTo(code);
     }
 
     /** 실제 저장 API의 본문, 표, PNG를 복사본 순서로 묶고 소스 파일과 독립적으로 읽는다. */

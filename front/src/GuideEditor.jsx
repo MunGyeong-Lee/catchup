@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import AiConnectionPanel from './AiConnectionPanel.jsx'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import { PageState, SectionMessage } from './UiFeedback.jsx'
+import DocumentDownloadButton from './DocumentDownloadButton.jsx'
 import GenerationStatusPanel from './GenerationStatusPanel.jsx'
 import { createGenerationJobPoller } from './generationJobRequests.js'
 import ListPagination from './ListPagination.jsx'
@@ -400,11 +401,9 @@ function GuideDraft({
     setUpdateSaved(true)
   }
 
-  async function submitGuide(event) {
-    event.preventDefault()
-    const scope = event.nativeEvent.submitter?.value
+  async function submitGuide(scope) {
     const generate = scope === 'ALL' || scope === 'SELECTED'
-    if (inFlight.current || editingDisabled || (editing && !dirty && !generate)) return
+    if (inFlight.current || editingDisabled || (editing && !dirty && !generate && scope !== 'DOWNLOAD')) return
     if (scope === 'SELECTED' && !target) return
     if (!title.trim()) {
       setError('가이드 제목을 입력해 주세요.')
@@ -432,7 +431,7 @@ function GuideDraft({
           }
         }
         if (settingsDirty) await refreshSavedGuide()
-        return
+        return true
       }
       const response = await fetch('/api/documents', {
         method: 'POST',
@@ -460,7 +459,10 @@ function GuideDraft({
   }
 
   const draft = (
-    <form className="guid-draft ui-panel" onSubmit={submitGuide}>
+    <form className="guid-draft ui-panel" onSubmit={event => {
+      event.preventDefault()
+      submitGuide(event.nativeEvent.submitter?.value)
+    }}>
       <fieldset className="guid-draft-fields" disabled={editingDisabled}>
         <label className="guid-field guid-title">가이드 제목
           <input required value={title} onChange={event => setTitle(event.target.value)} />
@@ -545,6 +547,8 @@ function GuideDraft({
           </div>
         </SectionMessage>
       )}
+      {editing && <DocumentDownloadButton documentId={documentId} disabled={editingDisabled}
+        beforeDownload={() => submitGuide('DOWNLOAD')} />}
       <div className="guid-actions">
         {editing && <button className="button-danger-text" type="button" disabled={submitting}
           onClick={() => onRequestDelete(documentId, template.title)}>가이드 삭제</button>}

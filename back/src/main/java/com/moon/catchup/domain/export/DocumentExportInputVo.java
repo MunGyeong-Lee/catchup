@@ -189,6 +189,15 @@ public final class DocumentExportInputVo {
         }
 
         /**
+         * 전체 배열을 복사하지 않고 이미지 원본의 존재 여부를 확인한다.
+         *
+         * @return 원본 바이트가 하나 이상이면 true
+         */
+        public boolean hasContent() {
+            return this.bytes.length > 0;
+        }
+
+        /**
          * 원본 이미지 바이트의 복사본을 반환한다.
          *
          * @return 호출자가 사용할 이미지 바이트

@@ -40,6 +40,9 @@ server:
     max-part-count: -1
 
 catchup:
+  document-export:
+    timeout: 60s
+    max-concurrent: 2
   ai:
     management:
       frontend-port: '${CATCHUP_AI_MANAGEMENT_FRONTEND_PORT:5173}'
