@@ -1,0 +1,67 @@
+package com.moon.catchup.service.generation;
+
+import java.util.UUID;
+
+import com.moon.catchup.common.http.ApiException;
+import com.moon.catchup.common.http.ErrorCode;
+import com.moon.catchup.controller.generation.dto.AllGenerationJobRequest;
+import com.moon.catchup.controller.generation.dto.GenerationJobRequest;
+import com.moon.catchup.controller.generation.dto.GenerationTargetRequest;
+import com.moon.catchup.controller.generation.dto.SelectedGenerationJobRequest;
+import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
+import com.moon.catchup.domain.generation.GenerationInputVo;
+import com.moon.catchup.domain.generation.GenerationTargetVo;
+import com.moon.catchup.service.ai.AiAccountConnectionService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+
+/**
+ * 설치 연결과 가이드 입력을 고정해 작업 저장 서비스에 전달한다.
+ * <p>입력의 반복 읽기와 작업 저장 트랜잭션을 분리해 저장 롤백 후 중복 인덱스만 구분한다.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class GenerationJobServiceImpl implements GenerationJobService {
+    private final AiAccountConnectionService aiAccountConnectionService;
+    private final GenerationInputService generationInputService;
+    private final GenerationJobStorageService generationJobStorageService;
+
+    /** {@inheritDoc} */
+    @Override
+    public UUID create(long documentId, GenerationJobRequest request) {
+        AiInstallationConnectionVo installation = this.aiAccountConnectionService.getGenerationConnection();
+        GenerationInputVo input = switch (request) {
+            case AllGenerationJobRequest all -> this.generationInputService.createForAll(documentId);
+            case SelectedGenerationJobRequest selected -> this.generationInputService.createForSelected(documentId,
+                    selected.getTargetList().stream().map(GenerationJobServiceImpl::toTarget).toList());
+        };
+        try {
+            UUID jobId = this.generationJobStorageService.create(installation.getLocalUserId(),
+                    installation.getConnectionId(), input);
+            log.info("Generation job accepted jobId={}", jobId);
+            return jobId;
+        } catch (DataIntegrityViolationException exception) {
+            if (exception.getCause() instanceof ConstraintViolationException violation
+                    && "generation_jobs_active_target_unique".equals(violation.getConstraintName())) {
+                throw new ApiException(ErrorCode.GENERATION_JOB_DUPLICATE);
+            }
+            log.error("Generation acceptance failed stage=storeJob");
+            throw new ApiException(ErrorCode.INTERNAL_ERROR);
+        }
+    }
+
+    /**
+     * 검증된 블록 또는 문단 식별자와 페이지 번호를 생성 위치로 변환한다.
+     * @param target 두 식별자 중 하나가 있는 선택 대상
+     * @return 가이드에서 검증할 생성 위치
+     */
+    private static GenerationTargetVo toTarget(GenerationTargetRequest target) {
+        return target.getBlockId() == null
+                ? GenerationTargetVo.ofParagraph(target.getPageNumber(), target.getParagraphId())
+                : GenerationTargetVo.ofBlock(target.getPageNumber(), target.getBlockId());
+    }
+}

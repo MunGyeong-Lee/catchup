@@ -13,7 +13,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 
 /**
- * 연결 관리 API에 루프백 접속과 브라우저 출처 제한을 적용한다.
+ * 연결 관리와 생성 접수 API에 루프백 접속과 브라우저 출처 제한을 적용한다.
  *
  * <p>실제 백엔드 포트와 Vite 프록시가 사용하는 로컬 프론트 포트만 허용한다.
  * 변경 요청에는 같은 Host의 Origin과 커스텀 헤더를 요구해 브라우저 폼과
@@ -44,6 +44,23 @@ public class AiConnectionRequestGuard {
      * @throws ApiException 출처가 허용되지 않거나 요청에 본문 또는 쿼리가 있는 경우
      */
     public void validate(HttpServletRequest request, HttpServletResponse response, boolean mutation) {
+        validateOrigin(request, response, mutation);
+        if (request.getContentLengthLong() > 0 || request.getHeader(HttpHeaders.TRANSFER_ENCODING) != null) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST);
+        }
+    }
+
+    /**
+     * JSON 본문을 사용하는 생성 접수의 출처와 쿼리 부재를 확인한다.
+     * @param request 생성 요청
+     * @param response 캐시 금지 응답
+     * @throws ApiException 출처 또는 쿼리 조건을 위반한 경우
+     */
+    public void validateGeneration(HttpServletRequest request, HttpServletResponse response) {
+        validateOrigin(request, response, true);
+    }
+
+    private void validateOrigin(HttpServletRequest request, HttpServletResponse response, boolean mutation) {
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         String host = getSingleHeader(request, HttpHeaders.HOST);
         if (host == null || !LOOPBACK_ADDRESSES.contains(request.getRemoteAddr())) {
@@ -60,8 +77,7 @@ public class AiConnectionRequestGuard {
                 || (mutation && (origin == null || !"1".equals(getSingleHeader(request, REQUEST_HEADER))))) {
             throw forbidden();
         }
-        if (request.getQueryString() != null || request.getContentLengthLong() > 0
-                || request.getHeader(HttpHeaders.TRANSFER_ENCODING) != null) {
+        if (request.getQueryString() != null) {
             throw new ApiException(ErrorCode.INVALID_REQUEST);
         }
     }
