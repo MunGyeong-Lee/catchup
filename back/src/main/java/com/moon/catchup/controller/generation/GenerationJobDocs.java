@@ -11,8 +11,6 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 
 /** 가이드 생성 요청과 접수 결과를 문서화한다. */
 public interface GenerationJobDocs {
@@ -20,10 +18,8 @@ public interface GenerationJobDocs {
      * 가이드 생성 작업을 접수한다.
      * @param documentId 저장된 가이드 ID
      * @param req 전체 또는 선택 생성 요청
-     * @param request 루프백과 출처를 검사할 요청
-     * @param response 캐시 금지 응답
      * @return 접수된 작업 UUID를 담은 응답
-     * @throws ApiException 접근, 대상 또는 중복 조건을 위반한 경우
+     * @throws ApiException 권한, 대상 또는 중복 조건을 위반한 경우
      */
     @Operation(summary = "가이드 생성 작업 접수", description = """
             쿼리 없이 허용된 루프백 Host와 같은 Origin에서 요청합니다. 설치 사용자와 현재 연결은 서버가 결정합니다.
@@ -57,6 +53,5 @@ public interface GenerationJobDocs {
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
     @ApiResponse(responseCode = "503", description = "AI_CONNECTION_UNAVAILABLE · 연결 저장소 읽기 실패",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
-    public ResponseVo create(long documentId, GenerationJobRequest req, HttpServletRequest request,
-                             HttpServletResponse response);
+    public ResponseVo create(long documentId, GenerationJobRequest req);
 }
