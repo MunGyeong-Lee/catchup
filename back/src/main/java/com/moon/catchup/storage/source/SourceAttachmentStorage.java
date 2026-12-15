@@ -36,4 +36,11 @@ public interface SourceAttachmentStorage {
      * @return 조회 또는 삭제한 S3 객체 키 목록
      */
     public List<String> listKeys();
+
+    /**
+     * 가이드 이미지 전용 경로의 사본 키를 조회한다.
+     *
+     * @return 가이드 식별자와 사본 UUID가 포함된 키 목록
+     */
+    public List<String> listGuidImageKeys();
 }

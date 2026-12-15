@@ -66,6 +66,22 @@ public class S3SourceAttachmentStorage implements SourceAttachmentStorage {
     }
 
     /**
+     * 가이드 이미지 경로에서 가이드 식별자와 사본 UUID 형식에 맞는 PNG 키만 조회한다.
+     *
+     * @return 첨부 접두어를 제거한 사본 키 목록. 버킷이 설정되지 않으면 빈 목록
+     */
+    @Override
+    public List<String> listGuidImageKeys() {
+        if (this.s3AttachmentSettings.getBucket().isBlank()) {
+            return List.of();
+        }
+        String prefix = this.s3AttachmentSettings.getPrefix();
+        return this.s3ObjectStorage.listKeys(bucket(), prefix + "guid-images/")
+                .filter(key -> key.startsWith(prefix)).map(key -> key.substring(prefix.length()))
+                .filter(key -> key.matches("guid-images/[1-9][0-9]*/" + MANAGED_KEY + "[.]png")).toList();
+    }
+
+    /**
      * 버킷이 구성되었는지 확인하고 버킷 이름을 반환한다.
      *
      * @return 설정한 S3 버킷 이름

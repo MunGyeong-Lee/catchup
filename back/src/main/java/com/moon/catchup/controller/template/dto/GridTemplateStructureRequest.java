@@ -41,7 +41,7 @@ public final class GridTemplateStructureRequest {
         @Schema(description = "블록 식별자", requiredMode = Schema.RequiredMode.REQUIRED)
         private Integer id;
 
-        /** 블록 유형 (텍스트 또는 이미지 자리) */
+        /** 블록 유형 (텍스트, 이미지 자리 또는 표) */
         @JsonProperty
         @Schema(description = "블록 유형", requiredMode = Schema.RequiredMode.REQUIRED)
         private TemplateBlockType type;

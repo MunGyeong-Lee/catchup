@@ -107,7 +107,7 @@ public interface GuidDocs {
     @Operation(summary = "가이드 상세 조회",
             description = "등록 응답의 guid_id로 가이드를 조회합니다. "
                     + "가이드의 같은 저장 상태에서 템플릿 복사본, 작성 설정과 본문을 반환합니다. "
-                    + "본문은 저장 순서의 bodies 배열에 있으며, 저장한 본문이 없으면 빈 배열입니다. "
+                    + "그리드에는 tables와 빈 자리를 제외한 images를 제공합니다. 본문은 저장 순서의 bodies 배열에 있으며, 저장한 본문이 없으면 빈 배열입니다. "
                     + "그리드형은 block_id, 자기소개서는 paragraph_id를 page_number와 함께 반환합니다. "
                     + "빈 문자열과 공백을 그대로 반환하며, 원본 템플릿을 삭제한 뒤에도 조회할 수 있습니다.")
     @ApiResponse(responseCode = "200", description = "유형별 가이드 상세",
@@ -119,6 +119,7 @@ public interface GuidDocs {
                                       "guid_id":42,"guid_type":"RESUME","title":"이력서 가이드",
                                       "status":"DRAFT","created_at":"2026-11-22T10:00:00Z",
                                       "updated_at":"2026-11-22T10:00:00Z",
+                                      "tables":[],"images":[],
                                       "bodies":[{"page_number":1,"block_id":2,"content":"  정산 배치를 개선했습니다.  "},
                                                 {"page_number":1,"block_id":1,"content":""}],
                                       "template_structure":{"pages":[{"orientation":"PORTRAIT","blocks":[
@@ -393,7 +394,7 @@ public interface GuidDocs {
         private GuidCreateResponse response;
     }
 
-    /** OpenAPI에 표시할 본문 일괄 저장의 정상 응답 구조다. */
+    /** OpenAPI에 표시할 본문 일괄 저장과 표·이미지 변경의 정상 응답 구조다. */
     @Getter
     public static final class GuidBodiesUpdateEnvelope {
         @Schema(types = "null", requiredMode = Schema.RequiredMode.REQUIRED)

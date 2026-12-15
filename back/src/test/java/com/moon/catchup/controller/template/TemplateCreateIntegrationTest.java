@@ -80,6 +80,15 @@ public class TemplateCreateIntegrationTest {
         assertThat(storedPage.path("blocks").get(1).path("placement").path("column").intValue()).isEqualTo(7);
     }
 
+    /** 그리드 템플릿의 표 블록을 원래 배치와 함께 저장한다. */
+    @Test
+    public void createsGridTable() throws Exception {
+        long templateId = create(GRID_REQUEST.replace("IMAGE_PLACEHOLDER", "TABLE"));
+        JsonNode block = readStoredStructure(templateId).at("/pages/0/blocks/1");
+        assertThat(block.path("type").asString()).isEqualTo("TABLE");
+        assertThat(block.at("/placement/column").asInt()).isEqualTo(7);
+    }
+
     /** 문단형 등록은 문항별 순번과 JSON 객체 구조를 그대로 저장한다. */
     @Test
     public void createsParagraphTemplate() throws Exception {

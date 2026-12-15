@@ -9,6 +9,8 @@ import com.moon.catchup.domain.source.SourceAttachmentEntity;
 import com.moon.catchup.domain.source.SourceAttachmentSummaryVo;
 import com.moon.catchup.domain.source.StoredAttachmentVo;
 import com.moon.catchup.domain.source.UploadAttemptVo;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.NativeQuery;
 import org.springframework.data.jpa.repository.Query;
@@ -18,6 +20,15 @@ import org.springframework.data.repository.query.Param;
 /** 첨부 메타데이터와 업로드 예약을 DB에서 관리한다. */
 public interface SourceAttachmentRepository
         extends Repository<SourceAttachmentEntity, UUID>, SourceAttachmentRemovalRepository {
+    /**
+     * 가이드 사본을 저장하는 동안 첨부 삭제와 교체를 막는다.
+     *
+     * @param id 복사할 첨부 식별자
+     * @return 잠근 첨부 또는 빈 값
+     */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    public Optional<SourceAttachmentEntity> findForShareById(UUID id);
+
     /**
      * 목록 페이지의 소스 중 첨부 메타데이터가 존재하는 식별자만 한 번에 조회한다.
      *
