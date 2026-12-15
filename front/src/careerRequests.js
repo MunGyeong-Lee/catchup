@@ -28,7 +28,8 @@ export function restoreGuideDraft(guide) {
       }])),
     },
   ]))
-  return { template, pageEdits }
+  const bodies = Object.fromEntries((guide.bodies ?? []).map(body => [guideBodyKey(body), body.content]))
+  return { template, pageEdits, bodies, updatedAt: guide.updated_at }
 }
 
 export async function fetchGuideDraft(guideId, signal) {
@@ -140,4 +141,51 @@ export async function fetchSourcePage(pageNumber, sourceType, signal) {
   const payload = await response.json()
   if (payload.error !== null || !Array.isArray(payload.response?.items)) throw new Error('Invalid list response')
   return payload.response
+}
+
+export function guideBodyKey(target) {
+  return `${target.page_number}:${target.block_id ?? target.paragraph_id}`
+}
+
+export async function saveGuideBodies(guideId, guidType, updatedAt, bodies) {
+  const response = await fetch(`/api/documents/${encodeURIComponent(guideId)}/bodies`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ guid_type: guidType, expected_updated_at: updatedAt, bodies }),
+  })
+  const body = await response.json()
+  const savedAt = body?.response?.updated_at
+  if (response.status !== 200 || body?.error !== null || typeof savedAt !== 'string' || !savedAt) {
+    throw Object.assign(new Error(body?.error_message || '본문을 저장하지 못했어요. 다시 시도해 주세요.'), {
+      fieldErrors: body?.field_errors ?? {},
+    })
+  }
+  return savedAt
+}
+
+export async function requestGuideGeneration(guideId, target) {
+  const fallback = '생성 요청의 접수 여부를 확인하지 못했어요.'
+  let response
+  try {
+    response = await fetch(`/api/documents/${encodeURIComponent(guideId)}/generation-jobs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Catchup-Request': '1' },
+      body: JSON.stringify(target ? { scope: 'SELECTED', targets: [target] } : { scope: 'ALL' }),
+    })
+  } catch {
+    throw new Error(fallback)
+  }
+  const body = await response.json().catch(() => null)
+  if (response.status === 403 && body?.error === 'AI_GENERATION_PLAN_ACCESS_REQUIRED') {
+    throw new Error('ChatGPT 연결과 플랜 사용 권한을 확인해 주세요.')
+  }
+  if (response.status === 409 && body?.error === 'GENERATION_JOB_DUPLICATE') {
+    throw new Error('같은 대상의 생성 요청이 이미 대기 중이거나 실행 중이에요.')
+  }
+  const jobId = body?.response?.job_id
+  if (response.status !== 202 || body?.error !== null || typeof jobId !== 'string' ||
+      !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(jobId)) {
+    throw new Error(body?.error_message || fallback)
+  }
+  return jobId
 }
