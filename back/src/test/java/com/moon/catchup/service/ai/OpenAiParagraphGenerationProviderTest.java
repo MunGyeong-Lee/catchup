@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -35,9 +36,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -192,6 +198,63 @@ public class OpenAiParagraphGenerationProviderTest {
         assertEquals(ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED, missingScope.getCode());
         this.assertNoProviderCalls();
         assertEquals(0, this.refreshRequests.get());
+    }
+
+    /** 플랜 응답에 미디어 유형이 없어도 정상 SSE의 완료 이벤트로 한 번만 생성한다. */
+    @Test
+    public void acceptsCompletedStreamWithoutContentType() throws Exception {
+        AiInstallationConnectionVo account = this.connectReady();
+        this.responseType = null;
+        this.responseBody = "event: response.output_text.delta\n" + event(TEXT_DELTA) + event(COMPLETED);
+
+        AiGeneratedParagraphVo result = this.provider.generate(
+                account.getLocalUserId(), account.getConnectionId(), TARGET_ID, INPUT);
+
+        assertEquals(PARAGRAPH, result.getParagraph());
+        assertEquals(1, this.generationRequests.get());
+    }
+
+    /** 헤더 누락만으로 JSON, 임의 본문이나 미완료 스트림을 성공으로 처리하지 않는다. */
+    @ParameterizedTest
+    @MethodSource("invalidStreamList")
+    public void rejectsInvalidStreamWithoutContentType(String body) throws Exception {
+        this.connectReady();
+        this.responseType = null;
+        this.responseBody = body;
+
+        this.assertGenerationError(ErrorCode.AI_GENERATION_INVALID_RESPONSE);
+        assertEquals(1, this.generationRequests.get());
+    }
+
+    private static List<String> invalidStreamList() {
+        return List.of("", COMPLETED, event("{}"), event(TEXT_DELTA),
+                "<html>\n\n" + event(COMPLETED), "data: " + COMPLETED + "\n");
+    }
+
+    @ParameterizedTest
+    @ExtendWith(OutputCaptureExtension.class)
+    @CsvSource({
+            "'', EMPTY",
+            "Application/JSON; charset=utf-8, JSON",
+            "text/html, HTML",
+            "text/plain, PLAIN_TEXT",
+            "application/octet-stream, OCTET_STREAM",
+            "application/x-private-header; detail=private-parameter, OTHER"
+    })
+    public void rejectsUnexpectedContentTypeEvenWithValidStream(String contentType, String category,
+            CapturedOutput output) throws Exception {
+        this.connectReady();
+        this.responseType = contentType;
+
+        this.assertGenerationError(ErrorCode.AI_GENERATION_INVALID_RESPONSE);
+
+        String logs = output.getAll();
+        assertTrue(logs.contains("status=200 contentTypeCategory=" + category));
+        assertFalse(logs.contains("private-header"));
+        assertFalse(logs.contains("private-parameter"));
+        assertFalse(logs.contains(ACCESS_TOKEN));
+        assertFalse(logs.contains(INPUT));
+        assertFalse(logs.contains(COMPLETED));
     }
 
     @Test
@@ -411,7 +474,9 @@ public class OpenAiParagraphGenerationProviderTest {
             this.generationAccept.set(exchange.getRequestHeaders().getFirst("Accept"));
             this.generationContentType.set(exchange.getRequestHeaders().getFirst("Content-Type"));
             this.requestBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-            exchange.getResponseHeaders().set("Content-Type", this.responseType);
+            if (this.responseType != null) {
+                exchange.getResponseHeaders().set("Content-Type", this.responseType);
+            }
             exchange.sendResponseHeaders(this.responseStatus, 0);
             exchange.getResponseBody().write(this.responseBody.getBytes(StandardCharsets.UTF_8));
             exchange.getResponseBody().flush();
