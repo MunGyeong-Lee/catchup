@@ -32,8 +32,7 @@ test('lists saved guides, retries a failed request, and returns from page-two de
     assert.equal((await emptyResponse).status(), 200)
     await page.getByRole('heading', { name: '등록된 가이드가 없어요.' }).waitFor()
     assert.equal(await pagination.count(), 0)
-    await page.getByRole('button', { name: '보관함으로' }).click()
-    assert.ok(await entry.evaluate(button => document.activeElement === button))
+    await page.getByRole('button', { name: '자료보관', exact: true }).click()
 
     const { template_id: templateId } = await postFixture(page, '/api/templates', {
       document_type: 'RESUME', title: '가이드 목록 테스트 템플릿',
@@ -81,8 +80,7 @@ test('lists saved guides, retries a failed request, and returns from page-two de
     assert.equal(await pagination.getByRole('button', { name: '2 페이지' }).getAttribute('aria-current'), 'page')
     assert.ok(await oldest.evaluate(button => document.activeElement === button))
 
-    await page.getByRole('button', { name: '보관함으로' }).click()
-    await page.getByRole('button', { name: '가이드 만들기', exact: true }).click()
+    await page.getByRole('button', { name: '가이드 생성', exact: true }).click()
     await page.getByRole('heading', { name: '가이드 만들기' }).waitFor()
     await page.getByLabel('저장된 가이드 ID').waitFor()
   } finally {
@@ -112,15 +110,21 @@ test('keeps library navigation available on the guide list', browserOptions, asy
       await tab('가이드 목록').click()
       await page.getByRole('heading', { name: '가이드 목록', exact: true }).waitFor()
       assert.equal(await navigation.locator('[aria-current="page"]').innerText(), '가이드 목록')
-      assert.ok(await tab('가이드 만들기').isVisible())
+      assert.deepEqual(await navigation.getByRole('button').allTextContents(), ['자료보관', '템플릿', '가이드 목록'])
+      assert.equal(await page.getByRole('button', { name: '보관함으로' }).count(), 0)
       assert.equal(await page.getByRole('group', { name: '소스 유형 필터' }).count(), 0)
       await tab(destination).click()
       await page.getByRole('heading', { name: destination, exact: true }).waitFor()
       assert.equal(await navigation.locator('[aria-current="page"]').innerText(), destination)
     }
     await tab('가이드 목록').click()
-    await page.getByRole('button', { name: '보관함으로' }).click()
-    assert.ok(await tab('가이드 목록').evaluate(button => document.activeElement === button))
+    const createGuide = page.getByRole('main', { name: '가이드 목록' })
+      .getByRole('button', { name: '가이드 생성', exact: true })
+    await createGuide.click()
+    await page.getByRole('heading', { name: '가이드 만들기' }).waitFor()
+    await page.getByRole('button', { name: '가이드 작성 닫기' }).click()
+    await createGuide.waitFor()
+    assert.ok(await createGuide.evaluate(button => document.activeElement === button))
   } finally {
     await browser.close()
   }
