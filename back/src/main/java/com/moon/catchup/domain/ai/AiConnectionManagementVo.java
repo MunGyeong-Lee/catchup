@@ -1,5 +1,6 @@
 package com.moon.catchup.domain.ai;
 
+import java.util.UUID;
 import lombok.Getter;
 
 /** 현재 연결의 사용 가능 상태와 관리 작업 상태를 함께 전달한다. */
@@ -8,9 +9,13 @@ public final class AiConnectionManagementVo {
     private final AiAccountConnectionStatus connectionStatus;
     private final AiConnectionOperationStatus operationStatus;
     private final boolean generationAvailable;
+    private final UUID signInId;
+    private final Long signInExpiresAt;
 
     private AiConnectionManagementVo(AiAccountConnectionStatus connectionStatus,
-            AiConnectionOperationStatus operationStatus) {
+            AiConnectionOperationStatus operationStatus, UUID signInId, Long signInExpiresAt) {
+        this.signInId = signInId;
+        this.signInExpiresAt = signInExpiresAt;
         this.connectionStatus = connectionStatus;
         this.operationStatus = operationStatus;
         this.generationAvailable = connectionStatus == AiAccountConnectionStatus.READY;
@@ -25,6 +30,19 @@ public final class AiConnectionManagementVo {
      */
     public static AiConnectionManagementVo of(AiAccountConnectionStatus connectionStatus,
             AiConnectionOperationStatus operationStatus) {
-        return new AiConnectionManagementVo(connectionStatus, operationStatus);
+        return new AiConnectionManagementVo(connectionStatus, operationStatus, null, null);
+    }
+
+    /**
+     * 취소 가능한 인증 대기 상태를 구성한다.
+     * @param connectionStatus 저장된 연결 상태
+     * @param signInId 현재 인증 시도 식별자
+     * @param signInExpiresAt 콜백 만료 시각(Unix 밀리초)
+     * @return 인증 대기 상태
+     */
+    public static AiConnectionManagementVo signingIn(AiAccountConnectionStatus connectionStatus,
+            UUID signInId, long signInExpiresAt) {
+        return new AiConnectionManagementVo(connectionStatus, AiConnectionOperationStatus.SIGNING_IN,
+                signInId, signInExpiresAt);
     }
 }

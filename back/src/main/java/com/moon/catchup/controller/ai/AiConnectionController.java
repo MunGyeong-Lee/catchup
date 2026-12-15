@@ -4,10 +4,12 @@ import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ResponseVo;
 import com.moon.catchup.controller.ai.dto.AiConnectionStatusResponse;
 import com.moon.catchup.service.ai.AiConnectionManagementService;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -44,6 +46,18 @@ public class AiConnectionController implements AiConnectionDocs {
     @ResponseStatus(HttpStatus.ACCEPTED)
     public ResponseVo startReauthentication() {
         return ResponseVo.buildResponse(AiConnectionStatusResponse.from(this.aiConnectionManagementService.startReauthentication()));
+    }
+
+    /**
+     * AI 인증 대기 취소
+     * @param signInId 취소할 인증 시도 식별자
+     * @return 현재 연결 및 관리 작업 상태
+     * @throws ApiException 취소 처리 또는 상태 조회가 불가능한 경우
+     */
+    @Override
+    @DeleteMapping("/sign-ins/{signInId}")
+    public ResponseVo cancelSignIn(@PathVariable UUID signInId) {
+        return ResponseVo.buildResponse(AiConnectionStatusResponse.from(this.aiConnectionManagementService.cancelSignIn(signInId)));
     }
 
     /**

@@ -39,6 +39,8 @@ public class AiConnectionRequestGuard extends OncePerRequestFilter {
     private static final PathPattern CONNECTION = PathPatternParser.defaultInstance.parse("/api/ai/connection");
     private static final PathPattern REAUTHENTICATION =
             PathPatternParser.defaultInstance.parse("/api/ai/connection/reauthentication");
+    private static final PathPattern SIGN_IN =
+            PathPatternParser.defaultInstance.parse("/api/ai/connection/sign-ins/{signInId}");
     private static final PathPattern GENERATION =
             PathPatternParser.defaultInstance.parse("/api/documents/{documentId}/generation-jobs");
     private static final PathPattern GENERATION_STATUS =
@@ -77,7 +79,7 @@ public class AiConnectionRequestGuard extends OncePerRequestFilter {
         boolean generation = "POST".equals(method) && GENERATION.matches(path);
         boolean bodylessRequest = switch (method) {
             case "GET", "HEAD" -> CONNECTION.matches(path) || GENERATION_STATUS.matches(path);
-            case "DELETE" -> CONNECTION.matches(path);
+            case "DELETE" -> CONNECTION.matches(path) || SIGN_IN.matches(path);
             case "POST" -> CONNECTION.matches(path) || REAUTHENTICATION.matches(path);
             default -> false;
         };

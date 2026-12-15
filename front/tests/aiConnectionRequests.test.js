@@ -112,3 +112,39 @@ test('stopping aborts in-flight polling and ignores a late response', async t =>
   assert.equal(updates.length, updatesBeforeStop)
   assert.equal(fetch.mock.callCount(), 2)
 })
+
+test('cancels only the displayed sign-in and allows immediate reauthentication', async t => {
+  const attempt = {
+    ...ready, operationStatus: 'SIGNING_IN', signInId: '510a4623-86d5-4841-a714-169c512048aa',
+    signInExpiresAt: Date.now() + 300000,
+  }
+  const replies = [
+    statusResponse(attempt),
+    statusResponse({ ...ready, operationStatus: 'CANCELED' }),
+    statusResponse(attempt, 202),
+  ]
+  const { fetch, observer, updates } = observe(t, () => replies.shift())
+  t.mock.timers.tick(1)
+  await setImmediate()
+  assert.deepEqual(updates.at(-1).status, attempt)
+  await observer.run('cancel', 'stale')
+  await observer.run('disconnect')
+  assert.equal(fetch.mock.callCount(), 1)
+  await observer.run('cancel', attempt.signInId)
+  const [path, options] = fetch.mock.calls[1].arguments
+  assert.equal(path, `${connectionPath}/sign-ins/${attempt.signInId}`)
+  assert.equal(options.method, 'DELETE')
+  assert.deepEqual(options.headers, { 'X-Catchup-Request': '1' })
+  assert.equal(updates.at(-1).status.operationStatus, 'CANCELED')
+  t.mock.timers.tick(3000)
+  assert.equal(fetch.mock.callCount(), 2)
+  await observer.run('reauthenticate')
+  assert.equal(fetch.mock.calls[2].arguments[0], `${connectionPath}/reauthentication`)
+})
+
+test('distinguishes a rejected local origin from a status lookup failure', async t => {
+  const { updates } = observe(t, () => Response.json({ error: 'AI_CONNECTION_FORBIDDEN' }, { status: 403 }))
+  t.mock.timers.tick(1)
+  await setImmediate()
+  assert.equal(updates.at(-1).error, 'forbidden')
+})

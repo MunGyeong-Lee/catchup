@@ -10,6 +10,7 @@ import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository.LockedInstallation;
 import jakarta.annotation.PreDestroy;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +32,8 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
     private final AiAccountConnectionService aiAccountConnectionService;
     private final AiConnectionCredentialRepository aiConnectionCredentialRepository;
     private final AiConnectionBrowser aiConnectionBrowser;
+    private final OpenAiConnectionSettings openAiConnectionSettings;
+    private volatile AiSignInAttempt activeSignIn;
 
     /**
      * 설치 잠금을 잡고 접수한 브라우저 로그인 작업을 한 번에 하나 실행한다.
@@ -65,10 +68,12 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
                 throw new ApiException(ErrorCode.AI_CONNECTION_NOT_REGISTERED);
             }
             AiAccountConnectionStatus connectionStatus = this.getSavedStatus(installation);
+            AiSignInAttempt attempt = new AiSignInAttempt(this.openAiConnectionSettings.getCallbackTimeout());
+            this.activeSignIn = attempt;
             this.operationStatus = AiConnectionOperationStatus.SIGNING_IN;
-            this.signInExecutorService.execute(() -> this.signIn(lock, installation, reauthenticate));
+            this.signInExecutorService.execute(() -> this.signIn(lock, installation, reauthenticate, attempt));
             submitted = true;
-            return AiConnectionManagementVo.of(connectionStatus, AiConnectionOperationStatus.SIGNING_IN);
+            return AiConnectionManagementVo.signingIn(connectionStatus, attempt.getId(), attempt.getExpiresAt());
         } catch (ApiException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -81,15 +86,16 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
         }
     }
 
-    private void signIn(LockedInstallation lock, AiInstallationConnectionVo installation, boolean reauthenticate) {
+    private void signIn(LockedInstallation lock, AiInstallationConnectionVo installation, boolean reauthenticate,
+            AiSignInAttempt attempt) {
         AiConnectionOperationStatus completionStatus = AiConnectionOperationStatus.FAILED;
         try {
             if (reauthenticate) {
                 this.aiAccountConnectionService.signInAgain(installation.getLocalUserId(),
-                        installation.getConnectionId(), this.aiConnectionBrowser::open);
+                        installation.getConnectionId(), this.aiConnectionBrowser::open, attempt);
             } else {
                 AiAccountIdentityVo identity = this.aiAccountConnectionService.signIn(installation.getLocalUserId(),
-                        this.aiConnectionBrowser::open);
+                        this.aiConnectionBrowser::open, attempt);
                 lock.save(AiInstallationConnectionVo.of(installation.getLocalUserId(), identity.getConnectionId()));
             }
             completionStatus = AiConnectionOperationStatus.SUCCEEDED;
@@ -106,11 +112,32 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
 
     /** {@inheritDoc} */
     @Override
+    public AiConnectionManagementVo cancelSignIn(UUID signInId) {
+        AiSignInAttempt attempt = this.activeSignIn;
+        if (attempt != null && attempt.getId().equals(signInId)) {
+            try {
+                attempt.cancel();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw unavailable();
+            } catch (IllegalStateException e) {
+                throw unavailable();
+            }
+        }
+        return this.getStatus();
+    }
+
+    /** {@inheritDoc} */
+    @Override
     public AiConnectionManagementVo getStatus() {
         try {
             AiConnectionOperationStatus currentOperationStatus = this.operationStatus;
+            AiSignInAttempt attempt = this.activeSignIn;
             AiAccountConnectionStatus connectionStatus = this.aiConnectionCredentialRepository.loadInstallation()
                     .map(this::getSavedStatus).orElse(AiAccountConnectionStatus.NOT_REGISTERED);
+            if (attempt != null && !attempt.getCallback().isDone()) {
+                return AiConnectionManagementVo.signingIn(connectionStatus, attempt.getId(), attempt.getExpiresAt());
+            }
             return AiConnectionManagementVo.of(connectionStatus, currentOperationStatus);
         } catch (RuntimeException e) {
             throw unavailable();
@@ -171,6 +198,11 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
                 log.error("ChatGPT installation lock could not be closed");
             } finally {
                 this.operationStatus = status;
+                AiSignInAttempt attempt = this.activeSignIn;
+                this.activeSignIn = null;
+                if (attempt != null) {
+                    attempt.release();
+                }
             }
         }
     }

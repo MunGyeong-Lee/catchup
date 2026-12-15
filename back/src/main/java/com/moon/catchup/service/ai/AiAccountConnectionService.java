@@ -105,8 +105,21 @@ public class AiAccountConnectionService {
      * @throws InterruptedException 호출자가 작업을 중단한 경우
      */
     public AiAccountIdentityVo signIn(UUID localUserId, Consumer<URI> openBrowser) throws InterruptedException {
+        return this.signIn(localUserId, openBrowser, new AiSignInAttempt(this.openAiConnectionSettings.getCallbackTimeout()));
+    }
+
+    /**
+     * 지정된 인증 시도로 새 연결을 등록한다.
+     * @param localUserId 현재 설치 사용자
+     * @param openBrowser 브라우저 실행 함수
+     * @param attempt 취소와 콜백을 공유하는 인증 시도
+     * @return 검증 후 저장한 신원
+     * @throws InterruptedException 작업이 중단된 경우
+     */
+    public AiAccountIdentityVo signIn(UUID localUserId, Consumer<URI> openBrowser, AiSignInAttempt attempt)
+            throws InterruptedException {
         UUID connectionId = UUID.randomUUID();
-        AiConnectionCredentialsVo credentials = this.authorize(connectionId, localUserId, null, openBrowser);
+        AiConnectionCredentialsVo credentials = this.authorize(connectionId, localUserId, null, openBrowser, attempt);
         validateRegistration(credentials, localUserId, connectionId);
         return this.aiConnectionCredentialRepository.withLock(connectionId, connection -> {
             if (connection.load().isPresent()) {
@@ -132,10 +145,25 @@ public class AiAccountConnectionService {
      */
     public AiAccountIdentityVo signInAgain(UUID localUserId, UUID connectionId, Consumer<URI> openBrowser)
             throws InterruptedException {
+        return this.signInAgain(localUserId, connectionId, openBrowser,
+                new AiSignInAttempt(this.openAiConnectionSettings.getCallbackTimeout()));
+    }
+
+    /**
+     * 지정된 인증 시도로 기존 연결을 재인증한다. 취소하면 자격을 교체하지 않는다.
+     * @param localUserId 현재 설치 사용자
+     * @param connectionId 기존 연결
+     * @param openBrowser 브라우저 실행 함수
+     * @param attempt 취소와 콜백을 공유하는 인증 시도
+     * @return 검증 후 저장한 신원
+     * @throws InterruptedException 작업이 중단된 경우
+     */
+    public AiAccountIdentityVo signInAgain(UUID localUserId, UUID connectionId, Consumer<URI> openBrowser,
+            AiSignInAttempt attempt) throws InterruptedException {
         return this.aiConnectionCredentialRepository.withLock(connectionId, connection -> {
             AiAccountIdentityVo expectedIdentity = loadForUser(connection, localUserId).getIdentity();
             AiConnectionCredentialsVo credentials = this.authorize(connectionId, localUserId,
-                    expectedIdentity.getClientId(), openBrowser);
+                    expectedIdentity.getClientId(), openBrowser, attempt);
             validateRegistration(credentials, localUserId, connectionId);
             AiAccountIdentityVo identity = credentials.getIdentity();
             if (!expectedIdentity.getIssuer().equals(identity.getIssuer())
@@ -348,14 +376,14 @@ public class AiAccountConnectionService {
     }
 
     private AiConnectionCredentialsVo authorize(UUID connectionId, UUID localUserId, String expectedClientId,
-            Consumer<URI> openBrowser) throws InterruptedException {
+            Consumer<URI> openBrowser, AiSignInAttempt attempt) throws InterruptedException {
         Objects.requireNonNull(localUserId, "A local user is required.");
         Objects.requireNonNull(openBrowser, "A browser launcher is required.");
         String hostId = this.getHostId();
         String state = randomValue();
         String nonce = randomValue();
         String verifier = randomValue();
-        CompletableFuture<Map<String, String>> callback = new CompletableFuture<>();
+        CompletableFuture<Map<String, String>> callback = attempt.getCallback();
 
         HttpServer listener;
         try {
@@ -370,13 +398,15 @@ public class AiAccountConnectionService {
             URI redirectUri = URI.create("http://" + OpenAiAccountConnector.LOOPBACK_HOST + ":" + listener.getAddress().getPort() + OpenAiAccountConnector.CALLBACK_PATH);
             URI authorizationUri = this.openAiAccountConnector.authorizationUri(expectedClientId, hostId, redirectUri, state, nonce, challenge(verifier));
             try {
-                openBrowser.accept(authorizationUri);
+                if (!callback.isDone()) {
+                    openBrowser.accept(authorizationUri);
+                }
             } catch (RuntimeException e) {
                 throw new IllegalStateException("The ChatGPT sign-in browser could not open.");
             }
 
             Map<String, String> parameters = callback.get(
-                    this.openAiConnectionSettings.getCallbackTimeout().toMillis(), TimeUnit.MILLISECONDS);
+                    Math.max(0L, attempt.getExpiresAt() - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
             return this.openAiAccountConnector.exchange(connectionId, localUserId, parameters.get("client_id"),
                     parameters.get("code"), verifier, redirectUri, nonce);
         } catch (TimeoutException e) {

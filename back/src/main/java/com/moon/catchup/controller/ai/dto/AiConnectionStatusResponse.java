@@ -1,13 +1,16 @@
 package com.moon.catchup.controller.ai.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.moon.catchup.domain.ai.AiAccountConnectionStatus;
 import com.moon.catchup.domain.ai.AiConnectionManagementVo;
 import com.moon.catchup.domain.ai.AiConnectionOperationStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
+import java.util.UUID;
 import lombok.Getter;
 
 /** 브라우저에서 표시할 현재 AI 연결과 작업 상태를 반환한다. */
 @Getter
+@JsonInclude(JsonInclude.Include.NON_NULL)
 @Schema(description = "이 설치에 저장된 현재 ChatGPT 연결 상태")
 public final class AiConnectionStatusResponse {
     /** 현재 연결의 생성 권한과 자격 상태 */
@@ -22,7 +25,17 @@ public final class AiConnectionStatusResponse {
     @Schema(description = "저장된 플랜 권한과 아직 유효한 접근 자격이 있으면 true입니다.")
     private final boolean generationAvailable;
 
+    /** 인증 시도 식별자 */
+    @Schema(description = "콜백 대기 중에만 반환하는 취소 대상 식별자입니다.")
+    private final UUID signInId;
+
+    /** 콜백 만료 시각 */
+    @Schema(description = "콜백 대기 만료 시각입니다. Unix 밀리초 단위입니다.")
+    private final Long signInExpiresAt;
+
     private AiConnectionStatusResponse(AiConnectionManagementVo status) {
+        this.signInId = status.getSignInId();
+        this.signInExpiresAt = status.getSignInExpiresAt();
         this.connectionStatus = status.getConnectionStatus();
         this.operationStatus = status.getOperationStatus();
         this.generationAvailable = status.isGenerationAvailable();

@@ -17,11 +17,13 @@ const operationLabels = {
   SIGNING_IN: '기본 브라우저에서 ChatGPT 연결을 승인하거나 취소해 주세요.',
   DISCONNECTING: 'ChatGPT 연결을 해제하고 있어요.',
   CANCELED: 'ChatGPT 연결 요청이 취소됐어요.',
-  FAILED: 'ChatGPT 연결 작업에 실패했어요.',
+  FAILED: '마지막 ChatGPT 연결 작업이 완료되지 않았어요.',
 }
 
 const disconnectedStatuses = new Set(['NOT_REGISTERED', 'REVOCATION_UNCONFIRMED', 'REVOKED'])
 const requestErrors = {
+  forbidden: '이 주소에서는 AI 연결을 관리할 수 없어요. 서버에서 허용한 로컬 주소와 포트로 접속해 주세요.',
+  cancel: '인증 취소 결과를 확인하지 못했어요. 상태를 다시 확인해 주세요.',
   status: 'ChatGPT 연결 상태를 확인하지 못했어요.',
   connect: 'ChatGPT 연결을 시작하지 못했어요.',
   reauthenticate: 'ChatGPT 재인증을 시작하지 못했어요.',
@@ -59,7 +61,7 @@ export function GuideGenerationActions({ disabled, target, onOpenSettings }) {
   // 생성 접수 시 서버가 갱신 가능한 연결과 플랜 권한을 최종 확인한다.
   const unavailable = !error && (pending || (!status?.generationAvailable && status?.connectionStatus !== 'REFRESH_REQUIRED'))
   let message = null
-  if (error) message = requestErrors.status
+  if (error) message = requestErrors[error]
   else if (pending) message = operationLabels[status.operationStatus]
   else if (disconnectedStatuses.has(status?.connectionStatus)) {
     message = '초안을 생성하려면 AI 설정에서 ChatGPT 계정을 연결해 주세요.'
@@ -102,8 +104,15 @@ function AiConnectionPanel() {
         {!status && action === 'status' && <p>연결 상태를 확인하고 있어요.</p>}
         {operationMessage && <p>{operationMessage}</p>}
       </div>
+      {status?.signInId && !error && <SignInCountdown expiresAt={status.signInExpiresAt} />}
       {error && <SectionMessage kind="danger">{requestErrors[error]}</SectionMessage>}
       <div className="ai-connection-actions">
+        {showConnectionActions && status.signInId && (
+          <button type="button" disabled={Boolean(action)}
+            onClick={() => connection.current.run('cancel', status.signInId)}>
+            {action === 'cancel' ? '취소 중…' : '인증 취소'}
+          </button>
+        )}
         {showConnectionActions && (disconnected
           ? <button type="button" className="button-primary" disabled={Boolean(action) || pending} onClick={() => connection.current.run('connect')}>
             ChatGPT로 계속하기
@@ -124,5 +133,22 @@ function AiConnectionPanel() {
         <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">사용량 관리</a>
       </div>
     </section>
+  )
+}
+
+function SignInCountdown({ expiresAt }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+
+  const seconds = Math.max(0, Math.ceil((expiresAt - now) / 1000))
+  return (
+    <p role="timer">
+      {seconds > 0
+        ? `인증 대기 시간 ${Math.floor(seconds / 60)}분 ${String(seconds % 60).padStart(2, '0')}초 남음`
+        : '인증 결과를 확인하고 있어요.'}
+    </p>
   )
 }

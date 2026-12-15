@@ -84,6 +84,7 @@ import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /** 실제 루프백 HTTP 요청과 테스트용 OpenAI 서버로 등록과 신원 검증을 확인한다. */
 public class AiAccountConnectionServiceTest {
@@ -541,6 +542,52 @@ public class AiAccountConnectionServiceTest {
         assertThat(this.exchangeCount.get()).isEqualTo(1);
     }
 
+    /** 인증 창을 닫은 뒤 대기를 취소하면 기존 자격을 유지하고 즉시 재시도할 수 있다. */
+    @Test
+    public void cancelsOnlyTheSelectedSignInOverHttp() throws Exception {
+        BlockingQueue<URI> browserRequests = new LinkedBlockingQueue<>();
+        try (ServletWebServerApplicationContext server = this.startManagementServer(browserRequests)) {
+            String origin = this.managementOrigin(server);
+            HttpResponse<String> first = this.managementRequest(origin, "POST", "", origin, true);
+            this.assertStatus(first, 202, "NOT_REGISTERED", "SIGNING_IN", false);
+            Map<String, String> abandoned = this.takeAuthorization(browserRequests);
+            JsonNode attempt = JSON_MAPPER.readTree(first.body()).path("response");
+            String cancelPath = "/sign-ins/" + attempt.path("signInId").asString();
+            this.assertManagementError(this.managementRequest(origin, "DELETE", cancelPath, origin, false),
+                    403, "AI_CONNECTION_FORBIDDEN");
+            this.assertManagementError(this.managementRequest(origin, "DELETE", cancelPath, "https://foreign.example", true),
+                    403, "AI_CONNECTION_FORBIDDEN");
+            this.assertStatus(this.managementRequest(origin, "DELETE", cancelPath, origin, true),
+                    200, "NOT_REGISTERED", "CANCELED", false);
+            assertThatThrownBy(() -> this.callback(abandoned, "state=" + abandoned.get("state")))
+                    .isInstanceOf(UncheckedIOException.class);
+            assertThat(this.exchangeCount.get()).isZero();
+
+            this.assertStatus(this.managementRequest(origin, "POST", "", origin, true),
+                    202, "NOT_REGISTERED", "SIGNING_IN", false);
+            Map<String, String> retry = this.takeAuthorization(browserRequests);
+            this.assertStatus(this.managementRequest(origin, "DELETE", cancelPath, origin, true),
+                    200, "NOT_REGISTERED", "SIGNING_IN", false);
+            this.approveManagementLogin(retry, SUBJECT, signingKey);
+            this.awaitManagementStatus(origin, "READY", "SUCCEEDED", true);
+            UUID connectionId = this.repository().loadInstallation().orElseThrow().getConnectionId();
+            HttpResponse<String> reauthentication = this.managementRequest(origin, "POST", "/reauthentication", origin, true);
+            this.takeAuthorization(browserRequests);
+            JsonNode pending = JSON_MAPPER.readTree(reauthentication.body()).path("response");
+            assertThat(JSON_MAPPER.readTree(this.managementRequest(origin, "GET", "", null, false).body())
+                    .path("response")).isEqualTo(pending);
+            String retryPath = "/sign-ins/" + pending.path("signInId").asString();
+            this.assertStatus(this.managementRequest(origin, "DELETE", retryPath, origin, true),
+                    200, "READY", "CANCELED", true);
+            assertThat(this.repository().loadInstallation().orElseThrow().getConnectionId()).isEqualTo(connectionId);
+            assertThat(this.exchangeCount.get()).isEqualTo(1);
+            this.assertStatus(this.managementRequest(origin, "POST", "/reauthentication", origin, true),
+                    202, "READY", "SIGNING_IN", true);
+            this.approveManagementLogin(this.takeAuthorization(browserRequests), SUBJECT, signingKey);
+            this.awaitManagementStatus(origin, "READY", "SUCCEEDED", true);
+        }
+    }
+
     /** 실제 HTTP에서 연결 공유, 재인증, 새 계정 전환과 경합을 확인한다. */
     @Test
     @ExtendWith(OutputCaptureExtension.class)
@@ -555,6 +602,7 @@ public class AiAccountConnectionServiceTest {
                     HttpResponse.BodyHandlers.ofString());
             assertThat(contractResponse.statusCode()).isEqualTo(200);
             JsonNode paths = JSON_MAPPER.readTree(contractResponse.body()).path("paths");
+            assertThat(paths.path(CONNECTION_PATH + "/sign-ins/{signInId}").path("delete").path("responses").has("200")).isTrue();
             assertThat(paths.path(CONNECTION_PATH).path("post").path("responses").has("202")).isTrue();
             assertThat(paths.path(CONNECTION_PATH).path("get").path("responses").has("403")).isTrue();
             assertThat(paths.path(CONNECTION_PATH).path("delete").path("responses").has("409")).isTrue();
@@ -784,7 +832,14 @@ public class AiAccountConnectionServiceTest {
         JsonNode expected = JSON_MAPPER.readTree("{\"error\":null,\"error_message\":null,\"response\":"
                 + "{\"connectionStatus\":\"" + state + "\",\"operationStatus\":\"" + operation
                 + "\",\"generationAvailable\":" + generationAvailable + "}}");
-        assertThat(JSON_MAPPER.readTree(response.body())).isEqualTo(expected);
+        JsonNode actual = JSON_MAPPER.readTree(response.body());
+        if ("SIGNING_IN".equals(operation)) {
+            ObjectNode data = (ObjectNode) actual.path("response");
+            assertThat(UUID.fromString(data.remove("signInId").asString())).isNotNull();
+            assertThat(data.remove("signInExpiresAt").asLong()).isBetween(System.currentTimeMillis(),
+                    System.currentTimeMillis() + 20000L);
+        }
+        assertThat(actual).isEqualTo(expected);
     }
 
     private void assertManagementError(HttpResponse<String> response, int statusCode, String code) {
