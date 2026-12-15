@@ -28,7 +28,7 @@ const requestErrors = {
   disconnect: 'ChatGPT 연결 해제 결과를 확인하지 못했어요.',
 }
 
-export default function AiConnectionPanel() {
+function useAiConnection() {
   const [view, setView] = useState({ status: null, action: 'status', error: null })
   const connection = useRef(null)
 
@@ -38,7 +38,50 @@ export default function AiConnectionPanel() {
     return () => observer.stop()
   }, [])
 
-  const { status, action, error } = view
+  return { ...view, connection }
+}
+
+export function AiSettings({ onBack }) {
+  return (
+    <main className="career-library-content">
+      <div className="career-library-heading">
+        <h1 tabIndex={-1} autoFocus>AI 설정</h1>
+        {onBack && <button type="button" onClick={onBack}>가이드 편집으로 돌아가기</button>}
+      </div>
+      <AiConnectionPanel />
+    </main>
+  )
+}
+
+export function GuideGenerationActions({ disabled, target, onOpenSettings }) {
+  const { status, error } = useAiConnection()
+  const pending = isAiConnectionPending(status)
+  // 생성 접수 시 서버가 갱신 가능한 연결과 플랜 권한을 최종 확인한다.
+  const unavailable = !error && (pending || (!status?.generationAvailable && status?.connectionStatus !== 'REFRESH_REQUIRED'))
+  let message = null
+  if (error) message = requestErrors.status
+  else if (pending) message = operationLabels[status.operationStatus]
+  else if (disconnectedStatuses.has(status?.connectionStatus)) {
+    message = '초안을 생성하려면 AI 설정에서 ChatGPT 계정을 연결해 주세요.'
+  } else if (status && unavailable) message = connectionLabels[status.connectionStatus]
+
+
+  return (
+    <>
+      {message && (
+        <SectionMessage>
+          {message}{' '}
+          <button type="button" disabled={disabled} onClick={onOpenSettings}>AI 설정으로 이동</button>
+        </SectionMessage>
+      )}
+      <button type="submit" value="ALL" disabled={disabled || unavailable}>전체 생성</button>
+      <button type="submit" value="SELECTED" disabled={disabled || unavailable || !target}>선택 생성</button>
+    </>
+  )
+}
+
+function AiConnectionPanel() {
+  const { status, action, error, connection } = useAiConnection()
   const pending = isAiConnectionPending(status)
   const disconnected = disconnectedStatuses.has(status?.connectionStatus)
   const showConnectionActions = status && !error

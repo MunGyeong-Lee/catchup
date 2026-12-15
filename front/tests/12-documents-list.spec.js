@@ -106,11 +106,11 @@ test('keeps library navigation available on the guide list', browserOptions, asy
     await page.goto(browserUrl)
     const navigation = page.getByRole('navigation', { name: '소스 카테고리' })
     const tab = name => navigation.getByRole('button', { name, exact: true })
-    for (const destination of ['템플릿', '자료보관']) {
+    for (const destination of ['AI 설정', '템플릿', '자료보관']) {
       await tab('가이드 목록').click()
       await page.getByRole('heading', { name: '가이드 목록', exact: true }).waitFor()
       assert.equal(await navigation.locator('[aria-current="page"]').innerText(), '가이드 목록')
-      assert.deepEqual(await navigation.getByRole('button').allTextContents(), ['자료보관', '템플릿', '가이드 목록'])
+      assert.deepEqual(await navigation.getByRole('button').allTextContents(), ['자료보관', '템플릿', '가이드 목록', 'AI 설정'])
       assert.equal(await page.getByRole('button', { name: '보관함으로' }).count(), 0)
       assert.equal(await page.getByRole('group', { name: '소스 유형 필터' }).count(), 0)
       await tab(destination).click()
@@ -122,6 +122,7 @@ test('keeps library navigation available on the guide list', browserOptions, asy
       .getByRole('button', { name: '가이드 생성', exact: true })
     await createGuide.click()
     await page.getByRole('heading', { name: '가이드 만들기' }).waitFor()
+    assert.equal(await page.getByRole('region', { name: 'ChatGPT 연결' }).count(), 0)
     await page.getByRole('button', { name: '가이드 작성 닫기' }).click()
     await createGuide.waitFor()
     assert.ok(await createGuide.evaluate(button => document.activeElement === button))

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import AiConnectionPanel from './AiConnectionPanel.jsx'
+import { AiSettings, GuideGenerationActions } from './AiConnectionPanel.jsx'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import { PageState, SectionMessage } from './UiFeedback.jsx'
 import DocumentDownloadButton from './DocumentDownloadButton.jsx'
@@ -242,6 +242,7 @@ function GuideDraft({
   templateId, template: initialTemplate, sourceTypes, onBusy, onSaved, onOpenGuide, savedGuide, documentId, onBack, onRequestDelete,
 }) {
   const editing = documentId !== undefined
+  const [showAiSettings, setShowAiSettings] = useState(false)
   const [template, setTemplate] = useState(initialTemplate)
   const [title, setTitle] = useState(initialTemplate.title)
   const [pageNumber, setPageNumber] = useState(1)
@@ -556,11 +557,8 @@ function GuideDraft({
         <button className="button-large" type="submit" disabled={editingDisabled || (editing && !dirty)}>
           {submitting && !generating ? '저장 중…' : '가이드 저장'}
         </button>
-        {editing && (
-          <>
-            <button type="submit" value="ALL" disabled={editingDisabled}>전체 생성</button>
-            <button type="submit" value="SELECTED" disabled={editingDisabled || !target}>선택 생성</button>
-          </>
+        {editing && !showAiSettings && (
+          <GuideGenerationActions disabled={editingDisabled} target={target} onOpenSettings={() => setShowAiSettings(true)} />
         )}
       </div>
     </form>
@@ -568,7 +566,8 @@ function GuideDraft({
 
   if (!editing) return draft
   return (
-    <GuideScreen title="저장된 가이드" closeLabel="가이드 상세 닫기" busy={submitting} showAiConnection
+    <GuideScreen title="저장된 가이드" closeLabel="가이드 상세 닫기" busy={submitting}
+      onCloseSettings={showAiSettings ? () => setShowAiSettings(false) : null}
       onBack={() => requestExit(onBack)}>
       <GuideOpen disabled={submitting} onOpenGuide={nextId => {
         if (String(documentId) !== nextId) requestExit(() => onOpenGuide(nextId))
@@ -619,21 +618,23 @@ function GuideOpen({ disabled, onOpenGuide }) {
   )
 }
 
-function GuideScreen({ title, closeLabel, onBack, busy, showAiConnection, children }) {
+function GuideScreen({ title, closeLabel, onBack, busy, onCloseSettings, children }) {
   const backButton = useRef(null)
-  useEffect(() => { backButton.current.focus() }, [])
+  useEffect(() => {
+    if (!onCloseSettings) backButton.current.focus()
+  }, [onCloseSettings])
 
   return (
     <div className="career-library career-editor guid-editor">
       <CareerLibraryHeader />
-      <main className="guid-main">
+      {onCloseSettings && <AiSettings onBack={onCloseSettings} />}
+      <main className="guid-main" hidden={Boolean(onCloseSettings)}>
         <header className="editor-heading">
           <button ref={backButton} type="button" className="career-editor-back" disabled={busy} onClick={onBack}>
             ← {closeLabel}
           </button>
           <h1>{title}</h1>
         </header>
-        {showAiConnection && <AiConnectionPanel />}
         {children}
       </main>
     </div>
@@ -673,10 +674,7 @@ function NewGuide({ onBack, sourceTypes, onOpenGuide }) {
 
   return (
     <GuideScreen title="가이드 만들기" closeLabel="가이드 작성 닫기" onBack={onBack} busy={submitting}>
-      <div className="guid-tools">
-        <AiConnectionPanel />
-        <GuideOpen disabled={submitting} onOpenGuide={onOpenGuide} />
-      </div>
+      <GuideOpen disabled={submitting} onOpenGuide={onOpenGuide} />
       <fieldset className="guid-template-fields ui-panel" disabled={submitting || saved}>
         <h2>템플릿 선택</h2>
         <label className="guid-field">가이드 유형
