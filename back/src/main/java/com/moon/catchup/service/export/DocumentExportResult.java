@@ -19,6 +19,8 @@ import lombok.Getter;
 public final class DocumentExportResult implements AutoCloseable {
     @Getter
     private final DocumentExportFormat format;
+    @Getter
+    private final String title;
     private final Path outputFile;
     private final Packaging packaging;
     private boolean closed;
@@ -28,11 +30,13 @@ public final class DocumentExportResult implements AutoCloseable {
      * 요청 형식, 결과 파일과 포장 방식을 초기화한다.
      *
      * @param format 요청 형식
+     * @param title 저장된 문서 제목
      * @param outputFile 요청이 소유하는 결과 파일
      * @param packaging 결과 파일의 포장 방식
      */
-    private DocumentExportResult(DocumentExportFormat format, Path outputFile, Packaging packaging) {
+    private DocumentExportResult(DocumentExportFormat format, String title, Path outputFile, Packaging packaging) {
         this.format = format;
+        this.title = title;
         this.outputFile = outputFile;
         this.packaging = packaging;
     }
@@ -63,7 +67,7 @@ public final class DocumentExportResult implements AutoCloseable {
             if (!Files.isRegularFile(outputFile) || Files.size(outputFile) == 0) {
                 throw new IOException("Renderer did not produce a non-empty output file");
             }
-            return new DocumentExportResult(format, outputFile, packaging);
+            return new DocumentExportResult(format, input.getTitle(), outputFile, packaging);
         } catch (IOException | RuntimeException | Error failure) {
             try {
                 Files.deleteIfExists(outputFile);
@@ -72,6 +76,16 @@ public final class DocumentExportResult implements AutoCloseable {
             }
             throw failure;
         }
+    }
+
+    /**
+     * 전송 전에 완성된 파일의 크기를 확인한다.
+     *
+     * @return 파일 바이트 수
+     * @throws IOException 임시 파일을 읽을 수 없는 경우
+     */
+    public long getContentLength() throws IOException {
+        return Files.size(this.outputFile);
     }
 
     /**
