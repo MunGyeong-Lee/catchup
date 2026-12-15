@@ -1,0 +1,148 @@
+package com.moon.catchup.controller.generation.dto;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import java.util.stream.IntStream;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.moon.catchup.domain.generation.GenerationJobApplicationStatus;
+import com.moon.catchup.domain.generation.GenerationJobFailureReason;
+import com.moon.catchup.domain.generation.GenerationJobStatus;
+import com.moon.catchup.domain.generation.GenerationJobStatusVo;
+import com.moon.catchup.domain.generation.GenerationTargetVo;
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+
+/** 접수 대상과 현재 실행 상태에 해당하는 공개 필드만 전달한다. */
+@Getter
+@JsonInclude(JsonInclude.Include.NON_NULL)
+@Schema(description = "생성 작업 상태", requiredProperties = {
+        "job_id", "document_id", "requested_document_updated_at", "targets", "status"})
+public final class GenerationJobStatusResponse {
+    @JsonProperty("job_id")
+    @Schema(description = "접수 시 발급한 작업 UUID")
+    private final UUID jobId;
+
+    @JsonProperty("document_id")
+    @Schema(description = "생성 요청 가이드 ID")
+    private final long documentId;
+
+    @JsonProperty("requested_document_updated_at")
+    @Schema(description = "입력 복사 당시 가이드의 UTC 수정 시각")
+    private final Instant requestedDocumentUpdatedAt;
+
+    @Schema(description = "접수 당시 가이드 순서의 대상 목록")
+    private final List<Target> targets;
+
+    @Schema(description = "작업 실행 상태")
+    private final GenerationJobStatus status;
+
+    @Schema(description = "SUCCEEDED일 때만 포함하는 반영 결과")
+    private final Result result;
+
+    @Schema(description = "FAILED일 때만 포함하는 실패 안내")
+    private final Failure failure;
+
+    /**
+     * 성공 초안을 대상 순서대로 연결하고 상태에 맞지 않는 필드는 생략한다.
+     * @param vo 요청자 소유가 확인된 조회 결과
+     */
+    private GenerationJobStatusResponse(GenerationJobStatusVo vo) {
+        this.jobId = vo.getJobId();
+        this.documentId = vo.getDocumentId();
+        this.requestedDocumentUpdatedAt = vo.getRequestedDocumentUpdatedAt();
+        this.targets = vo.getTargetList().stream().map(Target::from).toList();
+        this.status = vo.getStatus();
+        this.result = this.status == GenerationJobStatus.SUCCEEDED
+                ? new Result(vo.getApplicationStatus(), IntStream.range(0, this.targets.size())
+                        .mapToObj(index -> new Draft(this.targets.get(index), vo.getDraftContentList().get(index)))
+                        .toList()) : null;
+        this.failure = this.status == GenerationJobStatus.FAILED ? new Failure(vo.getFailureReason()) : null;
+    }
+
+    /**
+     * 작업 조회 결과를 HTTP 응답 데이터로 변환한다.
+     * @param vo 요청자용 작업 상태
+     * @return 상태별 공개 결과
+     */
+    public static GenerationJobStatusResponse from(GenerationJobStatusVo vo) {
+        return new GenerationJobStatusResponse(vo);
+    }
+
+    /** 가이드 유형에 해당하는 위치 식별자만 전달한다. */
+    @Getter
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(name = "GenerationStatusTarget", description = "페이지와 블록 또는 문단 위치", requiredProperties = "page_number")
+    public static final class Target {
+        @JsonProperty("page_number")
+        @Schema(description = "1부터 시작하는 페이지 번호")
+        private final int pageNumber;
+        @JsonProperty("block_id")
+        @Schema(description = "그리드 블록 ID")
+        private final Integer blockId;
+        @JsonProperty("paragraph_id")
+        @Schema(description = "자기소개서 문단 ID")
+        private final Integer paragraphId;
+
+        private Target(GenerationTargetVo vo) {
+            this.pageNumber = vo.getPageNumber();
+            this.blockId = vo.getBlockId();
+            this.paragraphId = vo.getParagraphId();
+        }
+
+        /**
+         * 대상 위치를 응답 형식으로 변환한다.
+         * @param vo 접수 당시 위치
+         * @return 대상 식별자
+         */
+        public static Target from(GenerationTargetVo vo) {
+            return new Target(vo);
+        }
+    }
+
+    /** 생성 초안의 반영 상태와 본문을 전달한다. */
+    @Getter
+    @AllArgsConstructor
+    @Schema(name = "GenerationStatusResult", description = "생성 성공 결과",
+            requiredProperties = {"application_status", "drafts"})
+    public static final class Result {
+        @JsonProperty("application_status")
+        @Schema(description = "본문 반영 또는 편집 충돌 여부")
+        private final GenerationJobApplicationStatus applicationStatus;
+        @Schema(description = "대상 순서의 초안 목록")
+        private final List<Draft> drafts;
+    }
+
+    /** 검증된 본문과 해당 위치를 전달한다. */
+    @Getter
+    @AllArgsConstructor
+    @Schema(name = "GenerationStatusDraft", description = "대상별 초안", requiredProperties = {"target", "content"})
+    public static final class Draft {
+        @Schema(description = "생성 대상 위치")
+        private final Target target;
+        @Schema(description = "검증을 마친 초안 본문")
+        private final String content;
+    }
+
+    /** 제공자 진단 정보 없이 고정된 실패 안내를 전달한다. */
+    @Getter
+    @Schema(name = "GenerationStatusFailure", description = "생성 실패 안내", requiredProperties = {"code", "message"})
+    public static final class Failure {
+        @Schema(description = "공개 실패 분류")
+        private final GenerationJobFailureReason code;
+        @Schema(description = "분류별 고정 사용자 안내")
+        private final String message;
+
+        private Failure(GenerationJobFailureReason code) {
+            this.code = code;
+            this.message = switch (code) {
+                case CONNECTION_UNAVAILABLE -> "생성에 필요한 ChatGPT 연결을 확인해 주세요.";
+                case USAGE_LIMIT_REACHED -> "생성 사용 한도에 도달했어요.";
+                case GENERATION_FAILED -> "초안을 생성하지 못했어요.";
+            };
+        }
+    }
+}
