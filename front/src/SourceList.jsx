@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { AiSettings } from './AiConnectionPanel.jsx'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import { PageState } from './UiFeedback.jsx'
 import ListPagination from './ListPagination.jsx'
@@ -84,7 +85,10 @@ export default function SourceList({
   const timeZone = localStorage.getItem('catchup.timeZone')
   const [result, setResult] = useState(null)
   const [category, setCategory] = useState('')
-  const [showTemplates, setShowTemplates] = useState(false)
+  const [libraryTab, setLibraryTab] = useState('sources')
+  const activeTab = guideList ? 'guides' : libraryTab
+  const showTemplates = activeTab === 'templates'
+  const showAiSettings = activeTab === 'ai'
   const [pageNumber, setPageNumber] = useState(1)
   const [retry, setRetry] = useState(0)
   const [confirming, setConfirming] = useState(null)
@@ -156,13 +160,13 @@ export default function SourceList({
   }
 
   function openLibraryTab(tab) {
-    setShowTemplates(tab === 'templates')
+    setLibraryTab(tab)
     onLeaveGuideList()
   }
 
   return (
     <div className="career-library career-browser">
-      <CareerLibraryHeader filters={!guideList && !showTemplates && (
+      <CareerLibraryHeader filters={activeTab === 'sources' && (
         <div className="career-category-options" role="group" aria-label="소스 유형 필터">
           {[['', '전체'], ...Object.entries(sourceTypeLabels)].map(([sourceType, label]) => (
             <button key={sourceType} type="button" aria-pressed={category === sourceType} disabled={pending}
@@ -176,18 +180,22 @@ export default function SourceList({
           ))}
         </div>
       )}>
-        <button type="button" aria-current={guideList || showTemplates ? undefined : 'page'} onClick={() => openLibraryTab('sources')}>
+        <button type="button" aria-current={activeTab === 'sources' ? 'page' : undefined} onClick={() => openLibraryTab('sources')}>
           자료보관
         </button>
-        <button type="button" aria-current={!guideList && showTemplates ? 'page' : undefined} onClick={() => openLibraryTab('templates')}>
+        <button type="button" aria-current={showTemplates ? 'page' : undefined} onClick={() => openLibraryTab('templates')}>
           템플릿
         </button>
         <button type="button" aria-current={guideList ? 'page' : undefined} onClick={onGuideList}>
           가이드 목록
         </button>
+        <button type="button" aria-current={showAiSettings ? 'page' : undefined} onClick={() => openLibraryTab('ai')}>
+          AI 설정
+        </button>
       </CareerLibraryHeader>
+      {showAiSettings && <AiSettings />}
       {guideList}
-      <main hidden={Boolean(guideList)} className="career-library-content">
+      <main hidden={Boolean(guideList) || showAiSettings} className="career-library-content">
         <div className="career-library-heading">
           <h1 ref={showTemplates ? templateListHeading : null} tabIndex={showTemplates ? -1 : undefined}>
             {showTemplates ? '템플릿' : '자료보관'}

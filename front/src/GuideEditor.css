@@ -4,13 +4,6 @@
   padding: var(--section-space) 0 64px;
 }
 
-.guid-tools {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-  gap: 16px;
-  margin-bottom: 16px;
-}
-
 .guid-draft-fields,
 .guid-settings-group {
   min-width: 0;
@@ -31,6 +24,7 @@
 }
 
 .guid-open {
+  margin-bottom: 16px;
   display: flex;
   flex-wrap: wrap;
   align-items: end;
@@ -205,6 +199,11 @@
   overflow: auto;
 }
 
+.guid-actions .section-message {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 .guid-actions {
   display: flex;
   justify-content: flex-end;
@@ -216,7 +215,6 @@
 }
 
 @media (width < 992px) {
-  .guid-tools,
   .guid-workspace { grid-template-columns: minmax(0, 1fr); }
 }
 

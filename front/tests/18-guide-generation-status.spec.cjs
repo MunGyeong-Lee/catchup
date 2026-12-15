@@ -7,7 +7,7 @@ const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = pro
 const configured = CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM
 
 // Run against Vite. All API requests, including generation, stay inside the browser fixture.
-async function openGuide(t, handleRequest) {
+async function openGuide(t, handleRequest, handleConnection) {
   const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
   const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
   t.after(() => browser.close())
@@ -27,7 +27,9 @@ async function openGuide(t, handleRequest) {
     const respond = (response, status = 200) => route.fulfill({ status, json: { error: null, response } })
     if (path === '/api/documents') return respond({ items: [guide], pageNumber: 1, totalPages: 1 })
     if (path === '/api/sources') return respond({ items: [] })
-    if (path === '/api/ai/connection') return respond(null, 503)
+    if (path === '/api/ai/connection') {
+      return handleConnection ? handleConnection(request, respond) : respond(null, 503)
+    }
     if (path === '/api/documents/42/generation-jobs') return respond({ job_id: randomUUID() }, 202)
     if (path.startsWith('/api/generation-jobs/')) {
       return respond({ ...examples.applied.body.response, job_id: path.split('/').pop() })
@@ -112,4 +114,38 @@ test('APPLIED during the post-PUT refresh waits for the saved detail and uses th
   await button('가이드 저장').click()
   await page.getByText('가이드를 저장했어요.').waitFor()
   assert.deepEqual(versions, ['2026-12-15T10:00:00Z', appliedAt])
+})
+
+test('AI settings preserve manual edits and refresh generation access on return', options, async t => {
+  let connected = false
+  const writes = []
+  const { page, button, body } = await openGuide(t, ({ request, respond }) => {
+    writes.push(request.method())
+    return respond({ updated_at: '2026-12-15T10:00:01Z' })
+  }, (request, respond) => {
+    if (request.method() === 'POST') connected = true
+    return respond({
+      connectionStatus: connected ? 'READY' : 'NOT_REGISTERED',
+      operationStatus: connected ? 'SUCCEEDED' : 'IDLE',
+      generationAvailable: connected,
+    }, request.method() === 'POST' ? 202 : 200)
+  })
+
+  await button('AI 설정으로 이동').waitFor()
+  assert.ok(await button('전체 생성').isDisabled())
+  assert.ok(await button('선택 생성').isDisabled())
+  await body.fill('직접 작성')
+  await button('가이드 저장').click()
+  await page.getByText('가이드를 저장했어요.').waitFor()
+  await body.fill('저장 전 수정')
+  await button('AI 설정으로 이동').click()
+  await button('ChatGPT로 계속하기').click()
+  await button('재인증').waitFor()
+  await button('연결 해제').waitFor()
+  await button('가이드 편집으로 돌아가기').click()
+  await page.waitForSelector('button[value="SELECTED"]:enabled')
+  assert.equal(await body.inputValue(), '저장 전 수정')
+  assert.ok(await button('전체 생성').isEnabled())
+  assert.equal(await button('AI 설정으로 이동').count(), 0)
+  assert.deepEqual(writes, ['PATCH'])
 })
