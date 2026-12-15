@@ -17,12 +17,14 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
@@ -39,10 +41,14 @@ import tools.jackson.databind.json.JsonMapper;
  * 시간 제한은 응답 본문 읽기를 포함하며 제공자 오류는 재시도나 다른 결제 경로 전환 없이
  * 고정 오류로 매핑한다. 제공자 본문과 헤더 및 로컬 토큰은 오류에 첨부하지 않는다.
  *
+ * <p>플랜 응답에서 Content-Type이 누락될 수 있다. 이때도 SSE 필드와 완료 이벤트 검증을
+ * 통과해야 한다. 빈 값이나 다른 미디어 유형이 명시되면 본문을 읽지 않고 분류만 기록한다.
+ *
  * @see <a href="https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference">Models and inference</a>
  * @see <a href="https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations">Preview limitations</a>
  * @see <a href="https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery">Errors and recovery</a>
  */
+@Slf4j
 @Service
 public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationProvider {
     private static final String MODEL = "gpt-6.2-sol";
@@ -117,7 +123,7 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
 
     private void requireModel(String accessToken) {
         HttpRequest request = this.request("models", accessToken, "application/json").GET().build();
-        JsonNode modelList = this.exchange(request, this::readJson).path("models");
+        JsonNode modelList = this.exchange(request, response -> this.readJson(response.body())).path("models");
         if (!modelList.isArray()) {
             throw invalidResponse();
         }
@@ -159,12 +165,7 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
                 if (response.statusCode() != 200) {
                     throw providerError(response.statusCode(), this.readErrorCode(body));
                 }
-                if ("text/event-stream".equals(request.headers().firstValue("Accept").orElse(""))
-                        && !response.headers().firstValue("Content-Type").orElse("").split(";", 2)[0].strip()
-                                .equalsIgnoreCase("text/event-stream")) {
-                    throw invalidResponse();
-                }
-                return reader.read(body);
+                return reader.read(response);
             }
         });
         Thread.startVirtualThread(result);
@@ -209,8 +210,25 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
         }
     }
 
-    private String readParagraph(InputStream body) throws IOException {
-        BufferedInputStream stream = new BufferedInputStream(body);
+    private String readParagraph(HttpResponse<InputStream> response) throws IOException {
+        List<String> contentTypeList = response.headers().allValues("Content-Type");
+        if (!contentTypeList.isEmpty()) {
+            String mediaType = contentTypeList.getFirst().split(";", 2)[0].strip();
+            if (contentTypeList.size() != 1 || !mediaType.equalsIgnoreCase("text/event-stream")) {
+                String category = switch (mediaType.toLowerCase(Locale.ROOT)) {
+                    case "" -> "EMPTY";
+                    case "application/json" -> "JSON";
+                    case "text/html" -> "HTML";
+                    case "text/plain" -> "PLAIN_TEXT";
+                    case "application/octet-stream" -> "OCTET_STREAM";
+                    default -> "OTHER";
+                };
+                log.warn("Rejected OpenAI Responses stream status={} contentTypeCategory={}",
+                        response.statusCode(), category);
+                throw invalidResponse();
+            }
+        }
+        BufferedInputStream stream = new BufferedInputStream(response.body());
         ByteArrayOutputStream line = new ByteArrayOutputStream();
         StringBuilder eventData = new StringBuilder();
         boolean previousWasCarriageReturn = false;
@@ -240,6 +258,9 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
             } else if (field.startsWith("data:")) {
                 String data = field.substring("data:".length());
                 eventData.append(data.startsWith(" ") ? data.substring(1) : data).append('\n');
+            } else if (contentTypeList.isEmpty() && !field.isEmpty() && !field.startsWith(":")
+                    && !field.startsWith("event:") && !field.startsWith("id:") && !field.startsWith("retry:")) {
+                throw invalidResponse();
             }
         }
         throw invalidResponse();
@@ -311,6 +332,6 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
 
     @FunctionalInterface
     private interface ResponseReader<T> {
-        public T read(InputStream body) throws IOException;
+        public T read(HttpResponse<InputStream> response) throws IOException;
     }
 }
