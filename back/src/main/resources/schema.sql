@@ -88,3 +88,8 @@ CREATE TABLE IF NOT EXISTS generation_jobs (
 CREATE UNIQUE INDEX IF NOT EXISTS generation_jobs_active_target_unique
     ON generation_jobs (requester_id, document_id, sha256(target_key::text::bytea))
     WHERE status IN ('QUEUED', 'RUNNING');
+
+-- 복구 스캔은 접수 순서로 대기 행만 읽는다.
+CREATE INDEX IF NOT EXISTS generation_jobs_queued_order_idx
+    ON generation_jobs (created_at, job_id)
+    WHERE status = 'QUEUED';

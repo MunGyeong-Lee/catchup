@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -32,12 +33,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 생성 작업의 접수, 독립 복원과 PostgreSQL 중복 제약을 검증한다. */
 @SpringBootTest
 public class GenerationJobStorageIntegrationTest {
+    @MockitoBean private GenerationJobExecutor generationJobExecutor;
     @Autowired private GenerationJobStorageService generationJobStorageService;
     @Autowired private GenerationInputService generationInputService;
     @Autowired private GenerationJobRepository generationJobRepository;
@@ -175,6 +178,34 @@ public class GenerationJobStorageIntegrationTest {
         assertThat(this.jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM generation_jobs WHERE document_id = ? AND requester_id = ? AND status = 'QUEUED'",
                 Integer.class, documentId, requesterId)).isEqualTo(1);
+    }
+
+    /** 잠긴 대기 행을 건너뛰고 선점이 커밋되면 같은 작업을 다시 가져오지 않는다. */
+    @Test
+    public void skipsAnotherWorkersUncommittedClaim() throws Exception {
+        GenerationInputVo input = this.generationInputService.createForAll(this.insertGuide());
+        UUID jobId = this.generationJobStorageService.create(UUID.randomUUID(), UUID.randomUUID(), input);
+
+        try (ExecutorService executorService = Executors.newSingleThreadExecutor()) {
+            new TransactionTemplate(this.transactionManager).executeWithoutResult(transaction -> {
+                GenerationJobEntity locked = this.generationJobRepository.findNextQueuedForUpdate().orElseThrow();
+                assertThat(locked.getJobId()).isEqualTo(jobId);
+                locked.markRunning();
+                Future<Boolean> secondClaim = executorService.submit(
+                        () -> this.generationJobStorageService.claimNextQueued().isPresent());
+                try {
+                    assertThat(secondClaim.get(5, TimeUnit.SECONDS)).isFalse();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(e);
+                } catch (ExecutionException | TimeoutException e) {
+                    throw new AssertionError(e);
+                }
+            });
+        }
+        assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getStatus())
+                .isEqualTo(GenerationJobStatus.RUNNING);
+        assertThat(this.generationJobStorageService.claimNextQueued()).isEmpty();
     }
 
     /** 새 스키마와 기존 가이드 스키마의 초기화 및 재실행에서 데이터를 보존한다. */

@@ -179,11 +179,35 @@ public class AiAccountConnectionService {
                     .orElseThrow(() -> new ApiException(ErrorCode.AI_CONNECTION_NOT_REGISTERED));
             UUID connectionId = installation.getConnectionId();
             UUID localUserId = installation.getLocalUserId();
+            return this.withPlanAccess(localUserId, connectionId, operation);
+        } catch (IllegalStateException e) {
+            throw new ApiException(ErrorCode.AI_CONNECTION_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 신뢰된 요청자의 고정 연결로 플랜 권한을 확인한 뒤 내부 제공자 작업을 실행한다.
+     *
+     * <p>연결 잠금 안에서 소유자와 자격을 확인하고 필요한 갱신을 수행한다.
+     * 제공자 작업이 끝날 때까지 해제와 충돌하지 않도록 같은 잠금을 유지한다.
+     *
+     * @param requesterId 서버에서 결정한 연결 소유자 UUID
+     * @param connectionId 작업에 고정한 연결 UUID
+     * @param operation 검증한 액세스 토큰을 제공자 요청에만 사용하는 작업
+     * @param <T> 제공자 작업 결과의 타입
+     * @return 제공자 작업 결과
+     * @throws ApiException 연결 소유권, 실제 플랜 범위 또는 유효한 자격이 없는 경우
+     * @throws InterruptedException 잠금 대기 또는 토큰 갱신이 중단된 경우
+     */
+    protected <T> T withPlanAccess(UUID requesterId, UUID connectionId, Function<String, T> operation)
+            throws InterruptedException {
+        try {
             return this.aiConnectionCredentialRepository.withLock(connectionId, connection -> {
-                AiConnectionCredentialsVo credentials = this.refreshCredentials(connection, localUserId, connectionId);
+                AiConnectionCredentialsVo credentials = this.refreshCredentials(connection, requesterId, connectionId);
                 if (getStatus(credentials) != AiAccountConnectionStatus.READY) {
                     throw new ApiException(ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED);
                 }
+                validateRegistration(credentials, requesterId, connectionId);
                 return operation.apply(credentials.getAccessToken());
             });
         } catch (IllegalStateException e) {
@@ -194,6 +218,9 @@ public class AiAccountConnectionService {
     private AiConnectionCredentialsVo refreshCredentials(LockedConnection connection, UUID localUserId,
             UUID connectionId) throws InterruptedException {
         AiConnectionCredentialsVo current = loadForUser(connection, localUserId);
+        if (!connectionId.equals(current.getIdentity().getConnectionId())) {
+            throw new IllegalStateException("ChatGPT connection is unavailable.");
+        }
         if (current.getState() != State.ACTIVE || !current.hasDirectScope() || current.getRefreshToken() == null
                 || current.getExpiresAt().isAfter(Instant.now().plusSeconds(REFRESH_LEEWAY_SECONDS))) {
             return current;
