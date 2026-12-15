@@ -5,6 +5,8 @@ const connectionStatuses = new Set([
   'NOT_REGISTERED', 'READY', 'REFRESH_REQUIRED', 'PLAN_USAGE_DISABLED', 'SIGN_IN_REQUIRED',
   'REVOCATION_UNCONFIRMED', 'REVOKED',
 ])
+class AiConnectionForbiddenError extends Error {}
+
 const requests = {
   status: { method: 'GET', path: connectionPath, expectedStatus: 200 },
   connect: { method: 'POST', path: connectionPath, expectedStatus: 202 },
@@ -16,11 +18,16 @@ export function isAiConnectionPending(status) {
   return pendingOperations.has(status?.operationStatus)
 }
 
-async function requestAiConnection(action, signal) {
-  const { method, path, expectedStatus } = requests[action]
+async function requestAiConnection(action, signal, signInId) {
+  const { method, path, expectedStatus } = action === 'cancel'
+    ? { method: 'DELETE', path: `${connectionPath}/sign-ins/${signInId}`, expectedStatus: 200 }
+    : requests[action]
   const headers = method === 'GET' ? undefined : { 'X-Catchup-Request': '1' }
   const response = await fetch(path, { method, headers, cache: 'no-store', signal })
   const body = await response.json().catch(() => null)
+  if (response.status === 403 && body?.error === 'AI_CONNECTION_FORBIDDEN') {
+    throw new AiConnectionForbiddenError()
+  }
   if (method !== 'GET' && response.status === 409 && body?.error === 'AI_CONNECTION_BUSY') {
     return requestAiConnection('status', signal)
   }
@@ -32,7 +39,16 @@ async function requestAiConnection(action, signal) {
     throw new Error('Invalid AI connection response')
   }
   const { connectionStatus, operationStatus, generationAvailable } = status
-  return { connectionStatus, operationStatus, generationAvailable }
+  const result = { connectionStatus, operationStatus, generationAvailable }
+  if (operationStatus === 'SIGNING_IN' && status.signInId != null) {
+    if (typeof status.signInId !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(status.signInId)
+        || !Number.isSafeInteger(status.signInExpiresAt)) {
+      throw new Error('Invalid sign-in attempt')
+    }
+    result.signInId = status.signInId
+    result.signInExpiresAt = status.signInExpiresAt
+  }
+  return result
 }
 
 export function observeAiConnection(onChange) {
@@ -42,18 +58,22 @@ export function observeAiConnection(onChange) {
   let activeRequest = null
   let timer = setTimeout(() => run('status'), 0)
 
-  async function run(action) {
-    if (signal.aborted || activeRequest || (action !== 'status' && isAiConnectionPending(status))) return
+  async function run(action, signInId) {
+    if (signal.aborted || activeRequest) return
+    if (action === 'cancel') {
+      if (!signInId || status?.signInId !== signInId) return
+    } else if (action !== 'status' && isAiConnectionPending(status)) return
     clearTimeout(timer)
     activeRequest = action
     onChange({ status, action, error: null })
     try {
-      status = await requestAiConnection(action, signal)
+      status = await requestAiConnection(action, signal, signInId)
       if (signal.aborted) return
       onChange({ status, action: null, error: null })
       if (isAiConnectionPending(status)) timer = setTimeout(() => run('status'), 2000)
-    } catch {
-      if (!signal.aborted) onChange({ status, action: null, error: action })
+    } catch (error) {
+      const reason = error instanceof AiConnectionForbiddenError ? 'forbidden' : action
+      if (!signal.aborted) onChange({ status, action: null, error: reason })
     } finally {
       activeRequest = null
     }

@@ -1,6 +1,7 @@
 package com.moon.catchup.service.ai;
 
 import com.moon.catchup.domain.ai.AiConnectionManagementVo;
+import java.util.UUID;
 
 /** 한 로컬 설치에서 공유하는 현재 AI 연결을 관리한다. */
 public interface AiConnectionManagementService {
@@ -17,6 +18,14 @@ public interface AiConnectionManagementService {
      * @return 기존 연결 상태와 로그인 진행 상태
      */
     public AiConnectionManagementVo startReauthentication();
+
+    /**
+     * 지정한 로그인 또는 재인증의 콜백 대기를 취소한다.
+     * 이미 응답했거나 다른 시도인 경우 진행 상태를 변경하지 않는다.
+     * @param signInId 화면에서 확인한 인증 시도 식별자
+     * @return 취소 처리 후 현재 연결 상태
+     */
+    public AiConnectionManagementVo cancelSignIn(UUID signInId);
 
     /**
      * 저장된 현재 연결과 진행 상태를 조회한다.

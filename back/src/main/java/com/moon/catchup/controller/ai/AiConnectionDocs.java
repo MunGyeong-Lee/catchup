@@ -9,10 +9,11 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import java.util.UUID;
 
 /** 로컬 Catchup의 AI 연결 시작, 재인증, 조회, 해제 계약을 문서화한다. */
 @Tag(name = "ChatGPT Connection")
-@ApiResponse(responseCode = "400", description = "본문 또는 쿼리 문자열을 보낸 요청",
+@ApiResponse(responseCode = "400", description = "본문, 쿼리 문자열 또는 잘못된 인증 시도 식별자를 보낸 요청",
         content = @Content(schema = @Schema(implementation = ResponseVo.class)))
 @ApiResponse(responseCode = "403", description = "로컬 주소, Host 또는 브라우저 출처 검증 실패",
         content = @Content(schema = @Schema(implementation = ResponseVo.class)))
@@ -55,6 +56,20 @@ public interface AiConnectionDocs {
     @ApiResponse(responseCode = "409", description = "다른 연결 관리 작업 진행 중",
             content = @Content(schema = @Schema(implementation = ResponseVo.class)))
     public ResponseVo startReauthentication();
+
+    /**
+     * 인증 대기 취소를 문서화한다.
+     * @param signInId 상태 조회로 받은 인증 시도 식별자
+     * @return 취소 요청 처리 후 현재 상태
+     */
+    @Operation(summary = "ChatGPT 인증 대기 취소", description = MUTATION_DESCRIPTION
+            + "로그인 또는 재인증의 콜백 대기만 취소하고 저장된 연결을 유지합니다. "
+            + "이미 응답한 인증이나 다른 시도에는 영향을 주지 않고 현재 상태를 반환합니다.")
+    @Parameter(in = ParameterIn.HEADER, name = "X-Catchup-Request", required = true,
+            description = "교차 출처의 단순 요청을 차단하는 고정 헤더", schema = @Schema(allowableValues = "1"))
+    @ApiResponse(responseCode = "200", description = "취소 처리 후 현재 연결 및 작업 상태",
+            content = @Content(schema = @Schema(implementation = AiConnectionStatusEnvelope.class)))
+    public ResponseVo cancelSignIn(UUID signInId);
 
     /**
      * 현재 연결의 읽기 전용 조회를 문서화한다.
