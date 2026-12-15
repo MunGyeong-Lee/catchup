@@ -95,3 +95,33 @@ async function postFixture(page, path, data) {
   assert.equal(response.status(), 201, await response.text())
   return (await response.json()).response
 }
+
+test('keeps library navigation available on the guide list', browserOptions, async () => {
+  const { chromium } = createRequire(import.meta.url)(playwrightModule)
+  const browser = await chromium.launch({ executablePath: chromiumPath })
+  try {
+    const page = await browser.newPage()
+    page.setDefaultTimeout(5000)
+    await page.route('**/api/**', route => route.fulfill({
+      json: { error: null, response: { items: [], pageNumber: 1, totalPages: 0 } },
+    }))
+    await page.goto(browserUrl)
+    const navigation = page.getByRole('navigation', { name: '소스 카테고리' })
+    const tab = name => navigation.getByRole('button', { name, exact: true })
+    for (const destination of ['템플릿', '자료보관']) {
+      await tab('가이드 목록').click()
+      await page.getByRole('heading', { name: '가이드 목록', exact: true }).waitFor()
+      assert.equal(await navigation.locator('[aria-current="page"]').innerText(), '가이드 목록')
+      assert.ok(await tab('가이드 만들기').isVisible())
+      assert.equal(await page.getByRole('group', { name: '소스 유형 필터' }).count(), 0)
+      await tab(destination).click()
+      await page.getByRole('heading', { name: destination, exact: true }).waitFor()
+      assert.equal(await navigation.locator('[aria-current="page"]').innerText(), destination)
+    }
+    await tab('가이드 목록').click()
+    await page.getByRole('button', { name: '보관함으로' }).click()
+    assert.ok(await tab('가이드 목록').evaluate(button => document.activeElement === button))
+  } finally {
+    await browser.close()
+  }
+})

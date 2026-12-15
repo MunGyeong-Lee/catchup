@@ -79,7 +79,7 @@ function DeleteConfirmation({ source, deleting, onCancel, onDelete }) {
 
 export default function SourceList({
   onRegister, onDetail, onEdit, onCreateTemplate, onOpenTemplate, onRequestTemplateDelete, onCreateGuide,
-  onGuideList, templateEditorOpen, templateListRevision, templateListHeading, notify,
+  guideList, onGuideList, onLeaveGuideList, templateEditorOpen, templateListRevision, templateListHeading, notify,
 }) {
   const timeZone = localStorage.getItem('catchup.timeZone')
   const [result, setResult] = useState(null)
@@ -155,9 +155,14 @@ export default function SourceList({
     }
   }
 
+  function openLibraryTab(tab) {
+    setShowTemplates(tab === 'templates')
+    onLeaveGuideList()
+  }
+
   return (
     <div className="career-library career-browser">
-      <CareerLibraryHeader filters={!showTemplates && (
+      <CareerLibraryHeader filters={!guideList && !showTemplates && (
         <div className="career-category-options" role="group" aria-label="소스 유형 필터">
           {[['', '전체'], ...Object.entries(sourceTypeLabels)].map(([sourceType, label]) => (
             <button key={sourceType} type="button" aria-pressed={category === sourceType} disabled={pending}
@@ -171,20 +176,22 @@ export default function SourceList({
           ))}
         </div>
       )}>
-        <button type="button" aria-current={showTemplates ? undefined : 'page'} onClick={() => setShowTemplates(false)}>
+        <button type="button" aria-current={guideList || showTemplates ? undefined : 'page'} onClick={() => openLibraryTab('sources')}>
           자료보관
         </button>
-        <button type="button" aria-current={showTemplates ? 'page' : undefined} onClick={() => setShowTemplates(true)}>
+        <button type="button" aria-current={!guideList && showTemplates ? 'page' : undefined} onClick={() => openLibraryTab('templates')}>
           템플릿
         </button>
-        <button type="button" onClick={event => onGuideList(event.currentTarget)}>
+        <button type="button" aria-current={guideList ? 'page' : undefined}
+          onClick={event => onGuideList(event.currentTarget)}>
           가이드 목록
         </button>
         <button type="button" onClick={event => onCreateGuide(event.currentTarget)}>
           가이드 만들기
         </button>
       </CareerLibraryHeader>
-      <main className="career-library-content">
+      {guideList}
+      <main hidden={Boolean(guideList)} className="career-library-content">
         <div className="career-library-heading">
           <h1 ref={showTemplates ? templateListHeading : null} tabIndex={showTemplates ? -1 : undefined}>
             {showTemplates ? '템플릿' : '자료보관'}
