@@ -1,0 +1,43 @@
+package com.moon.catchup.controller.generation;
+
+import java.util.UUID;
+
+import com.moon.catchup.common.http.ApiException;
+import com.moon.catchup.common.http.ResponseVo;
+import com.moon.catchup.controller.generation.dto.GenerationJobStatusResponse;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.media.SchemaProperty;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+
+/** 생성 작업 조회의 권한과 상태별 응답을 문서화한다. */
+public interface GenerationJobStatusDocs {
+    /**
+     * 설치 사용자 소유의 작업 상태를 조회한다.
+     * @param jobId 생성 접수 응답의 작업 UUID
+     * @return 접수 시점의 대상과 실행 상태별 결과
+     * @throws ApiException 설치 정보가 없거나 작업이 없거나 다른 요청자의 작업인 경우
+     */
+    @Operation(summary = "생성 작업 상태 조회", description = """
+            현재 ChatGPT 연결과 무관하게 서버에 저장된 설치 사용자의 작업만 조회합니다.
+            GET과 HEAD 모두 루프백 접속과 허용된 로컬 Host가 필요합니다. Origin이 있으면 같은 출처,
+            Sec-Fetch-Site가 있으면 same-origin 또는 none만 허용합니다. X-Catchup-Request는 필요하지 않습니다.
+            성공과 오류 모두 Cache-Control: no-store를 적용합니다.
+            QUEUED와 RUNNING은 공통 작업 필드만, FAILED는 failure를, SUCCEEDED는 result를 추가합니다.
+            APPLIED는 본문 반영, EDIT_CONFLICT는 기존 편집을 보존하고 초안만 저장한 경우입니다.
+            """)
+    @ApiResponse(responseCode = "200", description = "생성 실패를 포함한 작업 상태 조회 성공",
+            content = @Content(mediaType = "application/json", schema = @Schema(allOf = ResponseVo.class),
+                    schemaProperties = @SchemaProperty(name = "response",
+                            schema = @Schema(implementation = GenerationJobStatusResponse.class))))
+    @ApiResponse(responseCode = "400", description = "INVALID_REQUEST · 잘못된 UUID, 쿼리 또는 요청 본문",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
+    @ApiResponse(responseCode = "403", description = "AI_CONNECTION_FORBIDDEN · 로컬 출처 위반",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
+    @ApiResponse(responseCode = "404", description = "GENERATION_JOB_NOT_FOUND · 설치 정보 또는 작업 없음, 다른 요청자 소유",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
+    @ApiResponse(responseCode = "500", description = "INTERNAL_ERROR · 예상하지 못한 조회 장애",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
+    public ResponseVo getStatus(UUID jobId);
+}
