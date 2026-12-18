@@ -22,6 +22,40 @@ export function placementsOverlap(first, second) {
     && first.column < second.column + second.columnSpan && second.column < first.column + first.columnSpan
 }
 
+function adjustAxis(start, span, offset, limit, edge) {
+  const end = start + span - 1
+  if (edge === 'move') return [Math.max(1, Math.min(limit - span + 1, start + offset)), span]
+  if (edge === 'start') {
+    const nextStart = Math.max(1, Math.min(end, start + offset))
+    return [nextStart, end - nextStart + 1]
+  }
+  if (edge === 'end') return [start, Math.max(1, Math.min(limit - start + 1, span + offset))]
+  return [start, span]
+}
+
+/** 이동은 크기를 유지하고, 크기 조절은 잡은 변의 반대편을 고정한다. */
+export function adjustGridPlacement(placement, handle, rowOffset, columnOffset, rowCount) {
+  const vertical = handle.startsWith('n') ? 'start' : handle.startsWith('s') ? 'end' : handle
+  const horizontal = handle === 'move' ? 'move' : handle.endsWith('w') ? 'start' : handle.endsWith('e') ? 'end' : null
+  const [row, rowSpan] = adjustAxis(placement.row, placement.rowSpan, rowOffset, rowCount, vertical)
+  const [column, columnSpan] = adjustAxis(placement.column, placement.columnSpan, columnOffset, gridColumnCount, horizontal)
+  return { row, column, rowSpan, columnSpan }
+}
+
+export function overlappingBlockIds(blocks) {
+  const ids = new Set()
+  for (const [index, block] of blocks.entries()) {
+    for (let previous = 0; previous < index; previous++) {
+      const other = blocks[previous]
+      if (placementsOverlap(block.placement, other.placement)) {
+        ids.add(block.id)
+        ids.add(other.id)
+      }
+    }
+  }
+  return ids
+}
+
 /** 상세 API 응답을 기존 편집 화면의 페이지와 블록 구조로 변환한다. */
 export function restoreTemplateDraft(template) {
   const { document_type: documentType, title, structure } = template
@@ -52,19 +86,11 @@ export function restoreTemplateDraft(template) {
 }
 
 function gridPagePayload(page, fieldErrors) {
-  const placementList = []
   if (!page.blocks.length) fieldErrors.blocks = '페이지마다 블록을 한 개 이상 추가해 주세요.'
-
-  for (const { placement } of page.blocks) {
-    if (!isGridPlacementValid(placement)) {
-      fieldErrors.placement = '블록이 배치 범위를 벗어났습니다.'
-      continue
-    }
-    if (placementList.some(existing => placementsOverlap(placement, existing))) {
-      fieldErrors.blocks = '블록이 겹칩니다.'
-    }
-    placementList.push(placement)
+  if (page.blocks.some(block => !isGridPlacementValid(block.placement))) {
+    fieldErrors.placement = '블록이 배치 범위를 벗어났습니다.'
   }
+  if (overlappingBlockIds(page.blocks).size) fieldErrors.blocks = '블록이 겹칩니다.'
   const blocks = page.blocks.map(({ id, type, title, placement }) => {
     const { row, column, columnSpan, rowSpan } = placement
     return { id, type, title, placement: { row, column, column_span: columnSpan, row_span: rowSpan } }

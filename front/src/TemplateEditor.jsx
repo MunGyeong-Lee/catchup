@@ -1,12 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import { PageState, SectionMessage } from './UiFeedback.jsx'
-import { buildTemplateRequest, gridColumnCount, isParagraphTemplate, placementsOverlap, restoreTemplateDraft, templateDocumentTypes } from './templateDraft.js'
+import {
+  adjustGridPlacement, buildTemplateRequest, gridColumnCount, isParagraphTemplate, overlappingBlockIds,
+  placementsOverlap, restoreTemplateDraft, templateDocumentTypes,
+} from './templateDraft.js'
 import './TemplateEditor.css'
 
 const defaultGridRowCount = 16
 const blockTypes = { TEXT: '텍스트', IMAGE_PLACEHOLDER: '이미지 자리' }
-const resizeKeys = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
+const resizeHandles = {
+  nw: '왼쪽 위', n: '위', ne: '오른쪽 위', e: '오른쪽',
+  se: '오른쪽 아래', s: '아래', sw: '왼쪽 아래', w: '왼쪽',
+}
+const arrowOffsets = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
 
 function gridCell(event, gridRowCount) {
   const bounds = event.currentTarget.getBoundingClientRect()
@@ -27,14 +34,6 @@ function gridArea(start, end) {
   }
 }
 
-function resizeArea(placement, end) {
-  return {
-    ...placement,
-    rowSpan: Math.max(1, end.row - placement.row + 1),
-    columnSpan: Math.max(1, end.column - placement.column + 1),
-  }
-}
-
 function gridStyle(placement) {
   return { gridRow: placement.row + ' / span ' + placement.rowSpan,
     gridColumn: placement.column + ' / span ' + placement.columnSpan }
@@ -47,14 +46,13 @@ function moveItem(items, index, offset) {
   return nextItems
 }
 
-function GridPageEditor({ page, updatePage, createId }) {
+function GridPageEditor({ page, overlapIds, updatePage, createId }) {
   const gridRowCount = page.blocks.reduce((rowCount, { placement }) => (
     Math.max(rowCount, placement.row + placement.rowSpan - 1)
   ), defaultGridRowCount)
   const dragStart = useRef(null)
   const [selection, setSelection] = useState(null)
   const [selectedBlockId, setSelectedBlockId] = useState(null)
-  const [placementError, setPlacementError] = useState('')
   const selectionOverlaps = selection && overlapsBlock(selection.placement, selection.blockId)
 
   function overlapsBlock(placement, excludedBlockId) {
@@ -62,50 +60,30 @@ function GridPageEditor({ page, updatePage, createId }) {
   }
 
   function addBlock(placement) {
-    if (overlapsBlock(placement)) {
-      setPlacementError('블록이 겹칩니다.')
-      return
-    }
-    setPlacementError('')
     const id = createId()
     setSelectedBlockId(id)
     updatePage({ blocks: [...page.blocks, { id, type: 'TEXT', title: '', placement }] })
   }
 
-  function resizeBlock(block, placement) {
-    if (overlapsBlock(placement, block.id)) {
-      setPlacementError('블록이 겹칩니다.')
-      return
-    }
-    setPlacementError('')
-    changeBlock(block.id, { placement })
-  }
-
-  function resizeWithKeyboard(event, block) {
-    if (!Object.hasOwn(resizeKeys, event.key)) return
+  function adjustWithKeyboard(event, block, handle) {
+    if (!Object.hasOwn(arrowOffsets, event.key)) return
     event.preventDefault()
-    const [rowOffset, columnOffset] = resizeKeys[event.key]
-    const { row, column, rowSpan, columnSpan } = block.placement
-    const end = {
-      row: Math.min(gridRowCount, row + rowSpan - 1 + rowOffset),
-      column: Math.min(gridColumnCount, column + columnSpan - 1 + columnOffset),
-    }
-    resizeBlock(block, resizeArea(block.placement, end))
+    const [rowOffset, columnOffset] = arrowOffsets[event.key]
+    changeBlock(block.id, {
+      placement: adjustGridPlacement(block.placement, handle, rowOffset, columnOffset, gridRowCount),
+    })
   }
 
   function startSelection(event) {
     if (!event.isPrimary || event.button !== 0 || event.currentTarget.closest('fieldset:disabled')) return
-    setPlacementError('')
     const cell = gridCell(event, gridRowCount)
-    const blockAtCell = page.blocks.find(block => placementsOverlap(gridArea(cell, cell), block.placement))
-    const resizeHandle = event.target.closest('.template-block-resize')
-    const block = resizeHandle ? page.blocks.find(item => item.id === Number(resizeHandle.dataset.blockId)) : blockAtCell
+    const blockElement = event.target.closest('.template-preview-block')
+    const block = blockElement && page.blocks.find(item => item.id === Number(blockElement.dataset.blockId))
+    const handle = event.target.closest('[data-handle]')?.dataset.handle ?? 'move'
     setSelectedBlockId(block?.id ?? null)
-    if (block && !resizeHandle) return
-
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
-    dragStart.current = { cell, block, pointerId: event.pointerId }
+    dragStart.current = { cell, block, handle, pointerId: event.pointerId }
     setSelection({ placement: block ? block.placement : gridArea(cell, cell), blockId: block?.id })
   }
 
@@ -113,7 +91,9 @@ function GridPageEditor({ page, updatePage, createId }) {
     const drag = dragStart.current
     if (!drag || event.pointerId !== drag.pointerId) return null
     const end = gridCell(event, gridRowCount)
-    return drag.block ? resizeArea(drag.block.placement, end) : gridArea(drag.cell, end)
+    if (!drag.block) return gridArea(drag.cell, end)
+    return adjustGridPlacement(drag.block.placement, drag.handle,
+      end.row - drag.cell.row, end.column - drag.cell.column, gridRowCount)
   }
 
   function updateSelection(event) {
@@ -131,8 +111,11 @@ function GridPageEditor({ page, updatePage, createId }) {
     if (!placement) return
     const { block } = dragStart.current
     cancelSelection()
-    if (block) resizeBlock(block, placement)
-    else addBlock(placement)
+    if (!block) addBlock(placement)
+    else if (placement.row !== block.placement.row || placement.column !== block.placement.column
+      || placement.rowSpan !== block.placement.rowSpan || placement.columnSpan !== block.placement.columnSpan) {
+      changeBlock(block.id, { placement })
+    }
   }
 
   let firstFreeCell
@@ -153,7 +136,7 @@ function GridPageEditor({ page, updatePage, createId }) {
         <div className="template-grid-toolbar">
           <div>
             <h2>배치 용지</h2>
-            <p className="template-drag-hint">빈 영역을 드래그해 추가하고, 블록 모서리를 드래그해 크기를 조절하세요.</p>
+            <p className="template-drag-hint">빈 곳을 드래그해 블록을 추가하세요. 블록 안쪽을 끌면 이동하고, 변이나 모서리를 끌면 크기가 바뀝니다.</p>
           </div>
           <label className="template-orientation">
             <span>용지 방향</span>
@@ -169,12 +152,18 @@ function GridPageEditor({ page, updatePage, createId }) {
             onPointerDown={startSelection} onPointerMove={updateSelection}
             onPointerUp={finishSelection} onPointerCancel={cancelSelection} onLostPointerCapture={cancelSelection}>
             {page.blocks.map((block, index) => (
-              <div key={block.id} className="template-preview-block" data-type={block.type}
-                data-selected={selectedBlockId === block.id} style={gridStyle(block.placement)}>
-                <span>{index + 1}. {block.title || blockTypes[block.type]}</span>
-                <button type="button" className="template-block-resize" data-block-id={block.id}
-                  aria-label={`블록 ${index + 1} 크기 조절`} aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
-                  onFocus={() => setSelectedBlockId(block.id)} onKeyDown={event => resizeWithKeyboard(event, block)} />
+              <div key={block.id} className="template-preview-block" data-type={block.type} data-block-id={block.id}
+                data-overlap={overlapIds.has(block.id)} data-selected={selectedBlockId === block.id}
+                style={gridStyle(block.placement)} onFocus={() => setSelectedBlockId(block.id)}>
+                <button type="button" className="template-block-move" aria-label={`블록 ${index + 1} 이동`}
+                  onKeyDown={event => adjustWithKeyboard(event, block, 'move')}>
+                  <span>{index + 1}. {block.title || blockTypes[block.type]}</span>
+                </button>
+                {Object.entries(resizeHandles).map(([handle, label]) => (
+                  <button key={handle} type="button" className="template-block-resize" data-handle={handle}
+                    aria-label={`블록 ${index + 1} ${label} 크기 조절`}
+                    onKeyDown={event => adjustWithKeyboard(event, block, handle)} />
+                ))}
               </div>
             ))}
             {selection && <div className="template-grid-selection" data-overlap={Boolean(selectionOverlaps)}
@@ -184,7 +173,7 @@ function GridPageEditor({ page, updatePage, createId }) {
         <div className="template-grid-footer">
           <button type="button" disabled={!firstFreeCell}
             onClick={() => addBlock(firstFreeCell)}>첫 빈 칸에 블록 추가</button>
-          <FieldError message={placementError} />
+          <FieldError message={overlapIds.size ? '블록이 겹칩니다.' : ''} />
         </div>
       </section>
       <section className="template-grid-fields" aria-label="블록 설정">
@@ -194,8 +183,11 @@ function GridPageEditor({ page, updatePage, createId }) {
         )}
         {page.blocks.map((block, index) => (
           <fieldset key={block.id} className="template-block" data-selected={selectedBlockId === block.id}
-            onFocus={() => setSelectedBlockId(block.id)}>
-            <legend>블록 {index + 1}</legend>
+            onPointerDown={() => setSelectedBlockId(block.id)} onFocus={() => setSelectedBlockId(block.id)}>
+            <legend>
+              블록 {index + 1}
+              {overlapIds.has(block.id) && <span className="template-overlap-label">겹침</span>}
+            </legend>
             <label className="field">
               블록 유형
               <select value={block.type} onChange={event => changeBlock(block.id, { type: event.target.value })}>
@@ -207,7 +199,6 @@ function GridPageEditor({ page, updatePage, createId }) {
               <input value={block.title} onChange={event => changeBlock(block.id, { title: event.target.value })} />
             </label>
             <button type="button" className="button-danger-text" onClick={() => {
-              setPlacementError('')
               updatePage({ blocks: page.blocks.filter(item => item.id !== block.id) })
             }}>블록 {index + 1} 삭제</button>
           </fieldset>
@@ -345,6 +336,8 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
   const paragraphMode = isParagraphTemplate(documentType)
   const pages = paragraphMode ? paragraphPages : gridPages
   const setPages = paragraphMode ? setParagraphPages : setGridPages
+  const overlapsByPage = paragraphMode ? [] : gridPages.map(page => overlappingBlockIds(page.blocks))
+  const hasOverlap = overlapsByPage.some(ids => ids.size > 0)
   const pageLabel = paragraphMode ? '문항' : '페이지'
 
   function clearResult() {
@@ -367,7 +360,7 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
 
   async function saveTemplate(event) {
     event.preventDefault()
-    if (savingRequest.current) return
+    if (savingRequest.current || hasOverlap) return
     const { payload, fieldErrors: errors } = buildTemplateRequest(documentType, title, pages)
     setSavedId(null)
     setFieldErrors(errors)
@@ -443,7 +436,7 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
                   ? <ParagraphPageEditor page={page} createId={createId} updatePage={changes => updatePages(
                       current => current.map(item => item.id === page.id ? { ...item, ...changes } : item),
                     )} />
-                  : <GridPageEditor page={page} createId={createId} updatePage={changes => updatePages(
+                  : <GridPageEditor page={page} overlapIds={overlapsByPage[index]} createId={createId} updatePage={changes => updatePages(
                       current => current.map(item => item.id === page.id ? { ...item, ...changes } : item),
                     )} />}
                 <div className="template-actions">
@@ -470,7 +463,8 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
               <button type="button" className="button-danger-text" aria-haspopup="dialog"
                 onClick={event => onRequestDelete(templateId, savedTitle, event.currentTarget)}>템플릿 삭제</button>
             )}
-            <button className="button-large" type="submit">{saving ? '저장 중…' : '템플릿 저장'}</button>
+            {hasOverlap && <FieldError message="겹친 블록을 옮기거나 크기를 조절한 뒤 저장해 주세요." />}
+            <button className="button-large" type="submit" disabled={hasOverlap}>{saving ? '저장 중…' : '템플릿 저장'}</button>
           </div>
         </fieldset>
       </form>

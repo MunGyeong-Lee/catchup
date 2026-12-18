@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
-import { buildTemplateRequest } from '../src/templateDraft.js'
+import { adjustGridPlacement, buildTemplateRequest } from '../src/templateDraft.js'
 
 const browserUrl = process.env.CATCHUP_BROWSER_URL
 const playwrightModule = process.env.CATCHUP_PLAYWRIGHT_MODULE
@@ -38,6 +38,17 @@ test('validates grid bounds and overlap per page', () => {
     blocks: '블록이 겹칩니다.',
     placement: '블록이 배치 범위를 벗어났습니다.',
   })
+})
+
+test('grid edits clamp to the page and keep at least one cell on each axis', () => {
+  const placement = { row: 3, column: 4, rowSpan: 4, columnSpan: 3 }
+  const adjust = (handle, delta) => adjustGridPlacement(placement, handle, delta, delta, 16)
+  assert.deepEqual(adjust('move', -50), { ...placement, row: 1, column: 1 })
+  assert.deepEqual(adjust('move', 50), { ...placement, row: 13, column: 10 })
+  assert.deepEqual(adjust('nw', 50), { row: 6, column: 6, rowSpan: 1, columnSpan: 1 })
+  assert.deepEqual(adjust('se', -50), { ...placement, rowSpan: 1, columnSpan: 1 })
+  assert.deepEqual(adjust('sw', -1), { row: 3, column: 3, rowSpan: 3, columnSpan: 4 })
+  assert.deepEqual(adjust('ne', 1), { row: 4, column: 4, rowSpan: 3, columnSpan: 4 })
 })
 
 async function openEditor(run) {
@@ -112,8 +123,10 @@ test('registers a grid draft and keeps edits after a failed save', browserOption
     for (const coordinates of [[6, 4, 6, 3], [4, 4, 8, 2]]) {
       await drawBlock(page, canvas, ...coordinates)
       await page.getByText('블록이 겹칩니다.').waitFor()
-      assert.equal(await blockInputs.count(), 2)
-      assert.equal(await canvas.locator('.template-preview-block').count(), 2)
+      assert.equal(await blockInputs.count(), 3)
+      assert.ok(await save.isDisabled())
+      await page.getByRole('button', { name: '블록 3 삭제' }).click()
+      assert.ok(await save.isEnabled())
     }
 
     const preview = canvas.locator('.template-preview-block').filter({ hasText: '1. 프로젝트' })
@@ -122,7 +135,7 @@ test('registers a grid draft and keeps edits after a failed save', browserOption
     await page.getByText('블록이 겹칩니다.').waitFor({ state: 'hidden' })
     assert.equal(await blockInputs.count(), 2)
 
-    const resizeHandle = preview.getByRole('button', { name: '블록 1 크기 조절' })
+    const resizeHandle = preview.getByRole('button', { name: '블록 1 오른쪽 아래 크기 조절' })
     async function resize(toColumn, toRow) {
       await canvas.scrollIntoViewIfNeeded()
       const handle = await resizeHandle.boundingBox()
@@ -138,6 +151,10 @@ test('registers a grid draft and keeps edits after a failed save', browserOption
     assert.equal(await preview.evaluate(block => block.style.gridColumn), '1 / span 6')
     await resize(7, 4)
     await page.getByText('블록이 겹칩니다.').waitFor()
+    assert.equal(await preview.evaluate(block => block.style.gridColumn), '1 / span 7')
+    assert.ok(await save.isDisabled())
+    await resize(6, 4)
+    assert.ok(await save.isEnabled())
     assert.equal(await preview.evaluate(block => block.style.gridColumn), '1 / span 6')
     assert.equal(await blockInputs.count(), 2)
     assert.equal(await firstBlock.getByLabel('블록 제목').inputValue(), '프로젝트')
@@ -230,5 +247,57 @@ test('sends final paragraph numbering and shows field errors from the server', b
     assert.deepEqual(payload.structure.pages.map(question => question.paragraph_ids), [[1, 2], [1]])
     const templateId = (await response.json()).response.template_id
     await page.getByText(`저장한 템플릿 번호 ${templateId}`).waitFor()
+  })
+})
+
+test('resizes from eight handles and saves a moved block only after resolving overlaps', browserOptions, async () => {
+  await openEditor(async page => {
+    const title = `그리드 이동 검증 ${Date.now()}`
+    await page.getByLabel('템플릿 제목').fill(title)
+    const canvas = page.getByLabel('블록 배치 용지').first()
+    const block = canvas.locator('.template-preview-block').first()
+    const save = page.getByRole('button', { name: '템플릿 저장' })
+    await drawBlock(page, canvas, 4, 4, 7, 7)
+    const bounds = await canvas.boundingBox()
+    const placement = () => block.evaluate(element => [element.style.gridColumn, element.style.gridRow])
+    for (const handle of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
+      const grip = block.locator(`[data-handle="${handle}"]`)
+      const dx = handle.includes('w') ? -1 : handle.includes('e') ? 1 : 0
+      const dy = handle.includes('n') ? -1 : handle.includes('s') ? 1 : 0
+      for (const sign of [1, -1]) {
+        const box = await grip.boundingBox()
+        const x = box.x + box.width / 2
+        const y = box.y + box.height / 2
+        await dragBlock(page, [x, y], [x + sign * dx * bounds.width / 12, y + sign * dy * bounds.height / 16])
+        const axis = delta => sign === -1 || !delta ? '4 / span 4' : delta < 0 ? '3 / span 5' : '4 / span 5'
+        assert.deepEqual(await placement(), [axis(dx), axis(dy)], handle)
+      }
+    }
+    await drawBlock(page, canvas, 8, 4, 11, 7)
+    const created = templateResponse(page, 201)
+    await save.click()
+    const id = (await (await created).json()).response.template_id
+    await page.getByRole('button', { name: '← 템플릿' }).click()
+    await page.getByRole('button', { name: title, exact: true }).click()
+    await canvas.waitFor()
+    await drawBlock(page, canvas, 9, 5, 5, 5)
+    assert.equal(await canvas.locator('[data-overlap="true"]').count(), 2)
+    assert.ok(await save.isDisabled())
+    await page.getByRole('button', { name: '페이지 추가' }).click()
+    assert.ok(await save.isDisabled())
+    await page.getByRole('button', { name: '페이지 2 삭제' }).click()
+    await page.getByLabel('블록 제목').first().focus()
+    await drawBlock(page, canvas, 5, 5, 3, 10)
+    assert.deepEqual(await placement(), ['2 / span 4', '9 / span 4'])
+    assert.ok(await save.isEnabled())
+    const updated = page.waitForResponse(response => response.url().endsWith(`/api/templates/${id}`)
+      && response.request().method() === 'PUT')
+    await save.click()
+    assert.equal((await updated).status(), 200)
+    const detail = await page.request.get(new URL(`/api/templates/${id}`, browserUrl).href)
+    assert.deepEqual((await detail.json()).response.structure.pages[0].blocks.map(item => item.placement), [
+      { row: 9, column: 2, row_span: 4, column_span: 4 },
+      { row: 4, column: 4, row_span: 4, column_span: 4 },
+    ])
   })
 })
