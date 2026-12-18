@@ -36,3 +36,5 @@
   gap: 0.5rem;
 }
 .ai-connection-actions a { padding: 8px; font-size: 14px; font-weight: 600; }
+
+.ai-connection-actions .button-danger-text { border-color: var(--color-line); }

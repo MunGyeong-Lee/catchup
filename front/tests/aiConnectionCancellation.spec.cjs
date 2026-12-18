@@ -56,3 +56,50 @@ test('AI settings resume the countdown and allow immediate retry after cancellat
   await button('인증 취소').waitFor()
   assert.notEqual(current.signInId, firstAttempt)
 })
+
+test('manual refresh shows progress, confirms unchanged status and allows retry after failure', {
+  skip: configured ? false : 'Configure the frontend, Playwright and Chromium',
+  timeout: 20000,
+}, async t => {
+  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
+  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const success = page.getByText('연결 상태를 새로고침했어요.')
+  const release = Promise.withResolvers()
+  let reads = 0
+  await page.route('**/api/**', async route => {
+    const request = route.request()
+    if (new URL(request.url()).pathname === '/api/sources') {
+      return route.fulfill({ json: { error: null, response: { items: [], pageNumber: 1, totalPages: 0 } } })
+    }
+    if (!request.url().endsWith('/api/ai/connection') || request.method() !== 'GET') return route.abort()
+    reads += 1
+    if (reads === 2) await release.promise
+    if (reads === 3) return route.fulfill({ status: 503 })
+    return route.fulfill({ json: { error: null, response: {
+      connectionStatus: 'READY', operationStatus: 'IDLE', generationAvailable: true,
+    } } })
+  })
+  await page.goto(CATCHUP_BROWSER_URL)
+  await button('AI 설정').click()
+  const refresh = button('상태 새로고침')
+  await refresh.waitFor()
+  assert.equal(await success.count(), 0)
+  const borders = await page.locator('.ai-connection-actions button').evaluateAll(buttons =>
+    buttons.map(button => getComputedStyle(button).border))
+  assert.equal(borders.length, 3)
+  assert.equal(new Set(borders).size, 1)
+  await refresh.click()
+  assert.ok(await button('새로고침 중…').isDisabled())
+  release.resolve()
+  await success.waitFor()
+  await refresh.click()
+  await page.getByText('ChatGPT 연결 상태를 확인하지 못했어요.').waitFor()
+  assert.equal(await success.count(), 0)
+  await refresh.click()
+  await success.waitFor()
+  assert.equal(reads, 4)
+})
