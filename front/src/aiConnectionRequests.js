@@ -71,6 +71,7 @@ export function observeAiConnection(onChange) {
       if (signal.aborted) return
       onChange({ status, action: null, error: null })
       if (isAiConnectionPending(status)) timer = setTimeout(() => run('status'), 2000)
+      return status
     } catch (error) {
       const reason = error instanceof AiConnectionForbiddenError ? 'forbidden' : action
       if (!signal.aborted) onChange({ status, action: null, error: reason })

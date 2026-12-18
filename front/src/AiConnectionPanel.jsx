@@ -84,6 +84,21 @@ export function GuideGenerationActions({ disabled, target, onOpenSettings }) {
 
 function AiConnectionPanel() {
   const { status, action, error, connection } = useAiConnection()
+  const [refreshState, setRefreshState] = useState('idle')
+  const refreshing = refreshState === 'loading'
+
+  useEffect(() => {
+    if (refreshState !== 'success') return
+    const timer = setTimeout(() => setRefreshState('idle'), 3000)
+    return () => clearTimeout(timer)
+  }, [refreshState])
+
+  async function refreshConnectionStatus() {
+    setRefreshState('loading')
+    const result = await connection.current.run('status')
+    setRefreshState(result ? 'success' : 'idle')
+  }
+
   const pending = isAiConnectionPending(status)
   const disconnected = disconnectedStatuses.has(status?.connectionStatus)
   const showConnectionActions = status && !error
@@ -101,7 +116,7 @@ function AiConnectionPanel() {
             {connectionLabels[status.connectionStatus]}
           </p>
         )}
-        {!status && action === 'status' && <p>연결 상태를 확인하고 있어요.</p>}
+        {!status && !refreshing && action === 'status' && <p>연결 상태를 확인하고 있어요.</p>}
         {operationMessage && <p>{operationMessage}</p>}
       </div>
       {status?.signInId && !error && <SignInCountdown expiresAt={status.signInExpiresAt} />}
@@ -125,13 +140,16 @@ function AiConnectionPanel() {
               연결 해제
             </button>
           </>)}
-        {(error || (status && !pending)) && (
-          <button type="button" disabled={Boolean(action)} onClick={() => connection.current.run('status')}>
-            상태 확인
+        {(refreshing || error || (status && !pending)) && (
+          <button type="button" disabled={Boolean(action) || refreshing} aria-busy={refreshing} onClick={refreshConnectionStatus}>
+            {refreshing ? '새로고침 중…' : '상태 새로고침'}
           </button>
         )}
         <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">사용량 관리</a>
       </div>
+      {refreshState === 'success' && !error && !action && (
+        <SectionMessage kind="success">연결 상태를 새로고침했어요.</SectionMessage>
+      )}
     </section>
   )
 }
