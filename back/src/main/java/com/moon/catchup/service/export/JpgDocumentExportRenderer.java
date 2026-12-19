@@ -32,13 +32,12 @@ import org.springframework.stereotype.Component;
 /**
  * PDF와 같은 배치로 실제 출력 페이지마다 JPEG 한 장을 기록한다.
  *
- * <p>150 DPI의 RGB 이미지에 ImageIO 압축 품질 0.90을 적용한다. 여러 장은 페이지 순서대로
+ * <p>150 또는 300 DPI의 RGB 이미지에 ImageIO 압축 품질 0.90을 적용한다. 여러 장은 페이지 순서대로
  * ZIP에 기록하고, 한 번에 한 페이지의 래스터 이미지를 처리한다.
  */
 @Component
 @RequiredArgsConstructor
 public class JpgDocumentExportRenderer implements DocumentExportRenderer {
-    private static final int DPI = 150;
     private static final float JPEG_QUALITY = 0.90f;
     private static final String JPEG_METADATA_FORMAT = "javax_imageio_jpeg_image_1.0";
 
@@ -90,11 +89,11 @@ public class JpgDocumentExportRenderer implements DocumentExportRenderer {
                 PDFRenderer pdfRenderer = new PDFRenderer(document);
                 if (pageCount == 1) {
                     try (OutputStream output = Files.newOutputStream(outputFile)) {
-                        this.writeJpeg(pdfRenderer, 0, output);
+                        this.writeJpeg(pdfRenderer, 0, input.getDpi(), output);
                     }
                     return Packaging.SINGLE_FILE;
                 }
-                this.writeZip(pdfRenderer, pageCount, outputFile);
+                this.writeZip(pdfRenderer, pageCount, input.getDpi(), outputFile);
                 return Packaging.ZIP;
             }
         }
@@ -105,17 +104,18 @@ public class JpgDocumentExportRenderer implements DocumentExportRenderer {
      *
      * @param pdfRenderer 중간 PDF의 페이지 렌더러
      * @param pageCount ZIP에 기록할 페이지 수
+     * @param dpi 이미지 해상도
      * @param outputFile ZIP을 기록할 임시 파일
      * @throws IOException JPEG 생성이나 ZIP 기록에 실패한 경우
      */
-    private void writeZip(PDFRenderer pdfRenderer, int pageCount, Path outputFile) throws IOException {
+    private void writeZip(PDFRenderer pdfRenderer, int pageCount, int dpi, Path outputFile) throws IOException {
         String entryNameFormat = "page-%0" + Math.max(4, Integer.toString(pageCount).length()) + "d.jpg";
         try (OutputStream output = Files.newOutputStream(outputFile);
                 ZipOutputStream zipOutput = new ZipOutputStream(output)) {
             for (int pageIndex = 0; pageIndex < pageCount; pageIndex++) {
                 String entryName = String.format(Locale.ROOT, entryNameFormat, pageIndex + 1);
                 zipOutput.putNextEntry(new ZipEntry(entryName));
-                this.writeJpeg(pdfRenderer, pageIndex, zipOutput);
+                this.writeJpeg(pdfRenderer, pageIndex, dpi, zipOutput);
                 zipOutput.closeEntry();
             }
         }
@@ -126,17 +126,18 @@ public class JpgDocumentExportRenderer implements DocumentExportRenderer {
      *
      * @param pdfRenderer 중간 PDF의 페이지 렌더러
      * @param pageIndex 0부터 시작하는 PDF 페이지 인덱스
+     * @param dpi 이미지 픽셀 수와 밀도 메타데이터에 함께 적용할 해상도
      * @param output 호출자가 닫는 파일 또는 ZIP 항목 스트림
      * @throws IOException JPEG 인코더가 없거나 페이지 생성 및 기록에 실패한 경우
      */
-    private void writeJpeg(PDFRenderer pdfRenderer, int pageIndex, OutputStream output) throws IOException {
+    private void writeJpeg(PDFRenderer pdfRenderer, int pageIndex, int dpi, OutputStream output) throws IOException {
         Iterator<ImageWriter> writerIterator = ImageIO.getImageWritersByFormatName("JPEG");
         if (!writerIterator.hasNext()) {
             throw new IOException("JPEG writer is unavailable");
         }
         ImageWriter writer = writerIterator.next();
         try {
-            BufferedImage image = pdfRenderer.renderImageWithDPI(pageIndex, DPI, ImageType.RGB);
+            BufferedImage image = pdfRenderer.renderImageWithDPI(pageIndex, dpi, ImageType.RGB);
             try (MemoryCacheImageOutputStream imageOutput = new MemoryCacheImageOutputStream(output)) {
                 writer.setOutput(imageOutput);
                 ImageWriteParam writeParam = writer.getDefaultWriteParam();
@@ -147,8 +148,8 @@ public class JpgDocumentExportRenderer implements DocumentExportRenderer {
                 IIOMetadataNode metadataTree = (IIOMetadataNode) metadata.getAsTree(JPEG_METADATA_FORMAT);
                 IIOMetadataNode density = (IIOMetadataNode) metadataTree.getElementsByTagName("app0JFIF").item(0);
                 density.setAttribute("resUnits", "1");
-                density.setAttribute("Xdensity", Integer.toString(DPI));
-                density.setAttribute("Ydensity", Integer.toString(DPI));
+                density.setAttribute("Xdensity", Integer.toString(dpi));
+                density.setAttribute("Ydensity", Integer.toString(dpi));
                 metadata.setFromTree(JPEG_METADATA_FORMAT, metadataTree);
                 writer.write(null, new IIOImage(image, null, metadata), writeParam);
             } finally {

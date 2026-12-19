@@ -110,3 +110,27 @@ test('leaving the editor during a save prevents the subsequent download', async 
   assert.equal(await download, null)
   assert.equal(fetch.mock.callCount(), 0)
 })
+
+test('POST preview passes only unsaved bodies without saving and reads overflow measurements', async ({ mock }) => {
+  const bodies = [{ page_number: 2, block_id: 4, content: '편집 중인 본문' }]
+  const overflow = [{ page: 2, block: 4, excess: 7.5 }]
+  const fetch = mock.method(globalThis, 'fetch', async () => new Response('pdf', {
+    headers: { 'Content-Type': 'application/pdf', 'X-Document-Overflow': JSON.stringify(overflow) },
+  }))
+  const file = await fetchDocumentDownload(45, 'PDF', undefined, null, { preview: true, bodies })
+  const [path, options] = fetch.mock.calls[0].arguments
+  assert.equal(path, '/api/documents/45/export')
+  assert.equal(options.method, 'POST')
+  assert.deepEqual(JSON.parse(options.body), { format: 'PDF', preview: true, bodies })
+  assert.deepEqual(file.overflow, overflow)
+})
+
+test('download overflow preserves the edit target and common API message', async ({ mock }) => {
+  const overflow = [{ page: 1, block: 7, excess: 10 }]
+  mock.method(globalThis, 'fetch', async () => Response.json({
+    error: 'DOCUMENT_EXPORT_OVERFLOW', error_message: '작성 영역을 초과했어요.', response: null,
+  }, { status: 422, headers: { 'X-Document-Overflow': JSON.stringify(overflow) } }))
+  await assert.rejects(fetchDocumentDownload(45, 'JPG', undefined, null, { pages: [1], dpi: 300 }), {
+    code: 'DOCUMENT_EXPORT_OVERFLOW', message: '작성 영역을 초과했어요.', overflow,
+  })
+})

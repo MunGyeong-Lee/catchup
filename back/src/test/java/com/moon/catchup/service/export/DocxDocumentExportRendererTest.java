@@ -19,10 +19,14 @@ import org.apache.poi.xwpf.usermodel.XWPFTable;
 import org.apache.poi.xwpf.usermodel.XWPFTableCell;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTFramePr;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTPageMar;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTSectPr;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTTblPPr;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.STHAnchor;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.STPageOrientation;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.STSectionMark;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.STVAnchor;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -114,6 +118,99 @@ public class DocxDocumentExportRendererTest {
                     STPageOrientation.PORTRAIT, 11906, 16838);
             this.assertSection(document.getDocument().getBody().getSectPr(), STPageOrientation.LANDSCAPE, 16838, 11906);
         }
+    }
+
+    /** 빈칸이 있어도 페이지와 그리드에 고정된 원본 문단, 내장 이미지와 표를 보존한다. */
+    @Test
+    public void placesGridElementsAtPageCoordinates() throws IOException {
+        byte[] png = Files.readAllBytes(FIXTURE_DIRECTORY.resolve("workflow.png"));
+        DocumentExportInputVo input = DocumentExportInputVo.of("그리드 배치", List.of(
+                PageVo.of(TemplatePageOrientation.PORTRAIT, List.of(
+                        TextVo.of("왼쪽 본문\nhttps://example.org/guide", GridTemplateBlockPlacementVo.of(1, 1, 5, 4)),
+                        ImageVo.of(png, "오른쪽 그림", 240, 120, GridTemplateBlockPlacementVo.of(1, 7, 6, 4)),
+                        TableVo.of(List.of("구분", "세부 내용"), List.of(List.of("상태", "완료")),
+                                GridTemplateBlockPlacementVo.of(6, 1, 12, 3)),
+                        TextVo.of("아래쪽 본문", GridTemplateBlockPlacementVo.of(14, 8, 5, 2))), 1, 16),
+                PageVo.of(TemplatePageOrientation.PORTRAIT, List.of(), 2, 16),
+                PageVo.of(TemplatePageOrientation.LANDSCAPE, List.of(
+                        TextVo.of("가로 페이지", GridTemplateBlockPlacementVo.of(6, 7, 6, 2))), 5, 16)));
+        Path samplePath = this.render(input, "grid.docx");
+        Path editedPath = this.outputDirectory.resolve("edited-grid.docx");
+        try (InputStream inputStream = Files.newInputStream(samplePath);
+             XWPFDocument document = new XWPFDocument(inputStream)) {
+            List<XWPFParagraph> paragraphList = document.getParagraphs();
+            assertThat(paragraphList).hasSize(6);
+            XWPFParagraph left = paragraphList.getFirst();
+            assertThat(left.getText()).isEqualTo("왼쪽 본문\nhttps://example.org/guide");
+            String linkId = left.getCTP().getHyperlinkArray(0).getId();
+            assertThat(document.getHyperlinkByID(linkId).getURL()).isEqualTo("https://example.org/guide");
+            this.assertFrame(left, 1134, 1134, 4016, 3643);
+            XWPFParagraph image = paragraphList.get(1);
+            this.assertFrame(image, 5953, 1750, 4819, 2409);
+            assertThat(image.getRuns().getFirst().getEmbeddedPictures().getFirst().getPictureData().getData())
+                    .isEqualTo(png);
+            XWPFTable table = document.getTables().getFirst();
+            CTTblPPr position = table.getCTTbl().getTblPr().getTblpPr();
+            assertThat(position.getHorzAnchor()).isEqualTo(STHAnchor.PAGE);
+            assertThat(position.getVertAnchor()).isEqualTo(STVAnchor.PAGE);
+            assertThat(position.getTblpX()).isEqualTo(BigInteger.valueOf(1134 + table.getCellMarginLeft()));
+            assertThat(position.getTblpY()).isEqualTo(BigInteger.valueOf(5687));
+            assertThat(table.getWidth()).isEqualTo(9638);
+            assertThat(table.getRow(1).getCell(1).getText()).isEqualTo("완료");
+            this.assertFrame(paragraphList.get(2), 6756, 12972, 4016, 1821);
+            this.assertSection(paragraphList.get(3).getCTP().getPPr().getSectPr(), STPageOrientation.PORTRAIT,
+                    11906, 16838);
+            this.assertSection(paragraphList.get(4).getCTP().getPPr().getSectPr(), STPageOrientation.PORTRAIT,
+                    11906, 16838);
+            this.assertFrame(paragraphList.getLast(), 8419, 4146, 7285, 1205);
+            this.assertSection(document.getDocument().getBody().getSectPr(), STPageOrientation.LANDSCAPE,
+                    16838, 11906);
+
+            left.getRuns().getFirst().setText(EDITED_BODY, 0);
+            table.getRow(1).getCell(1).getParagraphs().getFirst().getRuns().getFirst().setText(EDITED_CELL, 0);
+            try (OutputStream outputStream = Files.newOutputStream(editedPath)) {
+                document.write(outputStream);
+            }
+        }
+        try (InputStream inputStream = Files.newInputStream(editedPath);
+             XWPFDocument document = new XWPFDocument(inputStream)) {
+            assertThat(document.getParagraphs().getFirst().getText()).startsWith(EDITED_BODY);
+            this.assertFrame(document.getParagraphs().getFirst(), 1134, 1134, 4016, 3643);
+            assertThat(document.getTables().getFirst().getRow(1).getCell(1).getText()).isEqualTo(EDITED_CELL);
+        }
+    }
+
+    /** 잘못된 주소나 다른 프로토콜은 본문에만 남기고 유효한 웹 주소에만 링크를 연결한다. */
+    @Test
+    public void keepsInvalidLinksAndParagraphOrder() throws IOException {
+        String text = "잘못된 https://bad% 호스트\nfile:///sample http://example.org/정상 끝";
+        DocumentExportInputVo input = DocumentExportInputVo.of("링크", List.of(
+                PageVo.of(null, List.of(TextVo.of(text, null), TextVo.of("다음 문단", null)))));
+        Path output = this.render(input, "links.docx");
+        try (InputStream stream = Files.newInputStream(output);
+             XWPFDocument document = new XWPFDocument(stream)) {
+            assertThat(document.getParagraphs()).extracting(XWPFParagraph::getText).containsExactly(text, "다음 문단");
+            assertThat(document.getHyperlinks()).hasSize(1);
+            assertThat(document.getHyperlinks()[0].getURL()).isEqualTo("http://example.org/%EC%A0%95%EC%83%81");
+        }
+    }
+
+    /**
+     * 워드 문단이 페이지 기준 좌표와 크기를 유지하는지 트윕 단위로 확인한다.
+     * @param paragraph 저장 후 다시 읽은 문단
+     * @param left 기대하는 왼쪽 위치
+     * @param top 기대하는 위쪽 위치
+     * @param width 기대하는 프레임 너비
+     * @param height 기대하는 프레임 높이
+     */
+    private void assertFrame(XWPFParagraph paragraph, int left, int top, int width, int height) {
+        CTFramePr frame = paragraph.getCTP().getPPr().getFramePr();
+        assertThat(frame.getHAnchor()).isEqualTo(STHAnchor.PAGE);
+        assertThat(frame.getVAnchor()).isEqualTo(STVAnchor.PAGE);
+        assertThat(frame.getX()).isEqualTo(BigInteger.valueOf(left));
+        assertThat(frame.getY()).isEqualTo(BigInteger.valueOf(top));
+        assertThat(frame.getW()).isEqualTo(BigInteger.valueOf(width));
+        assertThat(frame.getH()).isEqualTo(BigInteger.valueOf(height));
     }
 
     @Test

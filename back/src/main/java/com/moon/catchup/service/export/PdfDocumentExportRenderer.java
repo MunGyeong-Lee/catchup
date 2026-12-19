@@ -7,9 +7,13 @@ import java.text.BreakIterator;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.MatchResult;
+import java.util.regex.Matcher;
 
 import com.moon.catchup.config.document.DocumentRenderingSettings;
+import com.moon.catchup.domain.export.DocumentBlockBoundsVo;
 import com.moon.catchup.domain.export.DocumentExportFormat;
+import com.moon.catchup.domain.export.DocumentOverflowVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.ElementVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.ImageVo;
@@ -17,20 +21,26 @@ import com.moon.catchup.domain.export.DocumentExportInputVo.PageVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.TableVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.TextVo;
 import com.moon.catchup.domain.template.TemplatePageOrientation;
+import org.apache.pdfbox.cos.COSArray;
+import org.apache.pdfbox.cos.COSInteger;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.font.PDType0Font;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
+import org.apache.pdfbox.pdmodel.interactive.action.PDActionURI;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink;
 import org.springframework.stereotype.Component;
 
 /**
  * 문서의 읽기 순서를 유지하며 한글 본문, 표, 이미지와 그림 설명을 단일 PDF에 기록한다.
  *
- * <p>입력 페이지마다 새 A4 페이지를 열고, 넘치는 내용에는 같은 방향의 페이지를 추가한다.
- * 방향이 없으면 세로를 사용한다. 요소는 20 mm 여백 안에서 흐름에 따라 배치한다.
- * 제목은 PDF 속성에, 그림 설명은 이미지 아래에 기록한다.
+ * <p>그리드 블록은 원래 좌표에 고정하고 미리보기에서 넘친 부분은 블록 경계로 자른다.
+ * 다운로드 전에는 {@link #inspect}로 초과 여부를 확인한다. 이미지의 비율을 유지하고 중앙에 놓는다.
+ *
+ * <p>배치 정보가 없는 문단형 문서는 20 mm 여백 안에서 흐름에 따라 배치하고 그림 아래에
+ * 설명을 기록한다. 내용이 길면 같은 방향의 페이지를 추가한다. 기본 용지는 세로 A4다.
  *
  * <p>표의 연속 페이지에는 머리글을 반복한다. 머리글과 함께 한 페이지에 들어가는 행은
  * 통째로 배치하고, 그보다 긴 행만 셀의 줄 단위로 나눈다. 머리글이 페이지를 넘거나
@@ -43,6 +53,8 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
     private static final float FONT_SIZE = 11;
     private static final float LINE_HEIGHT = 16;
     private static final float CELL_PADDING = 4;
+    // 세로 A4의 기본 한 행에 머리글과 본문 한 줄씩을 함께 담는다.
+    private static final float GRID_CELL_PADDING = 3;
     private static final float ELEMENT_GAP = 8;
 
     /**
@@ -72,6 +84,60 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
         }
     }
 
+    /**
+     * 출력 글꼴과 동일한 줄바꿈을 적용해 고정 블록의 영역 초과를 검사한다.
+     *
+     * <p>이미지는 비율에 맞게 들어가므로 디코딩하지 않는다. 문단형 페이지는 자동으로
+     * 이어지므로 제외한다. 파일이나 PDF 페이지를 생성하지 않는다.
+     *
+     * @param input 출력할 페이지 목록과 요소
+     * @return 원본 페이지와 블록별로 가로·세로 초과량 중 큰 값이 양수인 항목
+     * @throws IOException 글꼴을 읽을 수 없거나 글꼴에서 지원하지 않는 문자가 있는 경우
+     */
+    public List<DocumentOverflowVo> inspect(DocumentExportInputVo input) throws IOException {
+        List<DocumentOverflowVo> overflowList = new ArrayList<>();
+        try (PDDocument document = new PDDocument(); InputStream fontStream = DocumentRenderingSettings.openKoreanFont();
+                PageLayout layout = new PageLayout(document, PDType0Font.load(document, fontStream, true))) {
+            for (PageVo page : input.getPages()) {
+                for (ElementVo element : page.getElements()) {
+                    if (element.getPlacement() != null && !(element instanceof ImageVo)) {
+                        float excess = layout.layoutBlock(page, element);
+                        if (excess > 0) {
+                            overflowList.add(DocumentOverflowVo.of(page.getPageNumber(), element.getBlockId(), excess));
+                        }
+                    }
+                }
+            }
+        }
+        return List.copyOf(overflowList);
+    }
+
+    /** 원문 기준 URL 범위를 보존해 줄이 바뀌어도 각 조각에 같은 링크를 연결한다. */
+    private static final class WrappedLine {
+        private final String text;
+        private final int offset;
+        private final List<MatchResult> linkList = new ArrayList<>();
+
+        /**
+         * 줄 끝 공백을 제외하고 현재 줄과 겹친 URL을 담는다.
+         * @param paragraph 줄바꿈 전 원문
+         * @param start 원문에서 시작하는 위치
+         * @param end 다음 줄 시작 위치
+         * @param links 다음 링크를 가리키거나 마지막 검색을 끝낸 매처
+         */
+        private WrappedLine(String paragraph, int start, int end, Matcher links) {
+            this.text = paragraph.substring(start, end).stripTrailing();
+            this.offset = start;
+            while (links.hasMatch() && links.start() < end) {
+                this.linkList.add(links.toMatchResult());
+                if (links.end() > end) {
+                    break;
+                }
+                links.find();
+            }
+        }
+    }
+
     /** 한 변환의 현재 PDF 페이지와 요소별 세로 배치를 관리한다. */
     private static final class PageLayout implements AutoCloseable {
         private final PDDocument document;
@@ -79,6 +145,8 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
         private PDRectangle pageSize;
         private PDPageContentStream content;
         private float cursor;
+        private float horizontalExcess;
+        private PDRectangle clipBounds;
 
         private PageLayout(PDDocument document, PDType0Font font) {
             this.document = document;
@@ -92,6 +160,10 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
                     orientation.getHeight() * POINTS_PER_MILLIMETER);
             this.startPage();
             for (ElementVo element : page.getElements()) {
+                if (element.getPlacement() != null) {
+                    this.layoutBlock(page, element);
+                    continue;
+                }
                 switch (element) {
                     case TextVo text -> this.writeLines(this.wrap(text.getText(), this.contentWidth()));
                     case TableVo table -> this.writeTable(table);
@@ -99,6 +171,86 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
                 }
                 this.cursor -= ELEMENT_GAP;
             }
+        }
+
+        /**
+         * 내용 스트림이 열려 있으면 그리드 경계에 맞춰 그리고, 없으면 같은 계산으로 크기만 구한다.
+         * @param page 원본 페이지
+         * @param element 배치 정보가 있는 출력 요소
+         * @return 블록의 가로 또는 세로 초과 길이 중 최댓값
+         * @throws IOException 출력 요소를 해석하거나 기록할 수 없는 경우
+         */
+        private float layoutBlock(PageVo page, ElementVo element) throws IOException {
+            DocumentBlockBoundsVo bounds = DocumentBlockBoundsVo.of(page, element.getPlacement());
+            this.horizontalExcess = 0;
+            float top = this.content == null ? 0 : this.pageSize.getHeight() - bounds.getTop();
+            this.cursor = top;
+            if (this.content != null) {
+                this.clipBounds = new PDRectangle(bounds.getLeft(), top - bounds.getHeight(),
+                        bounds.getWidth(), bounds.getHeight());
+                this.content.saveGraphicsState();
+                this.content.addRect(bounds.getLeft(), this.clipBounds.getLowerLeftY(),
+                        bounds.getWidth(), bounds.getHeight());
+                this.content.clip();
+            }
+            switch (element) {
+                case TextVo text -> {
+                    for (WrappedLine line : this.wrap(text.getText(), bounds.getWidth())) {
+                        if (this.content != null && this.cursor > this.clipBounds.getLowerLeftY()) {
+                            this.drawLine(line, bounds.getLeft(), this.cursor);
+                        }
+                        this.cursor -= LINE_HEIGHT;
+                    }
+                }
+                case TableVo table -> this.layoutGridTable(table, bounds);
+                case ImageVo image -> this.drawCenteredImage(image, bounds);
+            }
+            if (this.content != null) {
+                this.content.restoreGraphicsState();
+                this.clipBounds = null;
+            }
+            return Math.max(this.horizontalExcess, top - this.cursor - bounds.getHeight());
+        }
+
+        /**
+         * 표의 모든 행을 같은 열 너비로 계산하고 경계의 안쪽만 그린다.
+         * @param table 원본 머리글과 본문 셀
+         * @param bounds 표 블록의 위치와 크기
+         * @throws IOException 셀의 글꼴 측정 또는 출력에 실패한 경우
+         */
+        private void layoutGridTable(TableVo table, DocumentBlockBoundsVo bounds) throws IOException {
+            int columnCount = Math.max(table.getHeader().size(),
+                    table.getRows().stream().mapToInt(List::size).max().orElse(0));
+            if (columnCount == 0) {
+                return;
+            }
+            float columnWidth = bounds.getWidth() / columnCount;
+            float cellPadding = Math.min(GRID_CELL_PADDING, columnWidth / 8);
+            for (int index = table.getHeader().isEmpty() ? 0 : -1; index < table.getRows().size(); index++) {
+                List<String> row = index < 0 ? table.getHeader() : table.getRows().get(index);
+                List<List<WrappedLine>> cellList = this.wrapRow(row, columnWidth - 2 * cellPadding);
+                int lines = Math.max(1, lineCount(cellList));
+                if (this.content != null && this.cursor > this.clipBounds.getLowerLeftY()) {
+                    this.drawRow(cellList, 0, lines, columnCount, columnWidth, cellPadding);
+                } else {
+                    this.cursor -= rowHeight(lines, cellPadding);
+                }
+            }
+        }
+
+        /**
+         * 원본 비율로 이미지를 블록에 맞추고 남는 공간을 양쪽에 균등하게 배분한다.
+         * @param image 원본 이미지
+         * @param bounds 이미지 영역
+         * @throws IOException 원본을 읽거나 그릴 수 없는 경우
+         */
+        private void drawCenteredImage(ImageVo image, DocumentBlockBoundsVo bounds) throws IOException {
+            PDImageXObject picture = this.readImage(image);
+            float scale = Math.min(bounds.getWidth() / picture.getWidth(), bounds.getHeight() / picture.getHeight());
+            float width = picture.getWidth() * scale;
+            float height = picture.getHeight() * scale;
+            this.content.drawImage(picture, bounds.getLeft() + (bounds.getWidth() - width) / 2,
+                    this.cursor - (bounds.getHeight() + height) / 2, width, height);
         }
 
         private void startPage() throws IOException {
@@ -121,8 +273,8 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
             return this.pageSize.getHeight() - 2 * MARGIN;
         }
 
-        private void writeLines(List<String> lineList) throws IOException {
-            for (String line : lineList) {
+        private void writeLines(List<WrappedLine> lineList) throws IOException {
+            for (WrappedLine line : lineList) {
                 if (this.availableHeight() < LINE_HEIGHT) {
                     this.startPage();
                 }
@@ -131,25 +283,75 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
             }
         }
 
-        private void drawLine(String line, float left, float top) throws IOException {
-            if (line.isEmpty()) {
+        private void drawLine(WrappedLine line, float left, float top) throws IOException {
+            if (line.text.isEmpty()) {
                 return;
             }
             this.content.beginText();
             this.content.setFont(this.font, FONT_SIZE);
             this.content.newLineAtOffset(left, top - FONT_SIZE);
-            this.content.showText(line);
+            this.content.showText(line.text);
             this.content.endText();
+            for (MatchResult link : line.linkList) {
+                this.addLink(line, link, left, top);
+            }
         }
 
-        private void writeImage(ImageVo image) throws IOException {
-            PDImageXObject picture;
+        /**
+         * 현재 줄에 보이는 URL 범위에만 PDF URI 주석을 연결한다.
+         * @param line 줄바꿈 후 본문
+         * @param link 원본에 나타난 전체 URL
+         * @param left 줄의 왼쪽 좌표
+         * @param top 줄의 위쪽 좌표
+         * @throws IOException 문자 폭 계산 또는 주석 추가에 실패한 경우
+         */
+        private void addLink(WrappedLine line, MatchResult link, float left, float top) throws IOException {
+            String target = DocumentLinks.getTarget(link.group());
+            if (target == null) {
+                return;
+            }
+            int start = Math.max(0, link.start() - line.offset);
+            int end = Math.min(line.text.length(), link.end() - line.offset);
+            float x = left + this.textWidth(line.text.substring(0, start));
+            float right = left + this.textWidth(line.text.substring(0, end));
+            float bottom = top - LINE_HEIGHT;
+            if (this.clipBounds != null) {
+                right = Math.min(right, this.clipBounds.getUpperRightX());
+                bottom = Math.max(bottom, this.clipBounds.getLowerLeftY());
+            }
+            if (x >= right || bottom >= top) {
+                return;
+            }
+            PDActionURI action = new PDActionURI();
+            action.setURI(target);
+            PDAnnotationLink annotation = new PDAnnotationLink();
+            annotation.setAction(action);
+            annotation.setRectangle(new PDRectangle(x, bottom, right - x, top - bottom));
+            COSArray border = new COSArray();
+            border.add(COSInteger.ZERO);
+            border.add(COSInteger.ZERO);
+            border.add(COSInteger.ZERO);
+            annotation.setBorder(border);
+            this.document.getPage(this.document.getNumberOfPages() - 1).getAnnotations().add(annotation);
+        }
+
+        /**
+         * 문단형과 그리드형 문서의 원본 이미지를 읽는다.
+         * @param image 출력할 원본
+         * @return PDF에서 그릴 이미지 객체
+         * @throws IOException 지원하지 않는 형식이거나 이미지가 손상된 경우
+         */
+        private PDImageXObject readImage(ImageVo image) throws IOException {
             try {
-                picture = PDImageXObject.createFromByteArray(this.document, image.getBytes(), null);
+                return PDImageXObject.createFromByteArray(this.document, image.getBytes(), null);
             } catch (IllegalArgumentException failure) {
                 throw new IOException("PDF cannot decode document image", failure);
             }
-            List<String> captionList = image.getAlt() == null || image.getAlt().isBlank()
+        }
+
+        private void writeImage(ImageVo image) throws IOException {
+            PDImageXObject picture = this.readImage(image);
+            List<WrappedLine> captionList = image.getAlt() == null || image.getAlt().isBlank()
                     ? List.of() : this.wrap(image.getAlt(), this.contentWidth());
             int captionLinesOnImagePage = Math.min(captionList.size(), (int) (this.pageContentHeight() / (2 * LINE_HEIGHT)));
             float captionHeight = captionLinesOnImagePage * LINE_HEIGHT;
@@ -172,7 +374,7 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
             }
             float columnWidth = this.contentWidth() / columnCount;
             float cellPadding = Math.min(CELL_PADDING, columnWidth / 8);
-            List<List<String>> header = this.wrapRow(table.getHeader(), columnWidth - 2 * cellPadding);
+            List<List<WrappedLine>> header = this.wrapRow(table.getHeader(), columnWidth - 2 * cellPadding);
             float headerHeight = header.isEmpty() ? 0 : rowHeight(lineCount(header), cellPadding);
             float bodyCapacity = this.pageContentHeight() - headerHeight;
             if (bodyCapacity < rowHeight(1, cellPadding) || table.getRows().isEmpty()) {
@@ -182,7 +384,7 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
 
             boolean firstRow = true;
             for (List<String> row : table.getRows()) {
-                List<List<String>> wrappedRow = this.wrapRow(row.isEmpty() ? List.of("") : row,
+                List<List<WrappedLine>> wrappedRow = this.wrapRow(row.isEmpty() ? List.of("") : row,
                         columnWidth - 2 * cellPadding);
                 if (firstRow && !header.isEmpty()) {
                     float firstRowHeight = rowHeight(lineCount(wrappedRow), cellPadding);
@@ -198,7 +400,7 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
             }
         }
 
-        private void writeRow(List<List<String>> row, List<List<String>> repeatedHeader,
+        private void writeRow(List<List<WrappedLine>> row, List<List<WrappedLine>> repeatedHeader,
                               int columnCount, float columnWidth, float cellPadding) throws IOException {
             if (row.isEmpty()) {
                 return;
@@ -222,34 +424,49 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
             }
         }
 
-        private void drawRow(List<List<String>> row, int firstLine, int fragmentLines,
+        private void drawRow(List<List<WrappedLine>> row, int firstLine, int fragmentLines,
                              int columnCount, float columnWidth, float cellPadding) throws IOException {
             float height = rowHeight(fragmentLines, cellPadding);
             for (int column = 0; column < columnCount; column++) {
-                float left = MARGIN + column * columnWidth;
+                float left = (this.clipBounds == null ? MARGIN : this.clipBounds.getLowerLeftX()) + column * columnWidth;
                 this.content.addRect(left, this.cursor - height, columnWidth, height);
                 this.content.stroke();
                 if (column < row.size()) {
-                    List<String> cellLineList = row.get(column);
+                    PDRectangle blockBounds = this.clipBounds;
+                    if (blockBounds != null && this.horizontalExcess > 0) {
+                        this.content.saveGraphicsState();
+                        this.content.addRect(left, this.cursor - height, columnWidth, height);
+                        this.content.clip();
+                        this.clipBounds = new PDRectangle(left, blockBounds.getLowerLeftY(),
+                                columnWidth, blockBounds.getHeight());
+                    }
+                    List<WrappedLine> cellLineList = row.get(column);
                     int endLine = Math.min(firstLine + fragmentLines, cellLineList.size());
                     for (int line = firstLine; line < endLine; line++) {
-                        this.drawLine(cellLineList.get(line), left + cellPadding,
-                                this.cursor - cellPadding - (line - firstLine) * LINE_HEIGHT);
+                        float top = this.cursor - cellPadding - (line - firstLine) * LINE_HEIGHT;
+                        if (this.clipBounds != null && top <= this.clipBounds.getLowerLeftY()) {
+                            break;
+                        }
+                        this.drawLine(cellLineList.get(line), left + cellPadding, top);
+                    }
+                    if (blockBounds != this.clipBounds) {
+                        this.content.restoreGraphicsState();
+                        this.clipBounds = blockBounds;
                     }
                 }
             }
             this.cursor -= height;
         }
 
-        private List<List<String>> wrapRow(List<String> row, float width) throws IOException {
-            List<List<String>> cellLineList = new ArrayList<>(row.size());
+        private List<List<WrappedLine>> wrapRow(List<String> row, float width) throws IOException {
+            List<List<WrappedLine>> cellLineList = new ArrayList<>(row.size());
             for (String cell : row) {
                 cellLineList.add(this.wrap(cell, width));
             }
             return cellLineList;
         }
 
-        private static int lineCount(List<List<String>> row) {
+        private static int lineCount(List<List<WrappedLine>> row) {
             return row.stream().mapToInt(List::size).max().orElse(0);
         }
 
@@ -257,11 +474,13 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
             return lineCount * LINE_HEIGHT + 2 * cellPadding;
         }
 
-        private List<String> wrap(String text, float width) throws IOException {
-            List<String> lineList = new ArrayList<>();
+        private List<WrappedLine> wrap(String text, float width) throws IOException {
+            List<WrappedLine> lineList = new ArrayList<>();
             BreakIterator lineBreaks = BreakIterator.getLineInstance(Locale.KOREAN);
             BreakIterator characterBreaks = BreakIterator.getCharacterInstance(Locale.KOREAN);
             for (String paragraph : text.replace("\t", "    ").split("\\R", -1)) {
+                Matcher links = DocumentLinks.HTTP_URL.matcher(paragraph);
+                links.find();
                 lineBreaks.setText(paragraph);
                 characterBreaks.setText(paragraph);
                 int lineStart = 0;
@@ -272,9 +491,12 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
                     if (this.textWidth(paragraph.substring(lineStart, end)) > width) {
                         int split = lastBreak > lineStart ? lastBreak : previous;
                         if (split == lineStart) {
-                            throw new IOException("PDF column is too narrow for a character");
+                            // 한 글자도 들어가지 않는 좁은 셀은 가로 초과량을 기록하고 다음 글자로 진행한다.
+                            this.horizontalExcess = Math.max(this.horizontalExcess,
+                                    this.textWidth(paragraph.substring(lineStart, end)) - width);
+                            split = end;
                         }
-                        lineList.add(paragraph.substring(lineStart, split).stripTrailing());
+                        lineList.add(new WrappedLine(paragraph, lineStart, split, links));
                         lineStart = split;
                         previous = split;
                         end = split;
@@ -285,7 +507,9 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
                     }
                     previous = end;
                 }
-                lineList.add(paragraph.substring(lineStart).stripTrailing());
+                if (lineStart < paragraph.length() || paragraph.isEmpty()) {
+                    lineList.add(new WrappedLine(paragraph, lineStart, paragraph.length(), links));
+                }
             }
             return lineList;
         }

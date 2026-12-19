@@ -2,6 +2,8 @@ package com.moon.catchup.service.export;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
@@ -16,7 +18,10 @@ import com.moon.catchup.domain.export.DocumentExportInputVo.ElementVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.ImageVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.PageVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.TextVo;
+import com.moon.catchup.domain.export.DocumentExportOptionsVo;
+import com.moon.catchup.domain.export.DocumentOverflowVo;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpHeaders;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -65,18 +70,44 @@ public class DocumentExportServiceImpl implements DocumentExportService {
     /** {@inheritDoc} */
     @Override
     public DocumentExportResult createDownload(long documentId, DocumentExportFormat format) {
+        return this.convert(documentId, format, null);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public DocumentExportResult createExport(long documentId, DocumentExportOptionsVo options) {
+        return this.convert(documentId, options.getFormat(), options);
+    }
+
+    /**
+     * 스냅샷 조회와 모든 형식의 PDF 기준 배치 검사를 변환 시간 및 동시 처리 제한 안에서 수행한다.
+     * @param documentId 가이드 식별자
+     * @param format 출력 형식
+     * @param options 선택 설정. 저장본 전체 다운로드에서는 null
+     * @return 완성한 파일과 미리보기 경고
+     * @throws ApiException 변환 시간·동시 처리 한도 또는 블록 크기 초과 시
+     */
+    private DocumentExportResult convert(long documentId, DocumentExportFormat format, DocumentExportOptionsVo options) {
         CompletableFuture<DocumentExportResult> result = new CompletableFuture<>();
         Thread worker = Thread.ofVirtual().unstarted(() -> {
             try {
-                DocumentExportInputVo input = this.inputReader.getInput(documentId);
+                DocumentExportInputVo input = options == null ? this.inputReader.getInput(documentId)
+                        : this.inputReader.getInput(documentId, options);
                 if (result.isCancelled()) return;
                 this.validate(input);
+                List<DocumentOverflowVo> overflowList = this.pdfRenderer.inspect(input);
+                if (!overflowList.isEmpty() && (options == null || !options.isPreview())) {
+                    HttpHeaders headers = new HttpHeaders();
+                    headers.set(DocumentOverflowVo.HEADER, DocumentOverflowVo.toHeader(overflowList));
+                    headers.setCacheControl("no-store");
+                    throw new ApiException(ErrorCode.DOCUMENT_EXPORT_OVERFLOW, Map.of(), headers, null);
+                }
                 DocumentExportRenderer renderer = switch (format) {
                     case PDF -> this.pdfRenderer;
                     case DOCX -> this.docxRenderer;
                     case JPG -> this.jpgRenderer;
                 };
-                DocumentExportResult rendered = DocumentExportResult.render(input, format, renderer);
+                DocumentExportResult rendered = DocumentExportResult.render(input, format, renderer, overflowList);
                 if (!result.complete(rendered)) this.deleteLateResult(documentId, rendered);
             } catch (Throwable failure) {
                 result.completeExceptionally(failure);

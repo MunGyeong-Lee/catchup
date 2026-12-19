@@ -4,10 +4,12 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
 
 import com.moon.catchup.domain.export.DocumentExportFormat;
 import com.moon.catchup.domain.export.DocumentExportInputVo;
+import com.moon.catchup.domain.export.DocumentOverflowVo;
 import com.moon.catchup.service.export.DocumentExportRenderer.Packaging;
 import lombok.Getter;
 
@@ -21,6 +23,8 @@ public final class DocumentExportResult implements AutoCloseable {
     private final DocumentExportFormat format;
     @Getter
     private final String title;
+    @Getter
+    private final List<DocumentOverflowVo> overflowList;
     private final Path outputFile;
     private final Packaging packaging;
     private boolean closed;
@@ -33,8 +37,11 @@ public final class DocumentExportResult implements AutoCloseable {
      * @param title 저장된 문서 제목
      * @param outputFile 요청이 소유하는 결과 파일
      * @param packaging 결과 파일의 포장 방식
+     * @param overflowList 미리보기에서 경계를 초과한 블록
      */
-    private DocumentExportResult(DocumentExportFormat format, String title, Path outputFile, Packaging packaging) {
+    private DocumentExportResult(DocumentExportFormat format, String title, Path outputFile, Packaging packaging,
+                                 List<DocumentOverflowVo> overflowList) {
+        this.overflowList = List.copyOf(overflowList);
         this.format = format;
         this.title = title;
         this.outputFile = outputFile;
@@ -57,6 +64,21 @@ public final class DocumentExportResult implements AutoCloseable {
      */
     public static DocumentExportResult render(DocumentExportInputVo input, DocumentExportFormat format,
                                               DocumentExportRenderer renderer) throws IOException {
+        return render(input, format, renderer, List.of());
+    }
+
+    /**
+     * 배치 검사 결과와 변환한 파일을 함께 반환한다.
+     * @param input 변환할 문서
+     * @param format 출력 형식
+     * @param renderer 파일 변환기
+     * @param overflowList 미리보기의 영역 초과 위치
+     * @return 요청이 소유하는 결과
+     * @throws IOException 파일 생성 또는 변환 실패 시
+     */
+    public static DocumentExportResult render(DocumentExportInputVo input, DocumentExportFormat format,
+                                              DocumentExportRenderer renderer, List<DocumentOverflowVo> overflowList)
+            throws IOException {
         Objects.requireNonNull(input);
         Objects.requireNonNull(format);
         Objects.requireNonNull(renderer);
@@ -67,7 +89,7 @@ public final class DocumentExportResult implements AutoCloseable {
             if (!Files.isRegularFile(outputFile) || Files.size(outputFile) == 0) {
                 throw new IOException("Renderer did not produce a non-empty output file");
             }
-            return new DocumentExportResult(format, input.getTitle(), outputFile, packaging);
+            return new DocumentExportResult(format, input.getTitle(), outputFile, packaging, overflowList);
         } catch (IOException | RuntimeException | Error failure) {
             try {
                 Files.deleteIfExists(outputFile);

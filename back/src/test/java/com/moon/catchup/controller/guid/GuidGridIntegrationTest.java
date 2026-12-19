@@ -344,6 +344,9 @@ public class GuidGridIntegrationTest {
                 HttpResponse.BodyHandlers.ofString());
         JsonNode api = this.jsonMapper.readTree(response.body());
         JsonNode paths = api.path("paths");
+        JsonNode export = paths.path("/api/documents/{documentId}/export").path("post");
+        assertThat(export.path("responses").propertyNames()).contains("200", "400", "404", "422", "500", "503", "504");
+        assertThat(export.at("/responses/422/headers").has("X-Document-Overflow")).isTrue();
         JsonNode download = paths.path("/api/documents/{documentId}/download").path("get");
         assertThat(download.at("/responses").propertyNames()).contains("200", "400", "404", "500", "503", "504");
         assertThat(download.at("/responses/200/content").propertyNames()).containsExactlyInAnyOrder("application/pdf",
@@ -376,7 +379,7 @@ public class GuidGridIntegrationTest {
         byte[] pdf = this.download("PDF", "application/pdf", ".pdf");
         try (PDDocument document = Loader.loadPDF(pdf)) {
             assertThat(document.getNumberOfPages()).isEqualTo(2);
-            assertThat(new PDFTextStripper().getText(document)).containsSubsequence("저장 본문", "항목", "성공", "설명");
+            assertThat(new PDFTextStripper().getText(document)).contains("저장 본문", "항목", "성공").doesNotContain("설명");
             assertThat(document.getPage(0).getResources().getXObjectNames()).isNotEmpty();
         }
         this.json("PUT", "/bodies", """
@@ -419,6 +422,101 @@ public class GuidGridIntegrationTest {
         this.assertDownloadError("invalid/download?format=PDF", 400, "INVALID_REQUEST");
         this.assertDownloadError("0/download?format=PDF", 400, "INVALID_REQUEST");
         this.assertDownloadError("9223372036854775807/download?format=PDF", 404, "GUID_NOT_FOUND");
+    }
+
+    /** 선택한 가로 페이지의 임시 본문은 미리보기와 PDF에서 같고 저장 시각과 원문은 바뀌지 않는다. */
+    @Test
+    public void previewsWithoutPersistingAndKeepsBlankPages() throws Exception {
+        JsonNode original = this.detail();
+        String request = """
+                {"format":"PDF","preview":true,"pages":[2],"filename":"최종본",
+                 "bodies":[{"page_number":2,"block_id":3,"content":"미저장 본문"}]}
+                """;
+        for (String body : List.of(request, request.replace("true", "false"))) {
+            HttpResponse<byte[]> result = this.export(body, 200);
+            assertThat(ContentDisposition.parse(result.headers().firstValue("Content-Disposition").orElseThrow())
+                    .getFilename()).isEqualTo("최종본.pdf");
+            try (PDDocument document = Loader.loadPDF(result.body())) {
+                assertThat(document.getNumberOfPages()).isOne();
+                assertThat(document.getPage(0).getMediaBox().getWidth()).isGreaterThan(800);
+                assertThat(new PDFTextStripper().getText(document).trim()).isEqualTo("미저장 본문");
+            }
+        }
+        assertThat(this.detail()).isEqualTo(original);
+        byte[] blank = this.export("""
+                {"format":"JPG","dpi":300,"pages":[1]}
+                """, 200).body();
+        assertThat(ImageIO.read(new ByteArrayInputStream(blank)).getWidth()).isEqualTo(2480);
+    }
+
+    /** 초과 안내에는 페이지를 선택하기 전의 위치를 사용하고 잘린 파일은 다운로드할 수 없다. */
+    @Test
+    public void blocksAllDownloadsUntilTextFitsAgain() throws Exception {
+        String content = "너비를 넘는 긴 내용 ".repeat(75);
+        this.json("PUT", "/bodies", """
+                {"page_number":2,"block_id":3,"content":"%s"}
+                """.formatted(content), 200);
+        JsonNode original = this.detail();
+        HttpResponse<byte[]> preview = this.export("""
+                {"format":"PDF","preview":true,"pages":[2]}
+                """, 200);
+        String overflow = preview.headers().firstValue("X-Document-Overflow").orElseThrow();
+        JsonNode item = this.jsonMapper.readTree(overflow).get(0);
+        assertThat(item.path("page").asInt()).isEqualTo(2);
+        assertThat(item.path("block").asInt()).isEqualTo(3);
+        assertThat(item.path("excess").asDouble()).isPositive();
+        for (String format : List.of("PDF", "JPG", "DOCX")) {
+            this.assertDownloadError(this.guidId + "/download?format=" + format, 422, "DOCUMENT_EXPORT_OVERFLOW");
+            HttpResponse<byte[]> failure = this.export("{\"format\":\"" + format + "\"}", 422);
+            assertThat(failure.headers().firstValue("X-Document-Overflow")).contains(overflow);
+            assertThat(failure.headers().firstValue("Content-Disposition")).isEmpty();
+        }
+        this.export("{\"format\":\"PDF\",\"pages\":[1]}", 200);
+        assertThat(this.detail()).isEqualTo(original);
+        this.json("PUT", "/bodies", """
+                {"page_number":2,"block_id":3,"content":"짧은 본문"}
+                """, 200);
+        this.download("PDF", "application/pdf", ".pdf");
+    }
+
+    /** 표가 블록을 넘을 때 저장은 허용하고 원문을 보존한다. */
+    @Test
+    public void reportsOverflowingTableWithoutChangingCells() throws Exception {
+        this.json("PUT", "/tables", this.target(1, 1, this.version())
+                + ",\"header\":[\"항목\"],\"rows\":[[\"첫째\"],[\"둘째\"],[\"셋째\"],[\"넷째\"]]}", 200);
+        JsonNode original = this.detail();
+        HttpResponse<byte[]> failure = this.export("{\"format\":\"DOCX\"}", 422);
+        JsonNode item = this.jsonMapper.readTree(failure.headers().firstValue("X-Document-Overflow").orElseThrow()).get(0);
+        assertThat(item.path("block").asInt()).isOne();
+        assertThat(this.detail()).isEqualTo(original);
+    }
+
+    /** 원본에 없는 페이지, 중복 대상, 잘못된 출력 옵션과 다른 문서 유형의 본문 키를 거절한다. */
+    @Test
+    public void rejectsInvalidExportOptions() throws Exception {
+        for (String fields : List.of("\"pages\":[0]", "\"pages\":[3]", "\"pages\":[2,2]", "\"pages\":[]",
+                "\"dpi\":72", "\"filename\":\" \"", "\"bodies\":[null]",
+                "\"bodies\":[{\"page_number\":1,\"block_id\":2,\"content\":\"본문\"}]",
+                "\"bodies\":[{\"page_number\":1,\"paragraph_id\":3,\"content\":\"본문\"}]",
+                "\"bodies\":[{\"page_number\":1,\"block_id\":3,\"content\":\"a\"},"
+                        + "{\"page_number\":1,\"block_id\":3,\"content\":\"b\"}]")) {
+            this.export("{\"format\":\"PDF\"," + fields + "}", 400);
+        }
+        this.export("{\"format\":\"DOCX\",\"preview\":true}", 400);
+    }
+
+    /**
+     * 미리보기 및 다운로드 API에 요청하고 바이너리 응답을 그대로 반환한다.
+     * @param body 출력 요청 JSON
+     * @param expected 예상 HTTP 상태
+     * @return 서버 응답
+     * @throws Exception HTTP 요청 실패 시
+     */
+    private HttpResponse<byte[]> export(String body, int expected) throws Exception {
+        HttpResponse<byte[]> result = this.client.send(this.request("POST", "/export", body),
+                HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(result.statusCode()).as(body).isEqualTo(expected);
+        return result;
     }
 
     private byte[] download(String format, String contentType, String extension) throws Exception {

@@ -13,6 +13,7 @@ import com.moon.catchup.domain.export.DocumentExportInputVo.ImageVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.PageVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.TableVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.TextVo;
+import com.moon.catchup.domain.export.DocumentExportOptionsVo;
 import com.moon.catchup.domain.guid.GridGuidContentVo;
 import com.moon.catchup.domain.guid.GuidBodyVo;
 import com.moon.catchup.domain.guid.GuidEntity;
@@ -34,7 +35,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 저장된 가이드 한 버전에서 렌더러의 입력을 구성한다.
  *
  * <p>문서 제목은 메타데이터로만 전달한다. 블록 제목과 자기소개서 질문은 본문에 추가하지 않는다.
- * 저장하지 않은 본문·표·이미지는 생략하고 저장한 빈 문자열, 공백, 줄바꿈과 빈 페이지는 유지한다.
+ * 임시 본문은 해당 출력에만 적용한다. 미등록 표·이미지는 생략하고 빈 문자열, 공백, 줄바꿈과 빈 페이지를 유지한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -57,37 +58,70 @@ public class DocumentExportInputReader {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public DocumentExportInputVo getInput(long guidId) {
+        return this.getInput(guidId, null);
+    }
+
+    /**
+     * 저장된 스냅샷의 텍스트 대상만 한시적으로 대체하고 요청한 원본 페이지를 순서대로 읽는다.
+     * @param guidId 가이드 식별자
+     * @param options 출력 옵션. null이면 저장된 전체 문서
+     * @return 영속 상태와 분리된 출력 입력
+     * @throws ApiException 대상 유형·위치가 다르거나 같은 위치가 중복된 경우
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public DocumentExportInputVo getInput(long guidId, DocumentExportOptionsVo options) {
         GuidEntity guid = this.guidRepository.findForShareByGuidId(guidId)
                 .orElseThrow(() -> new ApiException(ErrorCode.GUID_NOT_FOUND));
         Map<Target, String> bodyByTarget = new HashMap<>();
         for (GuidBodyVo body : GuidBodyVo.restoreList(guid.getContent())) {
             bodyByTarget.put(new Target(body.getPageNumber(), body.getTargetId()), body.getText());
         }
-        List<PageVo> pageList = guid.getGuidType() == GuidType.COVER_LETTER
-                ? this.getParagraphPages(guid, bodyByTarget) : this.getGridPages(guid, bodyByTarget);
-        return DocumentExportInputVo.of(guid.getTitle(), pageList);
+        boolean paragraph = guid.getGuidType() == GuidType.COVER_LETTER;
+        Map<Target, String> overrides = new HashMap<>();
+        if (options != null) {
+            for (GuidBodyVo body : options.getBodyList()) {
+                Target target = new Target(body.getPageNumber(), body.getTargetId());
+                if (paragraph != options.isParagraph() || overrides.put(target, body.getText()) != null) {
+                    throw new ApiException(ErrorCode.INVALID_REQUEST);
+                }
+            }
+        }
+        List<PageVo> pageList = paragraph
+                ? this.getParagraphPages(guid, bodyByTarget, overrides)
+                : this.getGridPages(guid, bodyByTarget, overrides);
+        if (!overrides.isEmpty()) throw new ApiException(ErrorCode.INVALID_REQUEST);
+        if (options == null) return DocumentExportInputVo.of(guid.getTitle(), pageList);
+        if (!options.getPages().isEmpty()) {
+            pageList = pageList.stream().filter(page -> options.getPages().contains(page.getPageNumber())).toList();
+            if (pageList.size() != options.getPages().size()) throw new ApiException(ErrorCode.INVALID_REQUEST);
+        }
+        String title = options.getFilename() == null ? guid.getTitle() : options.getFilename();
+        return DocumentExportInputVo.of(title, pageList, options.getDpi());
     }
 
     /**
      * 자기소개서의 저장된 문단을 방향과 격자 지정 없이 배치한다.
      *
      * @param guid 잠근 자기소개서
+     * @param overrides 대상을 확인할 때마다 소비하는 임시 본문
      * @param bodyByTarget 페이지와 문단별 저장 본문
      * @return 복사본 순서의 페이지 목록
      */
-    private List<PageVo> getParagraphPages(GuidEntity guid, Map<Target, String> bodyByTarget) {
+    private List<PageVo> getParagraphPages(GuidEntity guid, Map<Target, String> bodyByTarget,
+                                          Map<Target, String> overrides) {
         ParagraphTemplateStructureVo structure = ParagraphTemplateStructureVo.from(
                 (Map<?, ?>) guid.getContent().get("templateStructure"));
         List<PageVo> pageList = new ArrayList<>();
         for (ParagraphTemplatePageVo page : structure.getPages()) {
             List<ElementVo> elementList = new ArrayList<>();
             for (int paragraphId : page.getParagraphIds()) {
-                String text = bodyByTarget.get(new Target(pageList.size() + 1, paragraphId));
+                Target target = new Target(pageList.size() + 1, paragraphId);
+                String text = overrides.containsKey(target) ? overrides.remove(target) : bodyByTarget.get(target);
                 if (text != null) {
                     elementList.add(TextVo.of(text, null));
                 }
             }
-            pageList.add(PageVo.of(null, elementList));
+            pageList.add(PageVo.of(null, elementList, pageList.size() + 1, 0));
         }
         return pageList;
     }
@@ -96,11 +130,13 @@ public class DocumentExportInputReader {
      * 그리드 각 블록에 같은 페이지의 저장 자료를 연결하고 등록된 PNG 사본을 읽는다.
      *
      * @param guid 잠근 그리드 가이드
+     * @param overrides 대상을 확인할 때마다 소비하는 임시 본문
      * @param bodyByTarget 페이지와 블록별 저장 본문
      * @return 방향과 블록 배치를 보존한 페이지 목록
      * @throws ApiException 참조한 PNG를 읽을 수 없는 경우
      */
-    private List<PageVo> getGridPages(GuidEntity guid, Map<Target, String> bodyByTarget) {
+    private List<PageVo> getGridPages(GuidEntity guid, Map<Target, String> bodyByTarget,
+                                          Map<Target, String> overrides) {
         GridGuidContentVo grid = GridGuidContentVo.from(guid.getContent());
         Map<Target, GuidTableVo> tableByTarget = new HashMap<>();
         for (GuidTableVo table : grid.getTables()) {
@@ -113,19 +149,25 @@ public class DocumentExportInputReader {
         List<PageVo> pageList = new ArrayList<>();
         for (GridTemplatePageVo page : grid.getTemplateStructure().getPages()) {
             List<ElementVo> elementList = new ArrayList<>();
+            // 빈 블록도 편집기에서 차지한 행을 유지한다.
+            int gridRowCount = 16;
             for (GridTemplateBlockVo block : page.getBlocks()) {
                 Target target = new Target(pageList.size() + 1, block.getId());
+                gridRowCount = Math.max(gridRowCount, block.getPlacement().getRow() - 1
+                        + block.getPlacement().getRowSpan());
                 switch (block.getType()) {
                     case TEXT -> {
-                        String text = bodyByTarget.get(target);
+                        String text = overrides.containsKey(target)
+                                ? overrides.remove(target) : bodyByTarget.get(target);
                         if (text != null) {
-                            elementList.add(TextVo.of(text, block.getPlacement()));
+                            elementList.add(TextVo.of(text, block.getPlacement(), block.getId()));
                         }
                     }
                     case TABLE -> {
                         GuidTableVo table = tableByTarget.get(target);
                         if (table != null) {
-                            elementList.add(TableVo.of(table.getHeader(), table.getRows(), block.getPlacement()));
+                            elementList.add(TableVo.of(table.getHeader(), table.getRows(),
+                                    block.getPlacement(), block.getId()));
                         }
                     }
                     case IMAGE_PLACEHOLDER -> {
@@ -133,12 +175,12 @@ public class DocumentExportInputReader {
                         if (image != null) {
                             byte[] png = this.guidImageStorage.read(guid.getGuidId(), image);
                             elementList.add(ImageVo.of(png, image.getAlt(), image.getWidth(), image.getHeight(),
-                                    block.getPlacement()));
+                                    block.getPlacement(), block.getId()));
                         }
                     }
                 }
             }
-            pageList.add(PageVo.of(page.getOrientation(), elementList));
+            pageList.add(PageVo.of(page.getOrientation(), elementList, pageList.size() + 1, gridRowCount));
         }
         return pageList;
     }
