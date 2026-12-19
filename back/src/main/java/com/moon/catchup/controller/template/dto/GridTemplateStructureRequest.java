@@ -31,7 +31,10 @@ public final class GridTemplateStructureRequest {
         @JsonProperty
         @Schema(description = "생략하면 그리드 배치. margins(기본 각 15mm), background, commonStyle과 "
                 + "blocks[블록 ID]의 여백 안쪽 x, y, width, height(mm), zIndex, style, mode, content, groupId를 지정합니다. "
-                + "자유 배치는 겹칠 수 있으며 기존 placement는 호환을 위해 유지합니다.")
+                + "자유 배치는 겹칠 수 있으며 기존 placement는 호환을 위해 유지합니다. "
+                + "TEXT의 runs는 연결 시 text와 일치해야 하며 글자 크기 6~72pt, 줄 간격 100~300%를 지원합니다. "
+                + "DIVIDER 두께는 0.5~10pt입니다. 이미지 블록의 photo는 PNG/JPEG 원본 src와 "
+                + "맞춤, 정렬, 회전, 반전, 확대, 이동 및 투명도 정보를 저장합니다.")
         private Map<String, Object> design;
 
         /** 이 페이지에 배치할 블록 목록 */

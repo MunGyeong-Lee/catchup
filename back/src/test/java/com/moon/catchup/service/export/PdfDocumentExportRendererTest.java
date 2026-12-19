@@ -73,7 +73,7 @@ public class PdfDocumentExportRendererTest {
                 assertThat(resources.getFontNames()).isNotEmpty();
                 for (COSName fontName : resources.getFontNames()) {
                     assertThat(resources.getFont(fontName).isEmbedded()).isTrue();
-                    assertThat(resources.getFont(fontName).getName()).contains("NanumGothic");
+                    assertThat(resources.getFont(fontName).getName()).contains("NotoSansKR");
                 }
                 assertThat(pdf.getPage(pageIndex).getMediaBox().getWidth()).isCloseTo(595.28f, within(0.02f));
             }

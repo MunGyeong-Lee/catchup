@@ -8,6 +8,7 @@ import java.text.BreakIterator;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 
@@ -21,6 +22,7 @@ import com.moon.catchup.domain.export.DocumentExportInputVo.ImageVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.PageVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.TableVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.TextVo;
+import com.moon.catchup.domain.export.DocumentParagraphVo.RunVo;
 import com.moon.catchup.domain.export.DocumentTextStyleVo;
 import com.moon.catchup.domain.template.TemplatePageOrientation;
 import org.apache.pdfbox.cos.COSArray;
@@ -35,6 +37,7 @@ import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.apache.pdfbox.pdmodel.graphics.state.RenderingMode;
 import org.apache.pdfbox.pdmodel.interactive.action.PDActionURI;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink;
+import org.apache.pdfbox.util.Matrix;
 import org.springframework.stereotype.Component;
 
 /**
@@ -142,7 +145,7 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
     }
 
     /** 한 변환의 현재 PDF 페이지와 요소별 세로 배치를 관리한다. */
-    private static final class PageLayout implements AutoCloseable {
+    private static final class PageLayout implements AutoCloseable, RichTextLayout.Painter {
         private final PDDocument document;
         private final PDType0Font font;
         private PDRectangle pageSize;
@@ -207,7 +210,7 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
          * @throws IOException 출력 요소를 해석하거나 기록할 수 없는 경우
          */
         private float layoutBlock(PageVo page, ElementVo element, DocumentBlockBoundsVo frame) throws IOException {
-            if (element instanceof TextVo text && text.getText().isEmpty()) {
+            if (element instanceof TextVo text && text.getText().isEmpty() && RichTextLayout.content(page, text).isEmpty()) {
                 return 0;
             }
             DocumentTextStyleVo textStyle = DocumentTextStyleVo.of(page, element);
@@ -240,6 +243,11 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
             }
             switch (element) {
                 case TextVo text -> {
+                    if (!RichTextLayout.content(page, text).isEmpty()) {
+                        this.horizontalExcess = RichTextLayout.layout(this.font, page, text, bounds,
+                                this.content == null ? null : this);
+                        break;
+                    }
                     for (WrappedLine line : this.wrap(text.getText(), bounds.getWidth())) {
                         if (this.content != null && this.cursor > this.clipBounds.getLowerLeftY()) {
                             this.drawLine(line, bounds.getLeft(), this.cursor);
@@ -360,6 +368,19 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
             float x = left + this.textWidth(line.text.substring(0, start));
             float right = left + this.textWidth(line.text.substring(0, end));
             float bottom = top - this.lineHeight;
+            this.addLink(target, x, top, right, bottom);
+        }
+
+        /**
+         * 가시 범위 안에 링크 영역만 남기고 PDF 페이지에 등록한다.
+         * @param target 검증된 URL
+         * @param x 왼쪽
+         * @param top 위쪽
+         * @param right 오른쪽
+         * @param bottom 아래쪽
+         * @throws IOException 주석 저장에 실패한 경우
+         */
+        private void addLink(String target, float x, float top, float right, float bottom) throws IOException {
             if (this.clipBounds != null) {
                 right = Math.min(right, this.clipBounds.getUpperRightX());
                 bottom = Math.max(bottom, this.clipBounds.getLowerLeftY());
@@ -378,6 +399,116 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
             border.add(COSInteger.ZERO);
             annotation.setBorder(border);
             this.document.getPage(this.document.getNumberOfPages() - 1).getAnnotations().add(annotation);
+        }
+
+        /** {@inheritDoc} */
+        @Override
+        public void fragment(RunVo run, String text, float left, float top, float width, float height,
+                             float spacing) throws IOException {
+            if (top >= this.clipBounds.getHeight()) {
+                return;
+            }
+            float x = this.clipBounds.getLowerLeftX() + left;
+            float y = this.clipBounds.getUpperRightY() - top;
+            float baseline = y - height * 0.8f;
+            float size = run.getSize();
+            this.content.saveGraphicsState();
+            if (run.getHighlight() != null) {
+                this.content.setNonStrokingColor(Color.decode("#" + run.getHighlight()));
+                this.content.addRect(x, y - height, width, height);
+                this.content.fill();
+            }
+            Color color = Color.decode("#" + run.getColor());
+            this.content.setNonStrokingColor(color);
+            this.content.setStrokingColor(color);
+            this.content.setLineWidth(size / 35);
+            this.content.beginText();
+            this.content.setRenderingMode(run.isBold() ? RenderingMode.FILL_STROKE : RenderingMode.FILL);
+            this.content.setCharacterSpacing(spacing);
+            this.content.setFont(this.font, size);
+            this.content.setTextMatrix(new Matrix(1, 0, run.isItalic() ? 0.2f : 0, 1, x, baseline));
+            this.content.showText(text);
+            this.content.endText();
+            this.content.setLineWidth(Math.max(0.5f, size / 18));
+            if (run.isUnderline()) {
+                this.stroke(x, baseline - size * 0.1f, width);
+            }
+            if (run.isStrike()) {
+                this.stroke(x, baseline + size * 0.3f, width);
+            }
+            this.content.restoreGraphicsState();
+            String target = run.getHref() == null ? null : DocumentLinks.getTarget(run.getHref());
+            if (target != null) {
+                this.addLink(target, x, y, x + width, y - height);
+            }
+        }
+
+        /**
+         * 설정된 선 모양으로 수평선을 그린다.
+         * @param x 시작점
+         * @param y 기준선
+         * @param width 선 길이
+         * @throws IOException PDF 기록에 실패한 경우
+         */
+        private void stroke(float x, float y, float width) throws IOException {
+            this.content.moveTo(x, y);
+            this.content.lineTo(x + width, y);
+            this.content.stroke();
+        }
+
+        /** {@inheritDoc} */
+        @Override
+        public void divider(Map<?, ?> item, float top, float width, float thickness) throws IOException {
+            if (top >= this.clipBounds.getHeight()) {
+                return;
+            }
+            float x = this.clipBounds.getLowerLeftX();
+            float y = this.clipBounds.getUpperRightY() - top;
+            String style = item.get("style") instanceof String value ? value : "SOLID";
+            this.content.saveGraphicsState();
+            this.content.setStrokingColor(item.get("color") instanceof String color && color.startsWith("#")
+                    ? Color.decode(color) : Color.BLACK);
+            if ("DASHED".equals(style)) {
+                this.content.setLineDashPattern(new float[]{4 * thickness, 2 * thickness}, 0);
+            } else if ("DOTTED".equals(style)) {
+                this.content.setLineDashPattern(new float[]{thickness, thickness}, 0);
+            }
+            if ("DOUBLE".equals(style)) {
+                this.content.setLineWidth(thickness / 3);
+                this.stroke(x, y - thickness / 6, width);
+                this.stroke(x, y - 5 * thickness / 6, width);
+            } else {
+                this.content.setLineWidth(thickness);
+                this.stroke(x, y - thickness / 2, width);
+            }
+            this.content.restoreGraphicsState();
+        }
+
+        /** {@inheritDoc} */
+        @Override
+        public void card(String color, float top, float width, float height, float radius) throws IOException {
+            if (top >= this.clipBounds.getHeight() || !color.matches("#[0-9a-fA-F]{6}")) {
+                return;
+            }
+            float x = this.clipBounds.getLowerLeftX();
+            float y = this.clipBounds.getUpperRightY() - top - height;
+            float right = x + width;
+            float upper = y + height;
+            float r = Math.min(radius, Math.min(width, height) / 2);
+            float offset = r * 0.55228475f;
+            this.content.saveGraphicsState();
+            this.content.setNonStrokingColor(Color.decode(color));
+            this.content.moveTo(x + r, y);
+            this.content.lineTo(right - r, y);
+            this.content.curveTo(right - r + offset, y, right, y + r - offset, right, y + r);
+            this.content.lineTo(right, upper - r);
+            this.content.curveTo(right, upper - r + offset, right - r + offset, upper, right - r, upper);
+            this.content.lineTo(x + r, upper);
+            this.content.curveTo(x + r - offset, upper, x, upper - r + offset, x, upper - r);
+            this.content.lineTo(x, y + r);
+            this.content.curveTo(x, y + r - offset, x + r - offset, y, x + r, y);
+            this.content.fill();
+            this.content.restoreGraphicsState();
         }
 
         /**

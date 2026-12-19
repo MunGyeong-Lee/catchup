@@ -71,7 +71,7 @@ public final class DocumentBlockBoundsVo {
      * @param element 페이지 안의 요소
      * @return 해당 블록 설정
      */
-    private static Map<?, ?> block(PageVo page, ElementVo element) {
+    public static Map<?, ?> block(PageVo page, ElementVo element) {
         return fields(fields(page.getDesign(), "blocks"), Integer.toString(element.getBlockId()));
     }
 
@@ -150,6 +150,26 @@ public final class DocumentBlockBoundsVo {
         }
         Map<?, ?> style = fields(block, "style");
         float padding = element instanceof TextVo ? 2 : 0;
+        return this.insetBounds(style, padding);
+    }
+
+    /**
+     * 이미지 변환과 출력에 동일한 테두리 및 여백을 적용한다.
+     * @param block 검증된 이미지 블록 디자인
+     * @return 포인트 단위의 이미지 작성 영역
+     */
+    public static DocumentBlockBoundsVo imageArea(Map<?, ?> block) {
+        return new DocumentBlockBoundsVo(0, 0, number(block, "width", 0) * POINTS_PER_MILLIMETER,
+                number(block, "height", 0) * POINTS_PER_MILLIMETER).insetBounds(fields(block, "style"), 0);
+    }
+
+    /**
+     * 블록 안쪽에서 실제로 사용할 수 있는 영역을 구한다.
+     * @param style 블록의 테두리와 내부 여백
+     * @param padding 지정하지 않은 방향의 기본 여백
+     * @return 테두리와 여백을 제외한 좌표
+     */
+    private DocumentBlockBoundsVo insetBounds(Map<?, ?> style, float padding) {
         float start = inset(style, "left", padding);
         float before = inset(style, "top", padding);
         return new DocumentBlockBoundsVo(this.left + start, this.top + before,

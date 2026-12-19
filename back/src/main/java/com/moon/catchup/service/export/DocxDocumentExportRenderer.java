@@ -11,6 +11,8 @@ import com.moon.catchup.domain.export.DocumentExportInputVo.TableVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.TextVo;
 import com.moon.catchup.domain.export.DocumentTextStyleVo;
 import com.moon.catchup.domain.template.TemplatePageOrientation;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.font.PDType0Font;
 import org.apache.poi.common.usermodel.PictureType;
 import org.apache.poi.openxml4j.exceptions.InvalidFormatException;
 import org.apache.poi.util.Units;
@@ -44,6 +46,7 @@ import javax.imageio.ImageIO;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.math.BigInteger;
 import java.nio.file.Files;
@@ -79,7 +82,9 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
             throw new IllegalArgumentException("DOCX renderer requires DOCX format");
         }
 
-        try (XWPFDocument document = new XWPFDocument()) {
+        try (XWPFDocument document = new XWPFDocument(); PDDocument metrics = new PDDocument();
+             InputStream fontStream = DocumentRenderingSettings.openKoreanFont()) {
+            PDType0Font font = PDType0Font.load(metrics, fontStream, true);
             document.getProperties().getCoreProperties().setTitle(input.getTitle());
             List<PageVo> pageList = input.getPages();
             for (int pageIndex = 0; pageIndex < pageList.size(); pageIndex++) {
@@ -98,6 +103,10 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
                     DocumentTextStyleVo style = DocumentTextStyleVo.of(page, element);
                     switch (element) {
                         case TextVo text -> {
+                            if (bounds != null && !RichTextLayout.content(page, text).isEmpty()) {
+                                RichTextLayout.layout(font, page, text, bounds, new DocxRichTextWriter(document, bounds));
+                                break;
+                            }
                             XWPFParagraph paragraph = document.createParagraph();
                             if (bounds != null) {
                                 positionParagraph(paragraph, bounds.getLeft(), bounds.getTop(),
@@ -211,7 +220,7 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
      * @param width 프레임 너비(포인트)
      * @param height 프레임 높이(포인트)
      */
-    private static void positionParagraph(XWPFParagraph paragraph, float left, float top, float width, float height) {
+    public static void positionParagraph(XWPFParagraph paragraph, float left, float top, float width, float height) {
         CTFramePr frame = paragraph.getCTP().addNewPPr().addNewFramePr();
         frame.setHAnchor(STHAnchor.PAGE);
         frame.setVAnchor(STVAnchor.PAGE);

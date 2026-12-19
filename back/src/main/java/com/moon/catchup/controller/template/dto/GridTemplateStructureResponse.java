@@ -51,7 +51,7 @@ public final class GridTemplateStructureResponse {
 
         /** 페이지 여백과 배경, 공통 서식 및 블록 식별자별 자유 배치 */
         @JsonInclude(JsonInclude.Include.NON_EMPTY)
-        @Schema(description = "저장된 디자인 구조. 기존 그리드 페이지는 생략합니다.")
+        @Schema(description = "문단 및 구간 서식, 카드, 구분선, 사진 원본과 변환을 포함한 디자인. 기존 그리드 페이지는 생략합니다.")
         private final Map<String, Object> design;
 
         /** 페이지에 배치한 블록 목록 */

@@ -77,6 +77,28 @@ public class GridPageDesignTest {
         }
     }
 
+    /** 부분 서식과 문단의 일치 및 허용 범위를 확인한다. */
+    @Test
+    public void checksRichTextAndDividerRanges() {
+        Map<String, Object> paragraph = Map.of("id", "p", "type", "TEXT", "text", "가나다", "runs",
+                List.of(Map.of("text", "가", "bold", true, "fontSize", 72), Map.of("text", "나다", "letterSpacing", -1)),
+                "align", "JUSTIFY", "lineHeight", 300, "list", "BULLET");
+        Map<String, Object> divider = Map.of("id", "d", "type", "DIVIDER", "style", "DOUBLE", "width", 0.5);
+        Map<String, Object> design = Map.of("blocks", Map.of("1", block(List.of(paragraph, divider))));
+        assertThat(sample().withDesign(design).getDesign()).isEqualTo(design);
+        List<Map<String, Object>> changeList = List.of(Map.of("text", "다른 글"), Map.of("lineHeight", 99),
+                Map.of("align", "START"), Map.of("indent", -2), Map.of("list", "HTML"),
+                Map.of("runs", List.of(Map.of("text", "가나다", "highlight", "url(test)"))),
+                Map.of("runs", List.of(Map.of("text", "가나다", "fontSize", 73))),
+                Map.of("type", "DIVIDER", "width", 11));
+        for (Map<String, Object> change : changeList) {
+            Map<String, Object> invalid = new HashMap<>(paragraph);
+            invalid.putAll(change);
+            assertThatThrownBy(() -> sample().withDesign(Map.of("blocks", Map.of("1", block(List.of(invalid))))))
+                    .isInstanceOf(ApiException.class);
+        }
+    }
+
     /** 텍스트 블록이 있는 세로 페이지를 만든다. */
     private static GridTemplatePageVo sample() {
         return GridTemplatePageVo.of(TemplatePageOrientation.PORTRAIT, List.of(GridTemplateBlockVo.of(1,

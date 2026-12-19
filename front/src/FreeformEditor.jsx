@@ -1,4 +1,7 @@
-import { useRef, useState } from 'react'
+import { lazy, Suspense, useRef, useState } from 'react'
+import { ImageContent, ImageEditor } from './ImageEditor.jsx'
+import { RichContent } from './RichContent.jsx'
+import { plainText } from './richText.js'
 import { FreeformPage } from './FreeformPage.jsx'
 import { Background, BlockStyleSettings, CommonStyleSettings, Insets, NumberField } from './FreeformSettings.jsx'
 import {
@@ -6,6 +9,8 @@ import {
   pasteBlocks, patchDesign, removeBlocks, reorderLayers, resizePage, selectedBounds, transformBlocks, updateBlocks,
 } from './freeformLayout.js'
 import './FreeformEditor.css'
+
+const RichTextEditor = lazy(() => import('./RichTextEditor.jsx').then(module => ({ default: module.RichTextEditor })))
 
 const handles = { nw: '왼쪽 위', n: '위', ne: '오른쪽 위', e: '오른쪽', se: '오른쪽 아래', s: '아래', sw: '왼쪽 아래', w: '왼쪽' }
 const typeNames = { TEXT: '텍스트', IMAGE_PLACEHOLDER: '이미지', TABLE: '표' }
@@ -66,10 +71,11 @@ function point(event, layout) {
 }
 
 export default function FreeformEditor({ page, updatePage, applyToAll, createId, clipboard = [], onCopy,
-  fixedBlocks = false, onSelect, onDoubleClick, renderContent }) {
+  fixedBlocks = false, onSelect, getBody, getImage, renderTable }) {
   const surface = useRef(null)
   const drag = useRef(null)
   const [draft, setDraft] = useState(null)
+  const [editing, setEditing] = useState(null)
   const [selection, setSelection] = useState([])
   const [grid, setGrid] = useState(false)
   const ids = selection.filter(id => page.design.blocks[id])
@@ -85,6 +91,47 @@ export default function FreeformEditor({ page, updatePage, applyToAll, createId,
   function select(next) {
     setSelection(next)
     onSelect?.(next[0] ?? null)
+  }
+
+  function beginEditing(block, event) {
+    if (!block || block.type === 'TABLE' || editing || surface.current?.closest('fieldset:disabled')) return
+    const content = page.design.blocks[block.id].content ?? []
+    const text = getBody?.(block.id)
+    select([block.id])
+    setEditing({
+      id: block.id,
+      point: event && { x: event.clientX, y: event.clientY },
+      content: text == null || plainText(content) === text ? content : [{ id: crypto.randomUUID(), type: 'TEXT', text }],
+    })
+  }
+
+  function renderBlock(block, item) {
+    if (block.type === 'TABLE') return renderTable?.(block)
+    const close = () => setEditing(null)
+    if (block.type === 'IMAGE_PLACEHOLDER') {
+      const sourceUrl = getImage?.(block.id)
+      if (editing?.id !== block.id) return <ImageContent design={item} sourceUrl={sourceUrl} />
+      const padding = item.style?.padding ?? {}
+      const borders = item.style?.borders ?? {}
+      const inset = side => (padding[side] ?? 0) + (borders[side]?.width ?? 0) * 25.4 / 72
+      const width = Math.max(0.01, item.width - inset('left') - inset('right'))
+      const height = Math.max(0.01, item.height - inset('top') - inset('bottom'))
+      return <ImageEditor design={item} sourceUrl={sourceUrl} aspectRatio={width / height} onClose={close}
+        onChange={photo => updatePage(updateBlocks(page, [block.id], { photo }))} />
+    }
+    if (editing?.id === block.id) {
+      return (
+        <Suspense fallback={<span>편집기 준비 중…</span>}>
+          <RichTextEditor content={editing.content} initialPoint={editing.point} onClose={close}
+            style={item.style} commonStyle={page.design.commonStyle}
+            onChange={content => updatePage(updateBlocks(page, [block.id], { content }), block.id)} />
+        </Suspense>
+      )
+    }
+    const text = getBody?.(block.id)
+    if (text != null && text !== plainText(item.content ?? [])) return text
+    return item.content?.length ? <RichContent content={item.content} commonStyle={page.design.commonStyle}
+      style={item.style} /> : text
   }
 
   function chooseBlock(id, event) {
@@ -123,6 +170,7 @@ export default function FreeformEditor({ page, updatePage, applyToAll, createId,
   }
 
   function start(event) {
+    if (editing || event.target.closest('[data-image-editor]')) return
     if (!event.isPrimary || event.button !== 0 || event.target.closest('fieldset:disabled, [contenteditable=true], input, textarea')) return
     const handle = event.target.closest('[data-handle]')?.dataset.handle
     const id = Number(event.target.closest('[data-block-id]')?.dataset.blockId)
@@ -163,7 +211,7 @@ export default function FreeformEditor({ page, updatePage, applyToAll, createId,
   }
 
   function keyDown(event) {
-    if (event.target.closest('input,select,textarea,[contenteditable=true]')) return
+    if (editing || event.target.closest('input,select,textarea,[contenteditable=true]')) return
     const shortcut = event.ctrlKey || event.metaKey
     if (event.key === 'Backspace') { event.preventDefault(); remove(true) }
     if (event.key === 'Escape') { cancel(); select([]) }
@@ -202,13 +250,13 @@ export default function FreeformEditor({ page, updatePage, applyToAll, createId,
           })}>블록 추가</button>}
         </div>
         <div className="freeform-stage">
-          <FreeformPage page={current} selectedIds={ids} showGrid={grid} renderContent={renderContent}
+          <FreeformPage page={current} selectedIds={ids} showGrid={grid} renderContent={renderBlock} editingId={editing?.id}
             onSelect={(id, event) => { if (!event.detail) select(chooseBlock(id, event)) }}
             surfaceProps={{ ref: surface, tabIndex: 0, 'aria-label': '블록 배치 용지', onPointerDown: start,
               onPointerMove: event => { if (drag.current) setDraft(move(event)) }, onPointerUp: finish,
               onPointerCancel: cancel, onLostPointerCapture: cancel,
-              onDoubleClick: event => { if (active) onDoubleClick?.(active.id, event) } }}>
-            {area && <div className="freeform-frame" style={frame(area, layout)}>
+              onDoubleClick: event => { beginEditing(active, event) } }}>
+            {area && !editing && <div className="freeform-frame" style={frame(area, layout)}>
               {!draft?.drawn && Object.entries(handles).map(([key, label]) => (
                 <button type="button" key={key} aria-label={label + ' 크기 조절'} data-handle={key} />
               ))}
@@ -242,6 +290,9 @@ export default function FreeformEditor({ page, updatePage, applyToAll, createId,
         </div>
         {!active ? <p>블록을 선택하면 위치와 서식을 편집할 수 있어요.</p> : <>
           <div className="freeform-actions">
+            {!multiple && active.type !== 'TABLE' && <button type="button" onClick={() => beginEditing(active)}>
+              {active.type === 'TEXT' ? '본문 편집' : '이미지 편집'}
+            </button>}
             {onCopy && <button type="button" onClick={() => onCopy(copy())}>복사</button>}
             <button type="button" disabled={!clipboard.length} onClick={() => patch({ style: structuredClone(clipboard[0].design.style) })}>
               서식 붙여넣기
@@ -259,8 +310,11 @@ export default function FreeformEditor({ page, updatePage, applyToAll, createId,
             <label className="field">블록 유형
               <select value={active.type} onChange={event => {
                 const type = event.target.value
+                if (hasContent(design) && !window.confirm('블록 유형을 바꾸면 현재 콘텐츠가 지워져요. 변경할까요?')) return
                 const blocks = page.blocks.map(item => item.id === active.id ? { ...item, type } : item)
-                updatePage(updateBlocks({ ...page, blocks }, ids, { style: { ...design.style, padding: allSides(type === 'TEXT' ? 2 : 0) } }))
+                updatePage(updateBlocks({ ...page, blocks }, ids, {
+                  content: [], photo: undefined, style: { ...design.style, padding: allSides(type === 'TEXT' ? 2 : 0) },
+                }))
               }}>
                 {Object.entries(typeNames).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
               </select>
@@ -279,7 +333,7 @@ export default function FreeformEditor({ page, updatePage, applyToAll, createId,
             </select>
           </label>
           {!fixedBlocks && !multiple && active.type === 'TEXT' && (!design.content?.length ||
-            (design.content.length === 1 && design.content[0].type === 'TEXT')) && (
+            (design.content.length === 1 && design.content[0].type === 'TEXT' && !design.content[0].runs?.length)) && (
             <label className="field">기본 본문
               <textarea value={design.content?.[0]?.text ?? ''} onChange={event => patch({ content: [{
                 id: crypto.randomUUID(), type: 'TEXT', ...design.content?.[0], text: event.target.value,

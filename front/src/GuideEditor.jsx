@@ -3,7 +3,8 @@ import { AiSettings, GuideGenerationActions } from './AiConnectionPanel.jsx'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import { PageState, SectionMessage } from './UiFeedback.jsx'
 import FreeformEditor from './FreeformEditor.jsx'
-import { BlockContent, FreeformPage } from './FreeformPage.jsx'
+import { plainText } from './richText.js'
+import { FreeformPage } from './FreeformPage.jsx'
 import { convertGridPage, patchDesign } from './freeformLayout.js'
 import DocumentDownloadButton from './DocumentDownloadButton.jsx'
 import GenerationStatusPanel from './GenerationStatusPanel.jsx'
@@ -347,7 +348,7 @@ function GuideDraft({
   }, [documentId, generationRefresh, reloading, unsaved, submitting, refreshFailed])
 
   function layoutSnapshot() {
-    return { pages: template.pages, edits: designEdits, pageNumber }
+    return { pages: template.pages, edits: designEdits, pageNumber, bodyEdits }
   }
 
   function restoreLayout(direction) {
@@ -358,6 +359,7 @@ function GuideDraft({
     setLayoutHistory({ [direction]: source.slice(0, -1), [target]: [...layoutHistory[target], layoutSnapshot()] })
     setTemplate({ ...template, pages: previous.pages })
     setDesignEdits(previous.edits)
+    setBodyEdits(previous.bodyEdits)
     if (pageNumber !== previous.pageNumber) changePage(previous.pageNumber)
   }
 
@@ -368,7 +370,7 @@ function GuideDraft({
     restoreLayout(event.shiftKey ? 'redo' : 'undo')
   }
 
-  function changeDesign(nextPage, commonChanges) {
+  function changeDesign(nextPage, commonChanges, editedId) {
     setLayoutHistory({ undo: [...layoutHistory.undo.slice(-49), layoutSnapshot()], redo: [] })
     const edits = { ...designEdits }
     const pages = template.pages.map((original, index) => {
@@ -377,27 +379,43 @@ function GuideDraft({
       edits[index + 1] = { ...updated.design, orientation: updated.orientation }
       return updated
     })
+    if (editedId != null) {
+      const key = guideBodyKey({ page_number: pageNumber, block_id: editedId })
+      const text = plainText(nextPage.design.blocks[editedId].content)
+      const changes = { ...bodyEdits }
+      if (savedBodies[key] === text) delete changes[key]
+      else changes[key] = { page_number: pageNumber, block_id: editedId, content: text }
+      setBodyEdits(changes)
+    }
     setDesignEdits(edits)
     setTemplate({ ...template, pages })
     setUpdateSaved(false)
   }
 
-  function renderGuideContent(item, design) {
-    const matches = entry => entry.page_number === pageNumber && entry.block_id === item.id
-    const table = media?.tables?.find(matches)
-    const image = media?.images?.find(matches)
+  function renderGuideTable(item) {
+    const table = media?.tables?.find(entry => entry.page_number === pageNumber && entry.block_id === item.id)
     if (table) return <table><tbody>{[table.header, ...table.rows].map((row, index) =>
       <tr key={index}>{row.map((cell, column) => <td key={column}>{cell}</td>)}</tr>)}</tbody></table>
-    if (image) return <img alt={image.alt ?? ''} src={`/api/documents/${documentId}/images/${image.image_id}`} />
-    const key = guideBodyKey({ page_number: pageNumber, block_id: item.id })
-    return bodyEdits[key]?.content ?? savedBodies[key] ?? (design.content?.length
-      ? <BlockContent content={design.content} /> : blockName(item))
   }
 
-  const defaultBody = page.design?.blocks[blockId]?.content?.filter(item => item.type === 'TEXT')
-    .map(item => item.text).join('\n') ?? ''
+  function getGuideImage(id) {
+    const image = media?.images?.find(entry => entry.page_number === pageNumber && entry.block_id === id)
+    return image && `/api/documents/${documentId}/images/${image.image_id}`
+  }
+
+  function getGuideBody(id) {
+    const key = guideBodyKey({ page_number: pageNumber, block_id: id })
+    return bodyEdits[key]?.content ?? savedBodies[key]
+  }
+
+  const contents = page.design?.blocks[blockId]?.content ?? []
+  const defaultBody = plainText(contents)
+  const richBody = contents.some(item => item.type !== 'TEXT' || item.runs?.length) || contents.length > 1
 
   function updateBody(content) {
+    if (page.design) {
+      setLayoutHistory({ undo: [...layoutHistory.undo.slice(-49), layoutSnapshot()], redo: [] })
+    }
     const edits = { ...bodyEdits }
     if (content === (savedBodies[bodyKey] ?? defaultBody)) delete edits[bodyKey]
     else edits[bodyKey] = { ...target, content }
@@ -557,9 +575,9 @@ function GuideDraft({
               onClick={() => changeDesign(convertGridPage(page))}>자유 배치로 전환</button>}
             {page.design && editing ? (
               <FreeformEditor key={pageNumber} page={page} fixedBlocks clipboard={clipboard} onCopy={setClipboard}
-                updatePage={next => changeDesign(next)}
+                updatePage={(next, editedId) => changeDesign(next, null, editedId)}
                 applyToAll={patch => changeDesign(null, patch)} onSelect={setActiveId}
-                onDoubleClick={id => editOverflowingBlock(pageNumber, id)} renderContent={renderGuideContent} />
+                getImage={getGuideImage} getBody={getGuideBody} renderTable={renderGuideTable} />
             ) : page.design ? (
               <FreeformPage page={page} selectedIds={[blockId]} onSelect={setActiveId} />
             ) : (
@@ -592,7 +610,7 @@ function GuideDraft({
               <GridSettings key={`${pageNumber}:${blockId}`} settings={pageSettings.blocks?.[blockId] ?? {}}
                 update={updateBlock} sourceTypes={sourceTypes} />
             )}
-            {editing && target && (
+            {editing && target && !richBody && (
               <TextArea label="본문" inputRef={bodyInput} value={bodyEdits[bodyKey]?.content ?? savedBodies[bodyKey] ?? defaultBody} onChange={updateBody} />
             )}
           </section>
