@@ -1,6 +1,7 @@
 package com.moon.catchup.controller.guid;
 
 import java.time.Instant;
+import java.util.List;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
@@ -11,10 +12,12 @@ import com.moon.catchup.controller.guid.dto.GuidBodiesUpdateResponse;
 import com.moon.catchup.controller.guid.dto.GuidBodyUpdateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateResponse;
+import com.moon.catchup.controller.guid.dto.GuidDesignRequest;
 import com.moon.catchup.controller.guid.dto.GuidDetailsResponse;
 import com.moon.catchup.controller.guid.dto.GuidListResponse;
 import com.moon.catchup.controller.guid.dto.GuidUpdateRequest;
 import com.moon.catchup.domain.guid.GuidBodyVo;
+import com.moon.catchup.domain.guid.GuidDesignVo;
 import com.moon.catchup.domain.template.TemplateLayoutType;
 import com.moon.catchup.service.guid.GuidService;
 import jakarta.validation.Valid;
@@ -38,6 +41,23 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class GuidController implements GuidDocs {
     private final GuidService guidService;
+
+    /**
+     * 가이드 디자인과 본문 일괄 저장
+     * @param documentId 가이드 식별자
+     * @param req 기준 수정 시각과 변경 사항
+     * @return 저장한 수정 시각
+     * @throws ApiException 대상이 없거나 수정 시각 또는 내용이 유효하지 않은 경우
+     */
+    @Override
+    @PatchMapping("/api/documents/{documentId}/design")
+    public ResponseVo updateDesign(@PathVariable long documentId, @Valid @RequestBody GuidDesignRequest req) {
+        List<GuidBodyVo> bodyList = req.getBodies().stream()
+                .map(body -> GuidBodyVo.of(body.getPageNumber(), body.getBlockId(), body.getContent())).toList();
+        Instant updatedAt = this.guidService.updateDesign(documentId, req.getExpectedUpdatedAt(),
+                GuidDesignVo.of(req.getDesigns()), bodyList);
+        return ResponseVo.buildResponse(new GuidBodiesUpdateResponse(updatedAt));
+    }
 
     /**
      * 가이드 상세 조회

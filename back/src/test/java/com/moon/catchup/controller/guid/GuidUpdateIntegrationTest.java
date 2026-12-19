@@ -77,6 +77,26 @@ public class GuidUpdateIntegrationTest {
         }
     }
 
+    /**
+     * 원본 템플릿이 삭제된 후 가이드의 작성 설정을 교체해도 기존 디자인 복사본을 유지한다.
+     * @throws Exception 가이드 등록·수정·조회 실패 시
+     */
+    @Test
+    public void retainsTemplateDesignSnapshotAcrossGuideEdits() throws Exception {
+        String design = """
+                {"margins":{"left":12},"blocks":{"1":{"x":10,"y":12,"width":50,"height":30,"zIndex":2,
+                 "content":[{"id":"title","type":"TEXT","text":"원본 서식"}],"groupId":"group-1"}}}
+                """;
+        String structure = GRID_STRUCTURE.replace("\"blocks\":[", "\"design\":" + design + ",\"blocks\":[");
+        long templateId = this.insertTemplate("RESUME", structure);
+        long guidId = this.createGridGuide(templateId);
+        String path = "/template_structure/pages/0/design";
+        assertThat(this.detail(guidId).at(path)).isEqualTo(this.jsonMapper.readTree(design));
+        this.jdbcTemplate.update("DELETE FROM templates WHERE template_id = ?", templateId);
+        this.read(this.put(Long.toString(guidId), GRID_UPDATE), 200);
+        assertThat(this.detail(guidId).at(path)).isEqualTo(this.jsonMapper.readTree(design));
+    }
+
     /** 두 OpenAPI 예시로 등록하고 원본 변경 또는 삭제 후 수정과 재조회를 수행한다. */
     @ParameterizedTest
     @ValueSource(strings = {"GRID", "COVER_LETTER"})

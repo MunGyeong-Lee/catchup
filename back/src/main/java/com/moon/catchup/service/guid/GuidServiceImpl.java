@@ -34,6 +34,7 @@ import com.moon.catchup.domain.guid.GridGuidPageVo;
 import com.moon.catchup.domain.guid.GuidBlockVo;
 import com.moon.catchup.domain.guid.GuidBodyVo;
 import com.moon.catchup.domain.guid.GuidContentVo;
+import com.moon.catchup.domain.guid.GuidDesignVo;
 import com.moon.catchup.domain.guid.GuidEntity;
 import com.moon.catchup.domain.guid.GuidImageVo;
 import com.moon.catchup.domain.guid.GuidMaterialsVo;
@@ -189,6 +190,23 @@ public class GuidServiceImpl implements GuidService {
         }
         validateBodyTarget(guid, body);
         applyBodyUpdates(guid, Map.of(BodyTarget.from(body), body));
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public Instant updateDesign(long guidId, Instant expectedUpdatedAt, GuidDesignVo design, List<GuidBodyVo> bodyList) {
+        GuidEntity guid = this.guidRepository.findForUpdateByGuidId(guidId)
+                .orElseThrow(() -> new ApiException(ErrorCode.GUID_NOT_FOUND));
+        if (guid.getGuidType() == GuidType.COVER_LETTER) throw new ApiException(ErrorCode.INVALID_REQUEST);
+        if (!guid.getUpdatedAt().equals(expectedUpdatedAt)) throw new ApiException(ErrorCode.GUID_BODY_CONFLICT);
+        Map<String, Object> content = new HashMap<>(guid.getContent());
+        GridTemplateStructureVo structure = GridTemplateStructureVo.from((Map<?, ?>) content.get("templateStructure"));
+        content.put("templateStructure", design.apply(structure).toStoredFields());
+        guid.update(guid.getTitle(), content);
+        if (!bodyList.isEmpty()) validateAndApplyBodies(guid, bodyList);
+        this.guidRepository.flush();
+        return this.guidRepository.getStoredUpdatedAt(guidId);
     }
 
     /** {@inheritDoc} */

@@ -38,6 +38,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -177,6 +178,34 @@ public class DocxDocumentExportRendererTest {
             assertThat(document.getParagraphs().getFirst().getText()).startsWith(EDITED_BODY);
             this.assertFrame(document.getParagraphs().getFirst(), 1134, 1134, 4016, 3643);
             assertThat(document.getTables().getFirst().getRow(1).getCell(1).getText()).isEqualTo(EDITED_CELL);
+        }
+    }
+
+    /**
+     * 자유 배치 장식은 본문 뒤에 고정하고 실제 텍스트는 지정한 여백과 서식을 가진 문단으로 보존한다.
+     * @throws IOException DOCX를 기록하거나 읽지 못하는 경우
+     */
+    @Test
+    public void anchorsFreeformBackgroundBehindEditableParagraphs() throws IOException {
+        Map<String, Object> block = Map.of("x", 5, "y", 10, "width", 65, "height", 40, "zIndex", 1, "style",
+                Map.of("body", Map.of("color", "#123456"), "background", Map.of("color", "#eeeeee")));
+        Map<String, Object> design = Map.of("margins", Map.of("left", 10, "top", 20),
+                "commonStyle", Map.of("body", Map.of("fontSize", 16, "bold", true)), "blocks", Map.of("1", block));
+        PageVo page = PageVo.of(TemplatePageOrientation.PORTRAIT,
+                List.of(TextVo.of("원본", null, 1)), 1, 16, design);
+        Path path = this.render(DocumentExportInputVo.of("서식", List.of(page)), "free.docx");
+        try (XWPFDocument document = new XWPFDocument(Files.newInputStream(path))) {
+            assertThat(document.getAllPictures()).hasSize(1);
+            assertThat(document.getParagraphs().getFirst().getRuns().getFirst().getCTR()
+                    .getDrawingArray(0).getAnchorArray(0).getBehindDoc()).isTrue();
+            XWPFParagraph text = document.getParagraphs().getLast();
+            this.assertFrame(text, 964, 1814, 3458, 2041);
+            XWPFRun run = text.getRuns().getFirst();
+            assertThat(run.isBold()).isTrue();
+            assertThat(run.getFontSizeAsDouble()).isEqualTo(16);
+            assertThat(run.getColor()).isEqualTo("123456");
+            run.setText(EDITED_BODY, 0);
+            assertThat(text.getText()).isEqualTo(EDITED_BODY);
         }
     }
 

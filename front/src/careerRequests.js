@@ -29,7 +29,8 @@ export function restoreGuideDraft(guide) {
     },
   ]))
   const bodies = Object.fromEntries((guide.bodies ?? []).map(body => [guideBodyKey(body), body.content]))
-  return { template, pageEdits, bodies, updatedAt: guide.updated_at }
+  return { template, pageEdits, bodies, updatedAt: guide.updated_at,
+    ...(guide.tables && { tables: guide.tables }), ...(guide.images && { images: guide.images }) }
 }
 
 export async function fetchGuideDraft(guideId, signal) {
@@ -147,11 +148,13 @@ export function guideBodyKey(target) {
   return `${target.page_number}:${target.block_id ?? target.paragraph_id}`
 }
 
-export async function saveGuideBodies(guideId, guidType, updatedAt, bodies) {
-  const response = await fetch(`/api/documents/${encodeURIComponent(guideId)}/bodies`, {
+export async function saveGuideBodies(guideId, guidType, updatedAt, bodies, designs = {}) {
+  const withDesign = Object.keys(designs).length > 0
+  const path = withDesign ? 'design' : 'bodies'
+  const response = await fetch(`/api/documents/${encodeURIComponent(guideId)}/${path}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ guid_type: guidType, expected_updated_at: updatedAt, bodies }),
+    body: JSON.stringify({ ...(withDesign ? { designs } : { guid_type: guidType }), expected_updated_at: updatedAt, bodies }),
   })
   const body = await response.json()
   const savedAt = body?.response?.updated_at

@@ -56,13 +56,13 @@ public interface DocumentExportDocs {
                          String format, HttpServletResponse response) throws IOException;
 
     /**
-     * 임시 본문으로 완성본 미리보기 및 다운로드
+     * 임시 본문과 디자인으로 완성본 미리보기 및 다운로드
      * @param documentId 양의 가이드 식별자
-     * @param req 요청 범위와 출력 형식, 임시 본문
+     * @param req 요청 범위와 출력 형식, 임시 본문과 디자인
      * @param response 파일 응답
      * @throws IOException 파일 전송 또는 정리 실패 시
      */
-    @Operation(summary = "완성본 미리보기 및 선택 다운로드", description = "원본과 이력은 변경하지 않습니다. "
+    @Operation(summary = "완성본 미리보기 및 선택 다운로드", description = "요청한 페이지 디자인과 본문은 출력에만 적용하며 원본과 이력은 변경하지 않습니다. "
             + "PDF 미리보기는 경계 밖의 내용을 잘라 표시하고, 다운로드는 초과 시 모든 형식에서 거부합니다. "
             + "선택한 원본 페이지는 문서 순서로 출력합니다. 여러 장의 JPG는 ZIP 파일로 제공합니다.")
     @ApiResponse(responseCode = "200", description = "변환 파일. 미리보기 초과 위치는 X-Document-Overflow에 최대 80건 제공",

@@ -161,6 +161,35 @@ public class GuidGridIntegrationTest {
         this.jdbcTemplate.update("DELETE FROM upload_attempts WHERE object_keys LIKE ?", "guid-images/" + this.guidId + "/%");
     }
 
+    /** 가이드 디자인과 본문을 같은 버전으로 저장하고 잘못된 변경은 모두 되돌린다. */
+    @Test
+    public void savesPageDesignAndBodyAtomically() throws Exception {
+        String version = this.version();
+        String design = """
+                {"orientation":"LANDSCAPE","margins":{"left":15,"right":15,"top":15,"bottom":15},
+                 "blocks":{"1":{"x":1,"y":10,"width":80,"height":20,"zIndex":1},
+                           "2":{"x":2,"y":20,"width":80,"height":20,"zIndex":2},
+                           "3":{"x":210,"y":15,"width":45,"height":20,"zIndex":3,"mode":"AI"}}}
+                """;
+        String request = """
+                {"expected_updated_at":"%s","designs":{"1":%s},
+                 "bodies":[{"page_number":1,"block_id":3,"content":"직접 작성"}]}
+                """.formatted(version, design);
+        this.json("PATCH", "/design", request.replace("\"x\":210", "\"x\":310"), 400);
+        this.json("PATCH", "/design", request.replace("block_id", "paragraph_id"), 400);
+        this.json("PATCH", "/design", request.replace("\"block_id\":3", "\"block_id\":2"), 400);
+        assertThat(this.version()).isEqualTo(version);
+        JsonNode result = this.json("PATCH", "/design", request, 200);
+        JsonNode detail = this.detail();
+        assertThat(detail.path("updated_at")).isEqualTo(result.path("updated_at"));
+        assertThat(detail.at("/template_structure/pages/0/orientation").asString()).isEqualTo("LANDSCAPE");
+        assertThat(detail.at("/template_structure/pages/0/design/blocks/3/x").asInt()).isEqualTo(210);
+        assertThat(detail.at("/template_structure/pages/1/design").isMissingNode()).isTrue();
+        assertThat(detail.at("/bodies/0/content").asString()).isEqualTo("직접 작성");
+        this.json("PATCH", "/design", request, 409);
+        assertThat(this.detail()).isEqualTo(detail);
+    }
+
     @Test
     public void restoresTablesAndRejectsInvalidTargetsAndStaleWrites() throws Exception {
         String initial = this.version();

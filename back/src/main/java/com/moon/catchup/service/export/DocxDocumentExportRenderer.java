@@ -9,6 +9,7 @@ import com.moon.catchup.domain.export.DocumentExportInputVo.ImageVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.PageVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.TableVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.TextVo;
+import com.moon.catchup.domain.export.DocumentTextStyleVo;
 import com.moon.catchup.domain.template.TemplatePageOrientation;
 import org.apache.poi.common.usermodel.PictureType;
 import org.apache.poi.openxml4j.exceptions.InvalidFormatException;
@@ -19,6 +20,11 @@ import org.apache.poi.xwpf.usermodel.XWPFParagraph;
 import org.apache.poi.xwpf.usermodel.XWPFRun;
 import org.apache.poi.xwpf.usermodel.XWPFTable;
 import org.apache.poi.xwpf.usermodel.XWPFTableRow;
+import org.openxmlformats.schemas.drawingml.x2006.wordprocessingDrawing.CTAnchor;
+import org.openxmlformats.schemas.drawingml.x2006.wordprocessingDrawing.CTInline;
+import org.openxmlformats.schemas.drawingml.x2006.wordprocessingDrawing.STRelFromH;
+import org.openxmlformats.schemas.drawingml.x2006.wordprocessingDrawing.STRelFromV;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTDrawing;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTFramePr;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTPageMar;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTPageSz;
@@ -34,7 +40,9 @@ import org.openxmlformats.schemas.wordprocessingml.x2006.main.STVAnchor;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.STWrap;
 import org.springframework.stereotype.Component;
 
+import javax.imageio.ImageIO;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.math.BigInteger;
@@ -78,12 +86,16 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
                 PageVo page = pageList.get(pageIndex);
                 TemplatePageOrientation orientation = page.getOrientation() == null
                         ? TemplatePageOrientation.PORTRAIT : page.getOrientation();
-                if (page.getElements().isEmpty()) {
+                DocumentDecoration decoration = DocumentDecoration.page(page, true);
+                if (decoration != null) {
+                    writeBackground(document.createParagraph(), decoration, orientation);
+                } else if (page.getElements().isEmpty()) {
                     document.createParagraph();
                 }
-                for (ElementVo element : page.getElements()) {
-                    DocumentBlockBoundsVo bounds = element.getPlacement() == null
-                            ? null : DocumentBlockBoundsVo.of(page, element.getPlacement());
+                for (ElementVo element : DocumentBlockBoundsVo.drawingOrder(page)) {
+                    DocumentBlockBoundsVo frame = DocumentBlockBoundsVo.of(page, element);
+                    DocumentBlockBoundsVo bounds = frame == null ? null : frame.contentBounds(page, element);
+                    DocumentTextStyleVo style = DocumentTextStyleVo.of(page, element);
                     switch (element) {
                         case TextVo text -> {
                             XWPFParagraph paragraph = document.createParagraph();
@@ -91,9 +103,9 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
                                 positionParagraph(paragraph, bounds.getLeft(), bounds.getTop(),
                                         bounds.getWidth(), bounds.getHeight());
                             }
-                            writeText(paragraph, text.getText());
+                            writeText(paragraph, text.getText(), style);
                         }
-                        case TableVo table -> writeTable(document, table, orientation, bounds);
+                        case TableVo table -> writeTable(document, table, orientation, bounds, style);
                         case ImageVo image -> writeImage(document.createParagraph(), image, orientation, bounds);
                     }
                 }
@@ -101,7 +113,7 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
                 CTSectPr section = pageIndex == pageList.size() - 1
                         ? document.getDocument().getBody().addNewSectPr()
                         : endSection(document);
-                setPageLayout(section, orientation);
+                setPageLayout(section, orientation, page);
             }
 
             try (OutputStream outputStream = Files.newOutputStream(outputFileList.getFirst())) {
@@ -123,25 +135,71 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
                 : paragraph.getCTP().addNewPPr().addNewSectPr();
     }
 
-    private static void setPageLayout(CTSectPr section, TemplatePageOrientation orientation) {
+    /**
+     * 원본 페이지의 방향과 개별 여백을 Word 구역에 적용한다.
+     * @param section 출력 구역
+     * @param orientation 기본값을 반영한 용지 방향
+     * @param page 출력 페이지
+     */
+    private static void setPageLayout(CTSectPr section, TemplatePageOrientation orientation, PageVo page) {
         section.addNewType().setVal(STSectionMark.NEXT_PAGE);
         CTPageSz size = section.addNewPgSz();
         size.setOrient(orientation == TemplatePageOrientation.LANDSCAPE
                 ? STPageOrientation.LANDSCAPE : STPageOrientation.PORTRAIT);
         size.setW(BigInteger.valueOf(twips(orientation.getWidth())));
         size.setH(BigInteger.valueOf(twips(orientation.getHeight())));
-        BigInteger margin = BigInteger.valueOf(twips(PAGE_MARGIN_MM));
         CTPageMar margins = section.addNewPgMar();
-        margins.setTop(margin);
-        margins.setBottom(margin);
-        margins.setLeft(margin);
-        margins.setRight(margin);
+        margins.setTop(BigInteger.valueOf(twips(DocumentBlockBoundsVo.marginMillimeters(page, "top"))));
+        margins.setBottom(BigInteger.valueOf(twips(DocumentBlockBoundsVo.marginMillimeters(page, "bottom"))));
+        margins.setLeft(BigInteger.valueOf(twips(DocumentBlockBoundsVo.marginMillimeters(page, "left"))));
+        margins.setRight(BigInteger.valueOf(twips(DocumentBlockBoundsVo.marginMillimeters(page, "right"))));
         margins.setHeader(BigInteger.ZERO);
         margins.setFooter(BigInteger.ZERO);
         margins.setGutter(BigInteger.ZERO);
     }
 
-    private static int twips(int millimeters) {
+    /**
+     * 본문·표를 편집 가능한 상태로 유지하고 페이지 장식은 본문 뒤에 고정한다.
+     * @param paragraph 장식을 연결할 문단
+     * @param decoration 블록 표시 순서를 적용한 배경
+     * @param orientation 페이지 방향
+     * @throws IOException PNG 기록 실패 시
+     * @throws InvalidFormatException PNG를 Word에 삽입할 수 없는 경우
+     */
+    private static void writeBackground(XWPFParagraph paragraph, DocumentDecoration decoration,
+                                        TemplatePageOrientation orientation) throws IOException, InvalidFormatException {
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        ImageIO.write(decoration.getImage(), "png", png);
+        XWPFRun run = paragraph.createRun();
+        try (ByteArrayInputStream source = new ByteArrayInputStream(png.toByteArray())) {
+            run.addPicture(source, PictureType.PNG, "background.png",
+                    orientation.getWidth() * 36000, orientation.getHeight() * 36000);
+        }
+        CTDrawing drawing = run.getCTR().getDrawingArray(0);
+        CTInline inline = drawing.getInlineArray(0);
+        CTAnchor anchor = drawing.addNewAnchor();
+        anchor.setSimplePos2(false);
+        anchor.addNewSimplePos().setX(0);
+        anchor.getSimplePos().setY(0);
+        anchor.addNewPositionH().setRelativeFrom(STRelFromH.PAGE);
+        anchor.getPositionH().setPosOffset(0);
+        anchor.addNewPositionV().setRelativeFrom(STRelFromV.PAGE);
+        anchor.getPositionV().setPosOffset(0);
+        anchor.setExtent(inline.getExtent());
+        anchor.addNewWrapNone();
+        anchor.setDocPr(inline.getDocPr());
+        anchor.setGraphic(inline.getGraphic());
+        anchor.setRelativeHeight(0);
+        anchor.setBehindDoc(true);
+        anchor.setLocked(true);
+        anchor.setLayoutInCell(false);
+        anchor.setAllowOverlap(true);
+        drawing.removeInline(0);
+        paragraph.setSpacingBefore(0);
+        paragraph.setSpacingAfter(0);
+    }
+
+    private static int twips(float millimeters) {
         return (int) Math.round(millimeters * 1440 / 25.4);
     }
 
@@ -171,8 +229,9 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
      * 본문과 표에 포함된 HTTP(S) 주소를 편집 가능한 링크로 쓰고 줄바꿈을 보존한다.
      * @param paragraph 대상 문단
      * @param text 입력 본문
+     * @param style 공통 및 개별 본문 서식
      */
-    private static void writeText(XWPFParagraph paragraph, String text) {
+    private static void writeText(XWPFParagraph paragraph, String text, DocumentTextStyleVo style) {
         Matcher matcher = DocumentLinks.HTTP_URL.matcher(text);
         int offset = 0;
         while (matcher.find()) {
@@ -182,13 +241,13 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
                 continue;
             }
             if (offset < matcher.start()) {
-                writeRun(paragraph.createRun(), text.substring(offset, matcher.start()));
+                writeRun(paragraph.createRun(), text.substring(offset, matcher.start()), style);
             }
-            writeRun(paragraph.createHyperlinkRun(target), address);
+            writeRun(paragraph.createHyperlinkRun(target), address, style);
             offset = matcher.end();
         }
         if (offset < text.length() || text.isEmpty()) {
-            writeRun(paragraph.createRun(), text.substring(offset));
+            writeRun(paragraph.createRun(), text.substring(offset), style);
         }
     }
 
@@ -196,9 +255,12 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
      * 문단 또는 링크의 한 구간에 한글 글꼴과 줄바꿈을 적용한다.
      * @param run 새 텍스트 구간
      * @param text 출력할 문자열
+     * @param style 본문 서식
      */
-    private static void writeRun(XWPFRun run, String text) {
-        run.setFontSize(11);
+    private static void writeRun(XWPFRun run, String text, DocumentTextStyleVo style) {
+        run.setFontSize(style.getFontSize());
+        run.setBold(style.isBold());
+        run.setColor(style.getColor());
         run.setFontFamily(DocumentRenderingSettings.KOREAN_FONT_FAMILY, XWPFRun.FontCharRange.ascii);
         run.setFontFamily(DocumentRenderingSettings.KOREAN_FONT_FAMILY, XWPFRun.FontCharRange.hAnsi);
         run.setFontFamily(DocumentRenderingSettings.KOREAN_FONT_FAMILY, XWPFRun.FontCharRange.eastAsia);
@@ -216,9 +278,10 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
      * @param input 행과 열, 셀 내용
      * @param orientation 배치가 없는 표의 본문 폭을 계산할 용지 방향
      * @param bounds 페이지 기준 블록 범위 또는 흐름 배치 시 null
+     * @param style 표 안의 본문 서식
      */
     private static void writeTable(XWPFDocument document, TableVo input, TemplatePageOrientation orientation,
-                                   DocumentBlockBoundsVo bounds) {
+                                   DocumentBlockBoundsVo bounds, DocumentTextStyleVo style) {
         int headerRows = input.getHeader().isEmpty() ? 0 : 1;
         int columnCount = Math.max(1, input.getHeader().size());
         for (List<String> row : input.getRows()) {
@@ -248,16 +311,22 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
             }
         }
         if (headerRows > 0) {
-            writeRow(table.getRow(0), input.getHeader());
+            writeRow(table.getRow(0), input.getHeader(), style);
         }
         for (int rowIndex = 0; rowIndex < input.getRows().size(); rowIndex++) {
-            writeRow(table.getRow(rowIndex + headerRows), input.getRows().get(rowIndex));
+            writeRow(table.getRow(rowIndex + headerRows), input.getRows().get(rowIndex), style);
         }
     }
 
-    private static void writeRow(XWPFTableRow row, List<String> cellList) {
+    /**
+     * 표의 한 행을 공통 본문 서식으로 작성한다.
+     * @param row 출력 행
+     * @param cellList 열 순서대로 나열한 셀 값
+     * @param style 본문 서식
+     */
+    private static void writeRow(XWPFTableRow row, List<String> cellList, DocumentTextStyleVo style) {
         for (int columnIndex = 0; columnIndex < cellList.size(); columnIndex++) {
-            writeText(row.getCell(columnIndex).getParagraphs().getFirst(), cellList.get(columnIndex));
+            writeText(row.getCell(columnIndex).getParagraphs().getFirst(), cellList.get(columnIndex), style);
         }
     }
 

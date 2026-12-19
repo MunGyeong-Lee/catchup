@@ -74,6 +74,41 @@ public class TemplateUpdateIntegrationTest {
     }
 
     /**
+     * 겹친 블록의 표시 순서, 카드 항목, 작성 영역 연결과 서식을 등록·수정·재조회한다.
+     * @throws IOException 전송 실패 시
+     * @throws InterruptedException 응답 대기가 중단된 경우
+     */
+    @Test
+    public void roundTripsFreeformDesignAndRejectsInvalidReplacements() throws IOException, InterruptedException {
+        String design = """
+                {"margins":{"top":15,"right":12,"bottom":18,"left":10},
+                 "background":{"color":"#ffffff","opacity":0.5},
+                 "commonStyle":{"heading":{"size":18,"color":"#102030"}},
+                 "blocks":{"7":{"x":3.5,"y":10,"width":100,"height":50,"zIndex":1,"mode":"AI",
+                   "style":{"padding":{"left":3},"borders":{"top":{"style":"DOUBLE","width":1,"color":"#000000"}}},
+                   "content":[{"id":"card","type":"METRIC_CARD","areaId":"area",
+                               "items":[{"label":"성과","value":"42%"}]}]},
+                   "3":{"x":15,"y":10,"width":60,"height":40,"zIndex":0,"mode":"MANUAL","content":[]}}}
+                """;
+        String structure = GRID_STRUCTURE.replace("\"blocks\":[", "\"design\":" + design + ",\"blocks\":[");
+        long templateId = this.register("PORTFOLIO", structure);
+        String path = "/structure/pages/0/design";
+        assertThat(this.getDetail(templateId).at(path)).isEqualTo(this.jsonMapper.readTree(design));
+        String changed = structure.replace("42%", "50%").replace("3.5", "12.5");
+        this.assertSuccess(this.put(Long.toString(templateId), payload("PORTFOLIO", "수정", changed)));
+        JsonNode saved = this.getDetail(templateId);
+        assertThat(saved.at(path)).isEqualTo(this.jsonMapper.readTree(changed).at("/pages/0/design"));
+        for (String invalid : List.of(changed.replace("12.5", "270"), changed.replace("\"7\":", "\"8\":"),
+                changed.replace("DOUBLE", "BAD"), changed.replace("\"opacity\":0.5", "\"opacity\":1.2"),
+                changed.replace("\"areaId\"", "\"html\""), changed.replace("\"width\":100", "\"width\":0"))) {
+            JsonNode error = this.readError(this.put(Long.toString(templateId),
+                    payload("PORTFOLIO", "거부", invalid)), 400, "VALIDATION_FAILED");
+            assertThat(error.at("/field_errors/design").asString()).isNotBlank();
+        }
+        assertThat(this.getDetail(templateId)).isEqualTo(saved);
+    }
+
+    /**
      * 문단형 제목과 전체 구조를 교체하고 문항과 문단의 입력 순서를 조회한다.
      *
      * @throws IOException HTTP 요청 전송이 실패한 경우
@@ -207,6 +242,10 @@ public class TemplateUpdateIntegrationTest {
                 .isEqualTo("#/components/schemas/TemplateUpdateRequest");
 
         JsonNode schemas = document.at("/components/schemas");
+        for (String schema : List.of("GridTemplatePageRequest", "GridTemplatePageUpdateRequest",
+                "GridTemplateResponsePage")) {
+            assertThat(schemas.path(schema).path("properties").has("design")).as(schema).isTrue();
+        }
         JsonNode update = schemas.path("TemplateUpdateRequest");
         assertThat(update.at("/discriminator/propertyName").asString()).isEqualTo("document_type");
         assertThat(update.path("oneOf").valueStream().map(schema -> schema.path("$ref").asString()))

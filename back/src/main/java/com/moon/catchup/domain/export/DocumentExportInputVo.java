@@ -1,6 +1,7 @@
 package com.moon.catchup.domain.export;
 
 import java.util.List;
+import java.util.Map;
 
 import com.moon.catchup.domain.template.GridTemplateBlockPlacementVo;
 import com.moon.catchup.domain.template.TemplatePageOrientation;
@@ -59,6 +60,7 @@ public final class DocumentExportInputVo {
     public static final class PageVo {
         private final int pageNumber;
         private final int gridRowCount;
+        private final Map<String, Object> design;
         private final TemplatePageOrientation orientation;
         private final List<ElementVo> elements;
 
@@ -67,11 +69,13 @@ public final class DocumentExportInputVo {
          *
          * @param pageNumber 원본 페이지 번호
          * @param gridRowCount 빈칸을 포함한 행 수
+         * @param design 검증된 페이지 디자인
          * @param orientation 입력에 지정된 페이지 방향
          * @param elementList 복사한 요소 목록
          */
         private PageVo(TemplatePageOrientation orientation, List<ElementVo> elementList, int pageNumber,
-                       int gridRowCount) {
+                       int gridRowCount, Map<String, Object> design) {
+            this.design = Map.copyOf(design);
             this.pageNumber = pageNumber;
             this.gridRowCount = gridRowCount;
             this.orientation = orientation;
@@ -87,7 +91,7 @@ public final class DocumentExportInputVo {
          * @throws NullPointerException 복사할 요소 목록 또는 목록의 항목이 null인 경우
          */
         public static PageVo of(TemplatePageOrientation orientation, List<ElementVo> elementList) {
-            return new PageVo(orientation, List.copyOf(elementList), 0, 16);
+            return new PageVo(orientation, List.copyOf(elementList), 0, 16, Map.of());
         }
 
         /**
@@ -100,7 +104,21 @@ public final class DocumentExportInputVo {
          */
         public static PageVo of(TemplatePageOrientation orientation, List<ElementVo> elementList, int pageNumber,
                                 int gridRowCount) {
-            return new PageVo(orientation, List.copyOf(elementList), pageNumber, gridRowCount);
+            return of(orientation, elementList, pageNumber, gridRowCount, Map.of());
+        }
+
+        /**
+         * 원본 페이지와 해당 페이지에만 적용할 디자인을 함께 전달한다.
+         * @param orientation 용지 방향
+         * @param elementList 출력 요소
+         * @param pageNumber 원본 페이지 번호
+         * @param gridRowCount 기존 그리드 행 수
+         * @param design 검증된 페이지 디자인. 기존 그리드는 빈 맵
+         * @return 렌더링할 페이지
+         */
+        public static PageVo of(TemplatePageOrientation orientation, List<ElementVo> elementList, int pageNumber,
+                                int gridRowCount, Map<String, Object> design) {
+            return new PageVo(orientation, List.copyOf(elementList), pageNumber, gridRowCount, design);
         }
     }
 

@@ -7,7 +7,9 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
 
@@ -247,6 +249,83 @@ public class PdfDocumentExportRendererTest {
                 assertThat(((PDActionURI) link.getAction()).getURI()).isEqualTo(url);
                 assertThat(link.getRectangle().getWidth()).isPositive();
             });
+        }
+    }
+
+    /**
+     * 자유 배치에서 페이지 여백, 겹침 순서와 반투명 장식을 실제 PDF 픽셀로 대조한다.
+     * @throws IOException PDF 렌더링 또는 좌표 확인 실패 시
+     */
+    @Test
+    public void paintsFreeformLayersWithMarginsAndOpacity() throws IOException {
+        Map<String, Object> rear = Map.of("x", 0, "y", 0, "width", 80, "height", 60, "zIndex", 0,
+                "style", Map.of("background", Map.of("color", "#0000ff")));
+        Map<String, Object> front = Map.of("x", 40, "y", 10, "width", 60, "height", 40, "zIndex", 1,
+                "style", Map.of("background", Map.of("color", "#ff0000", "opacity", 0.5), "radius", 4,
+                        "borders", Map.of("left", Map.of("style", "SOLID", "color", "#00ff00", "width", 5)),
+                        "shadow", Map.of("color", "#000000", "opacity", 0.5, "x", 3, "y", 3, "blur", 1)));
+        Map<String, Object> design = Map.of("background", Map.of("color", "#ffff00"),
+                "margins", Map.of("left", 10, "top", 20), "blocks", Map.of("1", front, "2", rear));
+        PageVo page = PageVo.of(TemplatePageOrientation.LANDSCAPE,
+                List.of(TextVo.of("", null, 1), TextVo.of("뒤", null, 2)), 1, 16, design);
+        DocumentExportInputVo input = DocumentExportInputVo.of("배치", List.of(page));
+        assertThat(new PdfDocumentExportRenderer().inspect(input)).isEmpty();
+        try (PDDocument pdf = Loader.loadPDF(this.render(input, "free.pdf").toFile())) {
+            BufferedImage image = new PDFRenderer(pdf).renderImageWithDPI(0, 72);
+            assertThat(image.getRGB(24, 120) & 0xffffff).isEqualTo(0xffff00);
+            assertThat(image.getRGB(45, 120) & 0xffffff).isEqualTo(0x0000ff);
+            assertThat(image.getRGB(144, 120) & 0xffffff).isEqualTo(0x00ff00);
+            int overlap = image.getRGB(180, 120);
+            assertThat((overlap >> 16) & 255).isBetween(126, 129);
+            assertThat(overlap & 255).isBetween(126, 129);
+            assertThat(image.getRGB(315, 120) & 0xffffff).isNotEqualTo(0xffff00);
+        }
+    }
+
+    /**
+     * 빈 페이지의 배경 이미지는 유지하고 블록의 개별 글자 크기와 내부 여백을 분량 검사에 적용한다.
+     * @throws IOException 이미지 및 PDF 처리 실패 시
+     */
+    @Test
+    public void measuresStyledTextAndKeepsEmptyPageBackground() throws IOException {
+        String image = Base64.getEncoder().encodeToString(Files.readAllBytes(FIXTURE_DIRECTORY.resolve("workflow.png")));
+        PageVo blank = PageVo.of(TemplatePageOrientation.PORTRAIT, List.of(), 1, 16,
+                Map.of("background", Map.of("image", "data:image/png;base64," + image, "fit", "CONTAIN")));
+        Map<String, Object> design = Map.of("commonStyle", Map.of("body", Map.of("fontSize", 8)), "blocks", Map.of(
+                "1", Map.of("x", 1, "y", 2, "width", 70, "height", 10, "zIndex", 1),
+                "2", Map.of("x", 1, "y", 20, "width", 70, "height", 10, "zIndex", 2,
+                        "style", Map.of("body", Map.of("fontSize", 24, "bold", true)))));
+        PageVo page = PageVo.of(TemplatePageOrientation.PORTRAIT,
+                List.of(TextVo.of("첫 줄", null, 1), TextVo.of("둘째 줄", null, 2)), 3, 16, design);
+        DocumentExportInputVo input = DocumentExportInputVo.of("배경", List.of(blank, page));
+        assertThat(new PdfDocumentExportRenderer().inspect(input)).extracting(DocumentOverflowVo::getBlock)
+                .containsExactly(2);
+        try (PDDocument pdf = Loader.loadPDF(this.render(input, "free-image.pdf").toFile())) {
+            assertThat(pdf.getNumberOfPages()).isEqualTo(2);
+            assertThat(pdf.getPage(0).getResources().getXObjectNames()).isNotEmpty();
+            assertThat(new PDFTextStripper().getText(pdf)).contains("첫 줄", "둘째 줄");
+        }
+    }
+
+    /**
+     * 색상과 사진을 합친 배경에는 투명도를 한 번만 적용한다.
+     * @throws IOException 이미지 또는 PDF의 변환에 실패한 경우
+     */
+    @Test
+    public void blendsBackgroundAndImageAsOneLayer() throws IOException {
+        BufferedImage picture = new BufferedImage(3, 3, BufferedImage.TYPE_INT_RGB);
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        ImageIO.write(picture, "PNG", png);
+        String image = "data:image/png;base64," + Base64.getEncoder().encodeToString(png.toByteArray());
+        Map<String, Object> design = Map.of("background", Map.of("color", "#ff0000", "image", image,
+                "fit", "STRETCH", "opacity", 0.5));
+        PageVo page = PageVo.of(TemplatePageOrientation.PORTRAIT, List.of(), 1, 16, design);
+        DocumentExportInputVo input = DocumentExportInputVo.of("합성", List.of(page));
+        try (PDDocument pdf = Loader.loadPDF(this.render(input, "opacity.pdf").toFile())) {
+            int pixel = new PDFRenderer(pdf).renderImageWithDPI(0, 72).getRGB(100, 100);
+            assertThat((pixel >> 16) & 255).isBetween(126, 129);
+            assertThat((pixel >> 8) & 255).isBetween(126, 129);
+            assertThat(pixel & 255).isBetween(126, 129);
         }
     }
 

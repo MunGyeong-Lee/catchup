@@ -10,6 +10,7 @@ import com.moon.catchup.controller.guid.dto.GuidBodyUpdateRequest;
 import com.moon.catchup.domain.export.DocumentExportFormat;
 import com.moon.catchup.domain.export.DocumentExportOptionsVo;
 import com.moon.catchup.domain.guid.GuidBodyVo;
+import com.moon.catchup.domain.guid.GuidDesignVo;
 import com.moon.catchup.service.export.DocumentExportResult;
 import com.moon.catchup.service.export.DocumentExportService;
 import jakarta.servlet.http.HttpServletResponse;
@@ -59,7 +60,7 @@ public class DocumentExportController implements DocumentExportDocs {
                 paragraph ? body.getParagraphId() : body.getBlockId(), body.getContent())).toList();
         DocumentExportOptionsVo options = DocumentExportOptionsVo.of(DocumentExportFormat.parse(req.getFormat()),
                 Boolean.TRUE.equals(req.getPreview()), req.getPages(), req.getDpi() == null ? 150 : req.getDpi(),
-                req.getFilename(), paragraph, overrides);
+                req.getFilename(), paragraph, overrides, GuidDesignVo.of(req.getDesigns()));
         try (DocumentExportResult result = this.documentExportService.createExport(documentId, options)) {
             DocumentFileResponse.write(result, response);
         }

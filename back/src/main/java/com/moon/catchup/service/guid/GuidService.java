@@ -8,6 +8,7 @@ import com.moon.catchup.controller.guid.dto.GuidBodiesUpdateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidUpdateRequest;
 import com.moon.catchup.domain.guid.GuidBodyVo;
+import com.moon.catchup.domain.guid.GuidDesignVo;
 import com.moon.catchup.domain.guid.GuidSummaryVo;
 import com.moon.catchup.domain.guid.GuidType;
 import com.moon.catchup.domain.guid.GuidVo;
@@ -17,6 +18,17 @@ import org.springframework.data.domain.Page;
 
 /** 가이드 등록, 조회, 수정과 삭제를 제공한다. */
 public interface GuidService {
+    /**
+     * 문서별 디자인과 변경 본문을 동일한 버전으로 저장한다.
+     * @param guidId 가이드 식별자
+     * @param expectedUpdatedAt 수정 기준 시각
+     * @param design 페이지별 디자인
+     * @param bodyList 함께 저장할 그리드 본문
+     * @return 저장한 수정 시각
+     * @throws ApiException 가이드 누락·버전 충돌·유형 또는 본문 대상 오류
+     */
+    public Instant updateDesign(long guidId, Instant expectedUpdatedAt, GuidDesignVo design, List<GuidBodyVo> bodyList);
+
     /**
      * 가이드 식별자로 저장된 상세 내용을 조회한다.
      *

@@ -1,6 +1,7 @@
 package com.moon.catchup.controller.export.dto;
 
 import java.util.List;
+import java.util.Map;
 
 import com.moon.catchup.controller.guid.dto.GuidBodyUpdateRequest;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -39,6 +40,10 @@ public final class DocumentExportRequest {
     @Size(max = 60)
     @Pattern(regexp = ".*\\S.*")
     private String filename;
+
+    /** 출력에만 적용할 임시 디자인 */
+    @Schema(description = "디자인 내부 orientation은 PORTRAIT 또는 LANDSCAPE로 변경 가능. 1부터 시작하는 페이지 번호와 그리드 페이지 디자인. 원본에는 저장하지 않음")
+    private Map<@Positive Integer, @NotNull Map<String, Object>> designs;
 
     /** 출력에만 적용할 임시 본문 */
     @Schema(description = "원문을 대체할 블록 또는 문단 목록. 생략한 위치는 저장된 본문을 사용")
