@@ -7,7 +7,7 @@ const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = pro
 const configured = CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM
 
 // Run against Vite. All API requests, including generation, stay inside the browser fixture.
-async function openGuide(t, handleRequest, handleConnection) {
+async function openGuide(t, handleRequest, handleConnection, readJob = () => examples.applied.body.response) {
   const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
   const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
   t.after(() => browser.close())
@@ -32,7 +32,7 @@ async function openGuide(t, handleRequest, handleConnection) {
     }
     if (path === '/api/documents/42/generation-jobs') return respond({ job_id: randomUUID() }, 202)
     if (path.startsWith('/api/generation-jobs/')) {
-      return respond({ ...examples.applied.body.response, job_id: path.split('/').pop() })
+      return respond({ ...readJob(), job_id: path.split('/').pop() })
     }
     if (!opened) return respond(guide)
     return handleRequest({ request, respond, guide })
@@ -148,4 +148,33 @@ test('AI settings preserve manual edits and refresh generation access on return'
   assert.ok(await button('전체 생성').isEnabled())
   assert.equal(await button('AI 설정으로 이동').count(), 0)
   assert.deepEqual(writes, ['PATCH'])
+})
+
+test('usage limit keeps the account connected until a manual retry succeeds', options, async t => {
+  let attempts = 0
+  let limited = false
+  const { page, button } = await openGuide(t, ({ respond, guide }) => respond(guide),
+    (request, respond) => respond({
+      connectionStatus: 'READY', operationStatus: 'IDLE', generationAvailable: !limited,
+      ...(limited && { usageLimitReached: true }),
+    }), () => {
+      limited = ++attempts === 1
+      return (limited ? examples.usage_limit_failure : examples.applied).body.response
+    })
+  await button('전체 생성').click()
+  await button('전체 생성 재시도').waitFor()
+  await button('AI 설정으로 이동').click()
+  await page.getByText('연결됨 · ChatGPT 플랜 사용 권한이 있어요.').waitFor()
+  await page.getByText(/최근 생성 요청에서 ChatGPT 사용 한도/).waitFor()
+  await button('상태 새로고침').click()
+  await page.getByText('연결 상태를 새로고침했어요.').waitFor()
+  await button('가이드 편집으로 돌아가기').click()
+  await button('선택 생성 재시도').waitFor()
+  assert.equal(attempts, 1)
+  await button('전체 생성 재시도').click()
+  await page.getByText('생성한 초안을 가이드에 반영했어요.').waitFor()
+  await page.waitForSelector('button[value="ALL"]:enabled')
+  assert.ok(await button('전체 생성').isEnabled())
+  assert.equal(await page.getByText(/최근 생성 요청에서 ChatGPT 사용 한도/).count(), 0)
+  assert.equal(attempts, 2)
 })

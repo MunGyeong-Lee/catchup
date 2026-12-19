@@ -183,6 +183,44 @@ public class GenerationJobStatusIntegrationTest {
         }
     }
 
+    /** 같은 연결에서 한도 초과 후 일반 실패가 발생해도 성공할 때까지 안내를 유지한다. */
+    @Test
+    public void clearsUsageLimitOnlyAfterSuccessfulGeneration() {
+        when(this.aiConnectionCredentialRepository.loadInstallation())
+                .thenReturn(Optional.of(AiInstallationConnectionVo.of(this.requesterId, this.connectionId)));
+        AiAccountIdentityVo identity = AiAccountIdentityVo.of(this.connectionId, this.requesterId, "issuer", "sub", "client");
+        when(this.aiConnectionCredentialRepository.loadConnection(this.connectionId)).thenReturn(Optional.of(
+                AiConnectionCredentialsVo.of(identity, "access", "refresh", "id", Instant.now().plusSeconds(600),
+                        Set.of("chatgpt.tokens.use.direct"))));
+        this.assertConnectionLimit(false);
+        for (GenerationJobFailureReason reason : List.of(GenerationJobFailureReason.USAGE_LIMIT_REACHED,
+                GenerationJobFailureReason.GENERATION_FAILED)) {
+            GenerationJobEntity failedJob = this.createJob("generation_failure");
+            failedJob.markRunning();
+            failedJob.markFailed(reason);
+            this.generationJobRepository.saveAndFlush(failedJob);
+            this.assertConnectionLimit(true);
+            assertThat(this.generationJobRepository.findLatestUsageLimitReached(this.requesterId, UUID.randomUUID()))
+                    .isEmpty();
+            assertThat(this.generationJobRepository.findLatestUsageLimitReached(UUID.randomUUID(), this.connectionId))
+                    .isEmpty();
+        }
+        GenerationJobEntity successfulJob = this.createJob("applied");
+        successfulJob.markRunning();
+        successfulJob.markSucceeded(GenerationJobApplicationStatus.APPLIED, List.of("첫 번째 초안", "두 번째 초안"));
+        this.generationJobRepository.saveAndFlush(successfulJob);
+        this.assertConnectionLimit(false);
+    }
+
+    /** 현재 연결의 인증 상태와 생성 한도 안내를 실제 HTTP 응답에서 대조한다. */
+    private void assertConnectionLimit(boolean limited) {
+        JsonNode status = this.send(HttpRequest.newBuilder(URI.create(this.origin + "/api/ai/connection")), 200)
+                .path("response");
+        assertThat(status.path("connectionStatus").asString()).isEqualTo("READY");
+        assertThat(status.path("generationAvailable").asBoolean()).isEqualTo(!limited);
+        assertThat(status.path("usageLimitReached").asBoolean(false)).isEqualTo(limited);
+    }
+
     @Test
     public void documentsPublicStatusFields() {
         HttpRequest request = HttpRequest.newBuilder(URI.create(this.origin + "/v3/api-docs")).build();

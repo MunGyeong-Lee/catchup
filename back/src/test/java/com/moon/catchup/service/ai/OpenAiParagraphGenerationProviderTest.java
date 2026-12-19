@@ -307,6 +307,27 @@ public class OpenAiParagraphGenerationProviderTest {
         assertEquals(0, this.generationRequests.get());
     }
 
+    /** HTTP 200으로 열린 스트림의 중첩 오류를 사용량 한도로 분류한다. */
+    @Test
+    public void mapsNestedUsageLimit() throws Exception {
+        this.connectReady();
+        this.responseBody = event("""
+                {"type":"error","sequence_number":1,"error":{"type":"invalid_request_error",\
+                 "code":"subscription_sharing_usage_limit_exceeded","message":"private detail","param":null}}
+                """);
+        this.assertGenerationError(ErrorCode.AI_GENERATION_USAGE_LIMIT);
+    }
+
+    /** 최상위 코드만 전달하는 기존 스트림도 같은 오류로 분류한다. */
+    @Test
+    public void mapsTopLevelUsageLimit() throws Exception {
+        this.connectReady();
+        this.responseBody = event("""
+                {"type":"error","code":"subscription_sharing_usage_limit_exceeded"}
+                """);
+        this.assertGenerationError(ErrorCode.AI_GENERATION_USAGE_LIMIT);
+    }
+
     @Test
     public void mapsUsageLimitAfterTextHasStarted() throws Exception {
         this.connectReady();

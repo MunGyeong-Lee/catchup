@@ -23,7 +23,7 @@ public class AiConnectionController implements AiConnectionDocs {
     private final AiConnectionManagementService aiConnectionManagementService;
 
     /**
-     * 새 AI 연결 시작
+     * AI 연결 및 재연결 시작
      *
      * @return 202 Accepted와 현재 연결 및 로그인 진행 상태
      * @throws ApiException 다른 관리 작업이 진행 중이거나, 보호 저장소를 사용할 수 없거나 로그인 작업을 접수할 수 없는 경우
@@ -82,5 +82,16 @@ public class AiConnectionController implements AiConnectionDocs {
     @DeleteMapping
     public ResponseVo disconnect() {
         return ResponseVo.buildResponse(AiConnectionStatusResponse.from(this.aiConnectionManagementService.disconnect()));
+    }
+
+    /**
+     * AI 연결 정보 초기화
+     * @return 200 OK와 미등록 상태
+     * @throws ApiException 다른 관리 작업이 진행 중이거나 저장소를 변경할 수 없는 경우
+     */
+    @Override
+    @DeleteMapping("/registration")
+    public ResponseVo resetRegistration() {
+        return ResponseVo.buildResponse(AiConnectionStatusResponse.from(this.aiConnectionManagementService.resetRegistration()));
     }
 }

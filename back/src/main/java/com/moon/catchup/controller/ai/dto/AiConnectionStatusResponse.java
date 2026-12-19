@@ -22,8 +22,13 @@ public final class AiConnectionStatusResponse {
     private final AiConnectionOperationStatus operationStatus;
 
     /** 저장된 자격으로 생성할 수 있는지 여부 */
-    @Schema(description = "저장된 플랜 권한과 아직 유효한 접근 자격이 있으면 true입니다.")
+    @Schema(description = "READY 상태이며 현재 연결에서 확인된 사용 한도 초과가 없으면 true입니다.")
     private final boolean generationAvailable;
+
+    /** 현재 연결에서 마지막 생성 요청으로 확인한 사용 한도 초과 여부 */
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    @Schema(description = "한도 초과가 확인된 경우에만 true로 반환합니다. 같은 연결로 이후 접수한 생성 작업이 성공하면 해제됩니다.")
+    private final boolean usageLimitReached;
 
     /** 인증 시도 식별자 */
     @Schema(description = "콜백 대기 중에만 반환하는 취소 대상 식별자입니다.")
@@ -39,6 +44,7 @@ public final class AiConnectionStatusResponse {
         this.connectionStatus = status.getConnectionStatus();
         this.operationStatus = status.getOperationStatus();
         this.generationAvailable = status.isGenerationAvailable();
+        this.usageLimitReached = status.isUsageLimitReached();
     }
 
     /**

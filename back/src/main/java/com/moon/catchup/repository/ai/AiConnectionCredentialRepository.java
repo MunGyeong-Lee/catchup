@@ -90,5 +90,8 @@ public interface AiConnectionCredentialRepository {
          * @param credentials 잠긴 연결 식별자에 해당하는 등록
          */
         public void save(AiConnectionCredentialsVo credentials);
+
+        /** 연결 잠금 안에서 토큰 폐기가 끝난 등록 파일을 제거한다. */
+        public void deleteRegistration();
     }
 }
