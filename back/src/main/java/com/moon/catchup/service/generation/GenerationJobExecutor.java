@@ -17,6 +17,7 @@ import com.moon.catchup.domain.generation.GenerationInputVo;
 import com.moon.catchup.domain.generation.GenerationJobEntity;
 import com.moon.catchup.domain.generation.GenerationJobFailureReason;
 import com.moon.catchup.domain.generation.GenerationTargetInputVo;
+import com.moon.catchup.domain.guid.GuidType;
 import com.moon.catchup.service.ai.AiParagraphGenerationProvider;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
@@ -161,7 +162,7 @@ public class GenerationJobExecutor {
     }
 
     /**
-     * 접수 시 저장된 입력과 연결을 사용해 대상별 초안을 가이드 순서로 생성한다.
+     * 접수 시 저장된 입력과 연결을 사용해 자기소개서는 문항별로, 그리드는 블록별로 생성한다.
      *
      * @param job 선점을 커밋한 실행 작업
      * @return 제공자가 반환한 대상별 초안
@@ -169,6 +170,9 @@ public class GenerationJobExecutor {
      */
     private List<AiGeneratedParagraphVo> generateParagraphs(GenerationJobEntity job) {
         GenerationInputVo input = job.getInput();
+        if (input.getGuidType() == GuidType.COVER_LETTER) {
+            return new CoverLetterGenerator(this.aiParagraphGenerationProvider).generate(job, input);
+        }
         List<AiGeneratedParagraphVo> paragraphList = new ArrayList<>();
         for (GenerationTargetInputVo target : input.getTargetList()) {
             UUID targetId = targetId(job.getJobId(), paragraphList.size());
@@ -216,7 +220,7 @@ public class GenerationJobExecutor {
      * @param index 0부터 시작하는 대상 순번
      * @return 대상 상관 ID
      */
-    private static UUID targetId(UUID jobId, int index) {
+    protected static UUID targetId(UUID jobId, int index) {
         return UUID.nameUUIDFromBytes((jobId + ":" + index).getBytes(StandardCharsets.UTF_8));
     }
 
@@ -236,7 +240,7 @@ public class GenerationJobExecutor {
      * @param paragraphList 제공자가 반환한 전체 대상의 문단 목록
      */
     public record DraftGenerated(UUID jobId, List<AiGeneratedParagraphVo> paragraphList) {
-        private static final int MAX_CODE_POINTS = 2_000;
+        protected static final int MAX_CODE_POINTS = 2_000;
 
         public DraftGenerated {
             paragraphList = List.copyOf(paragraphList);

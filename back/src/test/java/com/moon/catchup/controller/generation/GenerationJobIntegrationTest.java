@@ -77,6 +77,18 @@ public class GenerationJobIntegrationTest {
                     }
                     return AiGeneratedParagraphVo.of(invocation.getArgument(2), "초안");
                 });
+        when(this.aiParagraphGenerationProvider.generateCoverLetterAnswer(eq(this.requesterId),
+                eq(this.connectionId), anyString())).thenAnswer(invocation -> {
+                    if (!this.providerGate.await(15, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Provider timeout");
+                    }
+                    JsonNode request = this.jsonMapper.readTree(invocation.getArgument(2, String.class));
+                    return request.path("targetParagraphIds").size() == 1 ? """
+                            {"paragraphs":[{"paragraphId":2,"content":"초안"}]}
+                            """ : """
+                            {"paragraphs":[{"paragraphId":9,"content":"초안"},{"paragraphId":2,"content":"초안"}]}
+                            """;
+                });
         this.documentId = this.jdbcTemplate.queryForObject("""
                 INSERT INTO guids (guid_type, title, status, content)
                 VALUES ('COVER_LETTER', '가이드', 'DRAFT', '{

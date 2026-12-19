@@ -152,6 +152,42 @@ public class OpenAiParagraphGenerationProviderTest {
         assertFalse(body.contains("rotated-refresh-token"));
     }
 
+    @Test
+    public void sendsOneStructuredQuestionWithSeparateInstructionsAndReturnsTheCompletedJson() throws Exception {
+        AiInstallationConnectionVo account = this.connectReady();
+        String input = """
+                {"question":"지원 동기","paragraphs":[{"paragraphId":2,"guidelines":"행동을 설명하세요."}]}
+                """;
+        String answer = """
+                {"paragraphs":[{"paragraphId":2,"content":"직접 점검했습니다."}]}
+                """;
+        JsonMapper mapper = JsonMapper.shared();
+        this.responseBody = event(COMPLETED.replace(mapper.writeValueAsString(PARAGRAPH),
+                mapper.writeValueAsString(answer)));
+
+        assertEquals(answer, this.provider.generateCoverLetterAnswer(
+                account.getLocalUserId(), account.getConnectionId(), input));
+
+        assertEquals(1, this.generationRequests.get());
+        JsonNode request = mapper.readTree(this.requestBody.get());
+        assertEquals(input, request.path("input").get(0).path("content").asString());
+        String instructions = request.path("instructions").asString();
+        assertTrue(instructions.startsWith("당신은 지원자의 실제 경험을 바탕으로 자기소개서를 작성하는 전문 인사 담당자입니다."));
+        assertTrue(instructions.contains("직무별 교정 예시"));
+        assertTrue(instructions.contains("답변 전체를 한 번에 검토"));
+        assertFalse(instructions.contains("지원 동기"));
+        assertFalse(instructions.contains("single line"));
+        JsonNode format = request.path("text").path("format");
+        assertEquals("json_schema", format.path("type").asString());
+        assertTrue(format.path("strict").asBoolean());
+        JsonNode schema = format.path("schema");
+        assertFalse(schema.path("additionalProperties").asBoolean());
+        JsonNode item = schema.path("properties").path("paragraphs").path("items");
+        assertEquals(mapper.valueToTree(List.of("paragraphId", "content")), item.path("required"));
+        assertEquals("integer", item.path("properties").path("paragraphId").path("type").asString());
+        assertEquals("string", item.path("properties").path("content").path("type").asString());
+    }
+
     /** UI 연결을 B로 바꿔도 고정한 A의 토큰으로만 제공자에 접근한다. */
     @Test
     public void usesPinnedConnectionAfterSwitchingCurrentAccount() throws Exception {

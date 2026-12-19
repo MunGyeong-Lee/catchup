@@ -16,6 +16,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -26,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
@@ -53,6 +55,9 @@ import tools.jackson.databind.json.JsonMapper;
 public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationProvider {
     private static final String MODEL = "gpt-6.2-sol";
     private static final int MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+
+    private static final String COVER_LETTER_INSTRUCTIONS = String.join("\n\n",
+            readPrompt("system.md"), readPrompt("writing-examples.md"), readPrompt("review.md"));
 
     private final AiAccountConnectionService aiAccountConnectionService;
     private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
@@ -110,6 +115,42 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
         }
     }
 
+    /** {@inheritDoc} */
+    @Override
+    public String generateCoverLetterAnswer(UUID requesterId, UUID connectionId, String input) {
+        if (requesterId == null || connectionId == null || input == null || input.isBlank()) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST);
+        }
+        try {
+            return this.aiAccountConnectionService.withPlanAccess(requesterId, connectionId,
+                    accessToken -> this.requestOutput(accessToken, input, COVER_LETTER_INSTRUCTIONS, coverLetterFormat()));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ApiException(ErrorCode.AI_GENERATION_UNAVAILABLE);
+        }
+    }
+
+    private static String readPrompt(String fileName) {
+        try {
+            return new ClassPathResource("prompts/cover-letter/" + fileName)
+                    .getContentAsString(StandardCharsets.UTF_8).strip();
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot load cover letter prompt " + fileName, e);
+        }
+    }
+
+    private static Map<String, Object> coverLetterFormat() {
+        Map<String, Object> paragraphSchema = Map.of(
+                "type", "object", "additionalProperties", false,
+                "properties", Map.of("paragraphId", Map.of("type", "integer"), "content", Map.of("type", "string")),
+                "required", List.of("paragraphId", "content"));
+        Map<String, Object> answerSchema = Map.of(
+                "type", "object", "additionalProperties", false,
+                "properties", Map.of("paragraphs", Map.of("type", "array", "items", paragraphSchema)),
+                "required", List.of("paragraphs"));
+        return Map.of("type", "json_schema", "name", "cover_letter_answer", "strict", true, "schema", answerSchema);
+    }
+
     private static void validateInput(UUID targetId, String input) {
         if (targetId == null || input == null || input.isBlank()) {
             throw new ApiException(ErrorCode.INVALID_REQUEST);
@@ -117,8 +158,8 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
     }
 
     private AiGeneratedParagraphVo generateParagraph(UUID targetId, String input, String accessToken) {
-        this.requireModel(accessToken);
-        return AiGeneratedParagraphVo.of(targetId, this.requestParagraph(accessToken, input));
+        return AiGeneratedParagraphVo.of(targetId, this.requestOutput(accessToken, input,
+                "Write exactly one plain-text paragraph on a single line.", null));
     }
 
     private void requireModel(String accessToken) {
@@ -135,17 +176,22 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
         throw new ApiException(ErrorCode.AI_GENERATION_MODEL_UNAVAILABLE);
     }
 
-    private String requestParagraph(String accessToken, String input) {
-        String body = this.jsonMapper.writeValueAsString(Map.of(
-                "model", MODEL,
-                "input", List.of(Map.of("role", "user", "content", input)),
-                "instructions", "Write exactly one plain-text paragraph on a single line.",
-                "store", false,
-                "stream", true));
+    private String requestOutput(String accessToken, String input, String instructions, Map<String, Object> format) {
+        this.requireModel(accessToken);
+        Map<String, Object> requestBody = new LinkedHashMap<>();
+        requestBody.put("model", MODEL);
+        requestBody.put("input", List.of(Map.of("role", "user", "content", input)));
+        requestBody.put("instructions", instructions);
+        requestBody.put("store", false);
+        requestBody.put("stream", true);
+        if (format != null) {
+            requestBody.put("text", Map.of("format", format));
+        }
+        String body = this.jsonMapper.writeValueAsString(requestBody);
         HttpRequest request = this.request("responses", accessToken, "text/event-stream")
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build();
-        return this.exchange(request, this::readParagraph);
+        return this.exchange(request, this::readOutput);
     }
 
     private HttpRequest.Builder request(String path, String accessToken, String accept) {
@@ -210,7 +256,7 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
         }
     }
 
-    private String readParagraph(HttpResponse<InputStream> response) throws IOException {
+    private String readOutput(HttpResponse<InputStream> response) throws IOException {
         List<String> contentTypeList = response.headers().allValues("Content-Type");
         if (!contentTypeList.isEmpty()) {
             String mediaType = contentTypeList.getFirst().split(";", 2)[0].strip();
@@ -270,7 +316,7 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
         JsonNode event = this.jsonMapper.readTree(eventData);
         JsonNode response = event.path("response");
         return switch (event.path("type").asString("")) {
-            case "response.completed" -> readCompletedParagraph(response);
+            case "response.completed" -> readCompletedOutput(response);
             case "response.failed" -> throw providerError(200, response.path("error").path("code").asString(""));
             case "error" -> throw providerError(200, event.path("code").asString(""));
             case "response.incomplete", "" -> throw invalidResponse();
@@ -278,7 +324,7 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
         };
     }
 
-    private static String readCompletedParagraph(JsonNode response) {
+    private static String readCompletedOutput(JsonNode response) {
         JsonNode outputList = response.path("output");
         if (!"completed".equals(response.path("status").asString()) || !outputList.isArray()) {
             throw invalidResponse();
