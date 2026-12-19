@@ -1,7 +1,6 @@
 package com.moon.catchup.controller.generation;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -22,7 +21,6 @@ import java.util.UUID;
 import com.moon.catchup.controller.generation.dto.GenerationJobStatusResponse;
 import com.moon.catchup.domain.ai.AiAccountIdentityVo;
 import com.moon.catchup.domain.ai.AiConnectionCredentialsVo;
-import com.moon.catchup.domain.ai.AiGeneratedParagraphVo;
 import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
 import com.moon.catchup.domain.generation.GenerationContextVo;
 import com.moon.catchup.domain.generation.GenerationInputVo;
@@ -157,8 +155,11 @@ public class GenerationJobStatusIntegrationTest {
         when(this.aiConnectionCredentialRepository.loadConnection(this.connectionId)).thenReturn(Optional.of(
                 AiConnectionCredentialsVo.of(identity, "access", "refresh", "id", Instant.now().plusSeconds(600),
                         Set.of("chatgpt.tokens.use.direct"))));
-        when(this.aiParagraphGenerationProvider.generate(eq(this.requesterId), eq(this.connectionId),
-                any(UUID.class), anyString())).thenAnswer(call -> AiGeneratedParagraphVo.of(call.getArgument(2), "초안"));
+        when(this.aiParagraphGenerationProvider.generateCoverLetterAnswer(eq(this.requesterId),
+                eq(this.connectionId), anyString()))
+                .thenReturn("""
+                {"paragraphs":[{"paragraphId":9,"content":"초안"}]}
+                """);
         Long documentId = this.jdbcTemplate.queryForObject("""
                 INSERT INTO guids (guid_type, title, status, content)
                 VALUES ('COVER_LETTER', '가이드', 'DRAFT', '{

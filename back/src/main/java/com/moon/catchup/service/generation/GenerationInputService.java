@@ -116,7 +116,7 @@ public class GenerationInputService {
                 contextList.add(context);
             }
         });
-        return GenerationInputVo.of(guid, targetList, contextList);
+        return GenerationInputVo.of(guid, targetList, contextList, !requestedTargets.isEmpty());
     }
 
     /**
@@ -161,8 +161,8 @@ public class GenerationInputService {
                 CoverLetterParagraphVo paragraph = paragraphList.get(index);
                 GenerationTargetVo position = GenerationTargetVo.ofParagraph(page.getPageNumber(),
                         paragraph.getParagraphId());
-                GenerationContextVo context = GenerationContextVo.of(position, page.getQuestion(), index + 1,
-                        bodyByPosition.get(position));
+                GenerationContextVo context = GenerationContextVo.ofParagraph(position, page.getQuestion(),
+                        index + 1, bodyByPosition.get(position), paragraph.getGuidelines());
                 inputsByContext.put(context, () -> this.copyTarget(context, page.getMaterials(), null, null,
                         page.getGuidelines(), paragraph.getGuidelines()));
             }

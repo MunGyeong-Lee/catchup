@@ -18,6 +18,7 @@ public final class GenerationInputVo {
     private final Instant requestedDocumentUpdatedAt;
     private final List<GenerationTargetInputVo> targetList;
     private final List<GenerationContextVo> contextList;
+    private final boolean selected;
 
     /**
      * 가이드 메타데이터와 검증된 대상 및 문맥 목록을 복사한다.
@@ -26,6 +27,7 @@ public final class GenerationInputVo {
      * @param title 가이드 제목
      * @param requestedDocumentUpdatedAt 입력을 복사한 가이드 수정 시각
      * @param targetList {@link GenerationTargetInputVo 생성 대상 입력} 목록
+     * @param selected 부분 재생성 여부. 이전 스냅샷이면 문맥 유무로 추론한다.
      * @param contextList 다른 작성 위치의 {@link GenerationContextVo 문맥} 목록
      */
     @JsonCreator
@@ -35,13 +37,15 @@ public final class GenerationInputVo {
             @JsonProperty("title") String title,
             @JsonProperty("requestedDocumentUpdatedAt") Instant requestedDocumentUpdatedAt,
             @JsonProperty("targetList") List<GenerationTargetInputVo> targetList,
-            @JsonProperty("contextList") List<GenerationContextVo> contextList) {
+            @JsonProperty("contextList") List<GenerationContextVo> contextList,
+            @JsonProperty("selected") Boolean selected) {
         this.documentId = documentId;
         this.guidType = guidType;
         this.title = title;
         this.requestedDocumentUpdatedAt = requestedDocumentUpdatedAt;
         this.targetList = List.copyOf(targetList);
         this.contextList = List.copyOf(contextList);
+        this.selected = selected == null ? !contextList.isEmpty() : selected;
     }
 
     /**
@@ -53,7 +57,20 @@ public final class GenerationInputVo {
      */
     public static GenerationInputVo of(GuidVo guid, List<GenerationTargetInputVo> targetList,
                                        List<GenerationContextVo> contextList) {
+        return of(guid, targetList, contextList, !contextList.isEmpty());
+    }
+
+    /**
+     * 모든 문단을 선택한 부분 재생성도 전체 생성과 구분해 복사한다.
+     * @param guid 저장된 가이드
+     * @param targetList 생성 대상
+     * @param contextList 미선택 문맥
+     * @param selected 부분 재생성 여부
+     * @return 생성 입력 복사본
+     */
+    public static GenerationInputVo of(GuidVo guid, List<GenerationTargetInputVo> targetList,
+                                       List<GenerationContextVo> contextList, boolean selected) {
         return new GenerationInputVo(guid.getGuidId(), guid.getGuidType(), guid.getTitle(), guid.getUpdatedAt(),
-                targetList, contextList);
+                targetList, contextList, selected);
     }
 }
