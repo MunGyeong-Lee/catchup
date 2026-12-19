@@ -1,3 +1,5 @@
+import { ImageContent } from './ImageEditor.jsx'
+import { RichContent } from './RichContent.jsx'
 import { getPageLayout } from './freeformLayout.js'
 import './FreeformPage.css'
 
@@ -38,21 +40,9 @@ function blockStyle(block, layout, commonStyle = {}, type) {
   return css
 }
 
-export function BlockContent({ content = [] }) {
-  return content.map((item, index) => {
-    if (item.type === 'TEXT') return <div key={item.id ?? index}>{item.text}</div>
-    return (
-      <div key={item.id ?? index} className="freeform-card">
-        {item.title && <strong>{item.title}</strong>}
-        {item.items?.map((field, i) => <div key={field.id ?? i}>{field.label} {field.value}</div>)}
-      </div>
-    )
-  })
-}
-
 /** Shared template/guide view. Geometry and stacking stay independent of content rendering. */
 export function FreeformPage({ page, selectedIds = [], onSelect, onDoubleClick, renderContent,
-  showGrid, children, surfaceProps }) {
+  showGrid, children, surfaceProps, editingId }) {
   const layout = getPageLayout(page)
   const { margins, width, height } = layout
   const contentPosition = { left: margins.left / width * 100 + '%', top: margins.top / height * 100 + '%',
@@ -66,11 +56,12 @@ export function FreeformPage({ page, selectedIds = [], onSelect, onDoubleClick, 
           const label = block.title || `블록 ${index + 1}`
           return (
             <div key={block.id} data-block-id={block.id} className="freeform-block"
-              data-selected={selectedIds.includes(block.id)} style={blockStyle(design, layout, page.design.commonStyle, block.type)}
-              role="button" tabIndex={0} aria-label={label} aria-pressed={selectedIds.includes(block.id)}
+              data-selected={selectedIds.includes(block.id)} data-editing={editingId === block.id || undefined} style={blockStyle(design, layout, page.design.commonStyle, block.type)}
+              role={editingId === block.id ? undefined : "button"} tabIndex={editingId === block.id ? -1 : 0} aria-label={label} aria-pressed={selectedIds.includes(block.id)}
               onClick={event => onSelect?.(block.id, event)}
               onDoubleClick={event => onDoubleClick?.(block.id, event)}
               onKeyDown={event => {
+                if (event.target !== event.currentTarget) return
                 if (event.key === 'Enter' || event.key === ' ') {
                   event.preventDefault()
                   onSelect?.(block.id, event)
@@ -78,8 +69,10 @@ export function FreeformPage({ page, selectedIds = [], onSelect, onDoubleClick, 
               }}>
               <span className="freeform-background" style={backgroundStyle(design.style?.background)} />
               <div className="freeform-content">
-                {renderContent ? renderContent(block, design) : design.content?.length
-                  ? <BlockContent content={design.content} /> : <span className="freeform-placeholder">{label}</span>}
+                {renderContent?.(block, design) ?? (block.type === 'IMAGE_PLACEHOLDER' && design.photo
+                  ? <ImageContent design={design} /> : design.content?.length
+                    ? <RichContent content={design.content} commonStyle={page.design.commonStyle} style={design.style} />
+                    : <span className="freeform-placeholder">{label}</span>)}
               </div>
             </div>
           )

@@ -70,8 +70,19 @@ public final class GridPageDesign {
         if (!blocks.keySet().equals(blockIds)) {
             throw invalid("자유 배치의 블록 식별자를 페이지 블록과 일치시켜 주세요.");
         }
-        for (String blockId : blockIds) {
-            validateBlock(fields(blocks, blockId), width, height);
+        for (GridTemplateBlockVo block : blockList) {
+            Map<?, ?> layout = fields(blocks, Integer.toString(block.getId()));
+            validateBlock(layout, width, height);
+            if (layout.containsKey("photo")) {
+                if (block.getType() != TemplateBlockType.IMAGE_PLACEHOLDER) {
+                    throw invalid("이미지 편집 정보는 이미지 블록에만 적용할 수 있습니다.");
+                }
+                BlockPhotoVo.from(fields(layout, "photo"));
+            }
+            if (block.getType() != TemplateBlockType.TEXT && layout.get("content") instanceof List<?> itemList
+                    && !itemList.isEmpty()) {
+                throw invalid("본문은 텍스트 블록에만 작성할 수 있습니다.");
+            }
         }
         return copyFields(design, 0);
     }
@@ -113,7 +124,91 @@ public final class GridPageDesign {
                         || item.containsKey("text") && !(item.get("text") instanceof String)) {
                     throw invalid("콘텐츠의 식별자, 유형과 본문을 확인해 주세요.");
                 }
+                validateContent(item);
             }
+        }
+    }
+
+    /**
+     * 구분선과 문단 및 카드의 표시값을 검증한다. 기존 컴포넌트의 식별자와 작성 영역은 그대로 보존한다.
+     * @param item 블록 내부 콘텐츠 하나
+     */
+    private static void validateContent(Map<?, ?> item) {
+        if ("DIVIDER".equals(item.get("type"))) {
+            optionalNumber(item, "width", 0.5, 10);
+            oneOf(item, "style", Set.of("SOLID", "DASHED", "DOTTED", "DOUBLE"));
+            return;
+        }
+        if (!"TEXT".equals(item.get("type"))) {
+            if (item.containsKey("title") && !(item.get("title") instanceof String)) {
+                throw invalid("카드 제목을 확인해 주세요.");
+            }
+            validateRun(fields(item, "titleStyle"));
+            if (item.containsKey("items")) {
+                if (!(item.get("items") instanceof List<?> fieldList)) throw invalid("카드 항목을 확인해 주세요.");
+                for (Object value : fieldList) {
+                    if (!(value instanceof Map<?, ?> field)) throw invalid("카드 항목을 확인해 주세요.");
+                    if (field.containsKey("label") && !(field.get("label") instanceof String)
+                            || field.containsKey("value") && !(field.get("value") instanceof String)) {
+                        throw invalid("카드에 표시할 항목명과 값을 문자열로 입력해 주세요.");
+                    }
+                    validateRun(fields(field, "labelStyle"));
+                    validateRun(fields(field, "valueStyle"));
+                }
+            }
+            return;
+        }
+        oneOf(item, "align", Set.of("LEFT", "CENTER", "RIGHT", "JUSTIFY"));
+        oneOf(item, "list", Set.of("NONE", "BULLET", "NUMBER"));
+        optionalNumber(item, "lineHeight", 100, 300);
+        for (String key : List.of("spaceBefore", "spaceAfter", "indent")) optionalNumber(item, key, 0, 200);
+        if (!item.containsKey("runs")) return;
+        if (!(item.get("runs") instanceof List<?> runList)) throw invalid("서식 구간 목록을 확인해 주세요.");
+        StringBuilder text = new StringBuilder();
+        for (Object value : runList) {
+            if (!(value instanceof Map<?, ?> run) || !(run.get("text") instanceof String part)) {
+                throw invalid("서식 구간에 문자를 입력해 주세요.");
+            }
+            validateRun(run);
+            text.append(part);
+        }
+        if (!text.toString().equals(item.get("text"))) throw invalid("문단과 서식 구간의 내용이 다릅니다.");
+    }
+
+    /**
+     * 카드 항목과 부분 서식의 공통 속성을 검사한다.
+     * @param run 개별 서식
+     */
+    private static void validateRun(Map<?, ?> run) {
+        optionalNumber(run, "fontSize", 6, 72);
+        optionalNumber(run, "letterSpacing", -1, 20);
+        for (String key : List.of("bold", "italic", "underline", "strike")) {
+            if (run.containsKey(key) && !(run.get(key) instanceof Boolean)) throw invalid("글자 서식을 확인해 주세요.");
+        }
+        if (run.containsKey("highlight") && (!(run.get("highlight") instanceof String color)
+                || !COLOR.matcher(color).matches())) throw invalid("형광펜 색상을 확인해 주세요.");
+    }
+
+    /**
+     * 입력된 수치만 허용 범위를 검사한다.
+     * @param source 서식 객체
+     * @param key 속성명
+     * @param min 최솟값
+     * @param max 최댓값
+     */
+    private static void optionalNumber(Map<?, ?> source, String key, double min, double max) {
+        if (source.containsKey(key)) number(source.get(key), min, max);
+    }
+
+    /**
+     * 입력된 선택 항목을 검사한다.
+     * @param source 서식 객체
+     * @param key 속성명
+     * @param allowed 허용된 값
+     */
+    private static void oneOf(Map<?, ?> source, String key, Set<String> allowed) {
+        if (source.containsKey(key) && (!(source.get(key) instanceof String value) || !allowed.contains(value))) {
+            throw invalid("지원하지 않는 문단 또는 구분선 서식입니다.");
         }
     }
 

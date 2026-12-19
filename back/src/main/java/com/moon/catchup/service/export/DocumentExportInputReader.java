@@ -8,6 +8,7 @@ import java.util.Objects;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
+import com.moon.catchup.domain.export.DocumentBlockBoundsVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.ElementVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.ImageVo;
@@ -160,6 +161,8 @@ public class DocumentExportInputReader {
                 Target target = new Target(pageList.size() + 1, block.getId());
                 gridRowCount = Math.max(gridRowCount, block.getPlacement().getRow() - 1
                         + block.getPlacement().getRowSpan());
+                Map<?, ?> layout = DocumentBlockBoundsVo.fields(DocumentBlockBoundsVo.fields(page.getDesign(), "blocks"),
+                        Integer.toString(block.getId()));
                 int previousSize = elementList.size();
                 switch (block.getType()) {
                     case TEXT -> {
@@ -178,7 +181,17 @@ public class DocumentExportInputReader {
                     }
                     case IMAGE_PLACEHOLDER -> {
                         GuidImageVo image = imageByTarget.get(target);
-                        if (image != null) {
+                        if (layout.get("photo") instanceof Map<?, ?> photo) {
+                            boolean useOriginal = image != null && !photo.containsKey("src")
+                                    && !Boolean.TRUE.equals(photo.get("removed"));
+                            byte[] original = useOriginal ? this.guidImageStorage.read(guid.getGuidId(), image) : null;
+                            DocumentBlockBoundsVo area = DocumentBlockBoundsVo.imageArea(layout);
+                            ImageVo result = BlockPhotoRenderer.render(photo, original, useOriginal ? image.getAlt() : "",
+                                    area.getWidth() / DocumentBlockBoundsVo.POINTS_PER_MILLIMETER,
+                                    area.getHeight() / DocumentBlockBoundsVo.POINTS_PER_MILLIMETER,
+                                    block.getPlacement(), block.getId());
+                            if (result != null) elementList.add(result);
+                        } else if (image != null) {
                             byte[] png = this.guidImageStorage.read(guid.getGuidId(), image);
                             elementList.add(ImageVo.of(png, image.getAlt(), image.getWidth(), image.getHeight(),
                                     block.getPlacement(), block.getId()));
@@ -186,7 +199,7 @@ public class DocumentExportInputReader {
                     }
                 }
                 if (previousSize == elementList.size() && !page.getDesign().isEmpty()) {
-                    elementList.add(TextVo.of(getDefaultContent(page, block.getId()), block.getPlacement(), block.getId()));
+                    elementList.add(TextVo.of(getDefaultContent(layout), block.getPlacement(), block.getId()));
                 }
             }
             pageList.add(PageVo.of(page.getOrientation(), elementList, pageList.size() + 1, gridRowCount, page.getDesign()));
@@ -196,27 +209,32 @@ public class DocumentExportInputReader {
 
     /**
      * 미작성 블록에만 템플릿의 기본 본문과 카드 항목을 순서대로 사용한다.
-     * @param page 자유 배치 페이지
-     * @param blockId 페이지 내부 블록 식별자
-     * @return 기본 콘텐츠가 없으면 빈 문자열
+     * @param block 자유 배치의 블록별 디자인
+     * @return 서식과 구분선을 제외한 본문. 직접 저장한 본문과 같을 때만 서식을 재사용한다.
      */
-    private static String getDefaultContent(GridTemplatePageVo page, int blockId) {
-        if (!(page.getDesign().get("blocks") instanceof Map<?, ?> blocks)
-                || !(blocks.get(String.valueOf(blockId)) instanceof Map<?, ?> block)
-                || !(block.get("content") instanceof List<?> contentList)) return "";
+    public static String getDefaultContent(Map<?, ?> block) {
+        if (!(block.get("content") instanceof List<?> contentList)) return "";
         List<String> lineList = new ArrayList<>();
         for (Object value : contentList) {
-            if (!(value instanceof Map<?, ?> item)) continue;
-            if (item.get("text") instanceof String text) lineList.add(text);
-            if (item.get("title") instanceof String title) lineList.add(title);
+            if (!(value instanceof Map<?, ?> item) || "DIVIDER".equals(item.get("type"))) continue;
+            if ("TEXT".equals(item.get("type"))) {
+                lineList.add(Objects.toString(item.get("text"), ""));
+                continue;
+            }
+            List<String> cardList = new ArrayList<>();
+            if (item.get("title") instanceof String title && !title.isEmpty()) cardList.add(title);
             if (item.get("items") instanceof List<?> fieldList) {
                 for (Object field : fieldList) {
                     if (field instanceof Map<?, ?> entry) {
-                        lineList.add((Objects.toString(entry.get("label"), "") + " "
-                                + Objects.toString(entry.get("value"), "")).strip());
+                        String label = Objects.toString(entry.get("label"), "");
+                        String metric = Objects.toString(entry.get("value"), "");
+                        if (!label.isEmpty() || !metric.isEmpty()) {
+                            cardList.add(label + (label.isEmpty() || metric.isEmpty() ? "" : " ") + metric);
+                        }
                     }
                 }
             }
+            lineList.add(String.join("\n", cardList));
         }
         return String.join("\n", lineList);
     }

@@ -180,5 +180,5 @@ export function pasteBlocks(page, snapshot, createId) {
 }
 
 export function hasContent(block) {
-  return (block?.content ?? []).some(item => item.type !== 'TEXT' || item.text?.trim() || item.runs?.some(run => run.text?.trim()))
+  return Boolean(block?.photo?.src && !block.photo.removed) || (block?.content ?? []).some(item => item.type !== 'TEXT' || item.text?.trim() || item.runs?.some(run => run.text?.trim()))
 }

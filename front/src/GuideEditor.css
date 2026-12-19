@@ -218,6 +218,5 @@
 .guid-layout { grid-template-columns: minmax(0, 1fr); }
 .guid-layout .guid-preview { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .guid-layout .freeform-workspace { width: 100%; }
-.guid-layout .freeform-block img { width: 100%; height: 100%; object-fit: contain; }
 .guid-layout .freeform-block table { width: 100%; table-layout: fixed; border-collapse: collapse; }
 .guid-layout .freeform-block td { border: 1px solid currentColor; overflow-wrap: anywhere; }
