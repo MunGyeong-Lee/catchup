@@ -70,6 +70,7 @@ export function restoreTemplateDraft(template) {
   } : {
     id: index + 1,
     orientation: page.orientation,
+    ...(page.design && { design: page.design }),
     blocks: page.blocks.map(({ id, type, title, placement }) => ({
       id,
       type,
@@ -90,12 +91,15 @@ function gridPagePayload(page, fieldErrors) {
   if (page.blocks.some(block => !isGridPlacementValid(block.placement))) {
     fieldErrors.placement = '블록이 배치 범위를 벗어났습니다.'
   }
-  if (overlappingBlockIds(page.blocks).size) fieldErrors.blocks = '블록이 겹칩니다.'
-  const blocks = page.blocks.map(({ id, type, title, placement }) => {
-    const { row, column, columnSpan, rowSpan } = placement
+  if (!page.design && overlappingBlockIds(page.blocks).size) fieldErrors.blocks = '블록이 겹칩니다.'
+  // Keep the old non-overlapping grid as a fallback for readers without design support.
+  const synthesizeGrid = page.design && overlappingBlockIds(page.blocks).size > 0
+  const blocks = page.blocks.map(({ id, type, title, placement }, index) => {
+    const { row, column, columnSpan, rowSpan } = synthesizeGrid
+      ? { row: index + 1, column: 1, columnSpan: 12, rowSpan: 1 } : placement
     return { id, type, title, placement: { row, column, column_span: columnSpan, row_span: rowSpan } }
   })
-  return { orientation: page.orientation, blocks }
+  return { orientation: page.orientation, blocks, ...(page.design && { design: page.design }) }
 }
 
 function paragraphPagePayload(page, fieldErrors) {

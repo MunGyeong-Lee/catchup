@@ -5,6 +5,8 @@ import {
   adjustGridPlacement, buildTemplateRequest, gridColumnCount, isParagraphTemplate, overlappingBlockIds,
   placementsOverlap, restoreTemplateDraft, templateDocumentTypes,
 } from './templateDraft.js'
+import FreeformEditor from './FreeformEditor.jsx'
+import { convertGridPage, createFreeformPage, patchDesign } from './freeformLayout.js'
 import './TemplateEditor.css'
 
 const defaultGridRowCount = 16
@@ -82,6 +84,7 @@ function GridPageEditor({ page, overlapIds, updatePage, createId }) {
     const handle = event.target.closest('[data-handle]')?.dataset.handle ?? 'move'
     setSelectedBlockId(block?.id ?? null)
     event.preventDefault()
+    event.currentTarget.focus({ preventScroll: true })
     event.currentTarget.setPointerCapture(event.pointerId)
     dragStart.current = { cell, block, handle, pointerId: event.pointerId }
     setSelection({ placement: block ? block.placement : gridArea(cell, cell), blockId: block?.id })
@@ -131,7 +134,12 @@ function GridPageEditor({ page, overlapIds, updatePage, createId }) {
   }
 
   return (
-    <div className="template-grid-workspace">
+    <div className="template-grid-workspace" onKeyDown={event => {
+      if (event.key !== 'Backspace' || selectedBlockId == null || event.target.closest('input,select,textarea,[contenteditable=true]')) return
+      event.preventDefault()
+      updatePage({ blocks: page.blocks.filter(item => item.id !== selectedBlockId) })
+      setSelectedBlockId(null)
+    }}>
       <section className="template-grid-canvas" aria-label="용지 편집">
         <div className="template-grid-toolbar">
           <div>
@@ -147,7 +155,7 @@ function GridPageEditor({ page, overlapIds, updatePage, createId }) {
           </label>
         </div>
         <div className="template-grid-stage">
-          <div className="template-grid-preview" data-orientation={page.orientation} aria-label="블록 배치 용지"
+          <div className="template-grid-preview" tabIndex={0} data-orientation={page.orientation} aria-label="블록 배치 용지"
             style={{ '--template-grid-rows': gridRowCount, '--template-grid-columns': gridColumnCount }}
             onPointerDown={startSelection} onPointerMove={updateSelection}
             onPointerUp={finishSelection} onPointerCancel={cancelSelection} onLostPointerCapture={cancelSelection}>
@@ -326,8 +334,11 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
   const [documentType, setDocumentType] = useState(draft?.documentType ?? 'RESUME')
   const [title, setTitle] = useState(draft?.title ?? '')
   const [savedTitle, setSavedTitle] = useState(draft?.title)
-  const [gridPages, setGridPages] = useState(draft && !storedParagraphMode
-    ? draft.pages : [{ id: 1, orientation: 'PORTRAIT', blocks: [] }])
+  const [history, setHistory] = useState(() => ({
+    past: [], current: draft && !storedParagraphMode ? draft.pages : [createFreeformPage(1)], future: [],
+  }))
+  const gridPages = history.current
+  const [clipboard, setClipboard] = useState([])
   const [paragraphPages, setParagraphPages] = useState(storedParagraphMode
     ? draft.pages : [{ id: 2, paragraphs: [3] }])
   const [fieldErrors, setFieldErrors] = useState({})
@@ -335,8 +346,7 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
   const [savedId, setSavedId] = useState(null)
   const paragraphMode = isParagraphTemplate(documentType)
   const pages = paragraphMode ? paragraphPages : gridPages
-  const setPages = paragraphMode ? setParagraphPages : setGridPages
-  const overlapsByPage = paragraphMode ? [] : gridPages.map(page => overlappingBlockIds(page.blocks))
+  const overlapsByPage = paragraphMode ? [] : gridPages.map(page => page.design ? new Set() : overlappingBlockIds(page.blocks))
   const hasOverlap = overlapsByPage.some(ids => ids.size > 0)
   const pageLabel = paragraphMode ? '문항' : '페이지'
 
@@ -347,14 +357,43 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
 
   function updatePages(update) {
     clearResult()
-    setPages(update)
+    if (paragraphMode) setParagraphPages(update)
+    else setHistory(current => ({
+      past: [...current.past.slice(-49), current.current], current: update(current.current), future: [],
+    }))
+  }
+
+  function navigateHistory(redo) {
+    if (saving || paragraphMode) return
+    const { past, current, future } = history
+    if (redo ? !future.length : !past.length) return
+    clearResult()
+    setHistory(redo
+      ? { past: [...past, current], current: future[0], future: future.slice(1) }
+      : { past: past.slice(0, -1), current: past.at(-1), future: [current, ...future] })
+  }
+
+  function historyShortcut(event) {
+    if (paragraphMode || !(event.metaKey || event.ctrlKey) || event.target.closest('input,select,textarea,[contenteditable=true]')) return
+    const key = event.key.toLowerCase()
+    if (key !== 'z' && key !== 'y') return
+    event.preventDefault()
+    navigateHistory(key === 'y' || event.shiftKey)
+  }
+
+  function replacePage(page) {
+    updatePages(current => current.map(item => item.id === page.id ? page : item))
+  }
+
+  function applyToAll(changes) {
+    updatePages(current => current.map(page => patchDesign(convertGridPage(page), changes)))
   }
 
   function addPage() {
     const id = createId()
     const page = paragraphMode
       ? { id, paragraphs: [createId()] }
-      : { id, orientation: 'PORTRAIT', blocks: [] }
+      : createFreeformPage(id, gridPages[0]?.design?.commonStyle)
     updatePages(current => [...current, page])
   }
 
@@ -403,7 +442,7 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
 
   return (
     <TemplateEditorFrame saving={saving} heading={editingStoredTemplate ? '템플릿 상세' : '템플릿 작성'} onBack={onBack}>
-      <form className="ui-panel" onSubmit={saveTemplate} noValidate aria-busy={saving}>
+      <form className="ui-panel" onSubmit={saveTemplate} onKeyDown={historyShortcut} noValidate aria-busy={saving}>
         <fieldset disabled={saving}>
           <div className="template-basics">
             <div className="field">
@@ -428,6 +467,12 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
               <FieldError id="template-title-error" message={fieldErrors.title} />
             </div>
           </div>
+          {!paragraphMode && (
+            <div className="template-actions">
+              <button type="button" disabled={!history.past.length} onClick={() => navigateHistory(false)}>실행 취소</button>
+              <button type="button" disabled={!history.future.length} onClick={() => navigateHistory(true)}>다시 실행</button>
+            </div>
+          )}
           <div className="template-pages">
             {pages.map((page, index) => (
               <fieldset className="template-page" key={page.id}>
@@ -436,9 +481,21 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
                   ? <ParagraphPageEditor page={page} createId={createId} updatePage={changes => updatePages(
                       current => current.map(item => item.id === page.id ? { ...item, ...changes } : item),
                     )} />
-                  : <GridPageEditor page={page} overlapIds={overlapsByPage[index]} createId={createId} updatePage={changes => updatePages(
-                      current => current.map(item => item.id === page.id ? { ...item, ...changes } : item),
-                    )} />}
+                  : page.design ? (
+                      <>
+                        {!page.blocks.length && <button type="button" onClick={() => replacePage({
+                          id: page.id, orientation: page.orientation, blocks: [],
+                        })}>격자 편집</button>}
+                        <FreeformEditor page={page} createId={createId} updatePage={replacePage}
+                          clipboard={clipboard} onCopy={setClipboard} applyToAll={applyToAll} />
+                      </>
+                    ) : (
+                      <>
+                        <button type="button" onClick={() => replacePage(convertGridPage(page))}>자유 배치로 전환</button>
+                        <GridPageEditor page={page} overlapIds={overlapsByPage[index]} createId={createId}
+                          updatePage={changes => replacePage({ ...page, ...changes })} />
+                      </>
+                    )}
                 <div className="template-actions">
                   <button type="button" disabled={index === 0}
                     onClick={() => updatePages(current => moveItem(current, index, -1))}

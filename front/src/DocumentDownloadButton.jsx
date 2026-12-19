@@ -56,7 +56,7 @@ function PreviewDialog({ file, currentPage, onPageChange, onClose, children }) {
   )
 }
 
-function DocumentDownloadControls({ documentId, title, pages, pageNumber, bodyEdits, dirty, disabled,
+function DocumentDownloadControls({ documentId, title, pages, pageNumber, bodyEdits, designs, dirty, disabled,
   activeId, paragraphMode, beforeDownload, onEditBlock }) {
   const [format, setFormat] = useState('PDF')
   const [dpi, setDpi] = useState(150)
@@ -93,7 +93,7 @@ function DocumentDownloadControls({ documentId, title, pages, pageNumber, bodyEd
     setPending(isPreview ? 'preview' : 'download')
     setError(null)
     try {
-      const options = isPreview ? { preview: true, bodies: Object.values(bodyEdits) } : {
+      const options = isPreview ? { preview: true, bodies: Object.values(bodyEdits), designs } : {
         pages: filePages, filename: filename?.trim() || undefined, dpi: format === 'JPG' ? dpi : undefined,
       }
       const file = await fetchDocumentDownload(documentId, isPreview ? 'PDF' : format,
@@ -193,7 +193,7 @@ function DocumentDownloadControls({ documentId, title, pages, pageNumber, bodyEd
         </fieldset>
       )}
       {paragraphMode && <p>페이지 범위는 원본 문항 기준이에요. 긴 문항은 PDF에서 여러 장으로 이어질 수 있어요.</p>}
-      {dirty && <p>미리보기에는 편집 중인 본문이 반영돼요. 내려받을 때 변경 내용을 먼저 저장해요.</p>}
+      {dirty && <p>미리보기에는 편집 중인 본문과 배치가 반영돼요. 내려받을 때 변경 내용을 먼저 저장해요.</p>}
       {format === 'DOCX' && <p>Word 사용 환경에 따라 줄바꿈, 배치와 디자인이 달라질 수 있어요.</p>}
       {format === 'JPG' && (filePages ?? pages).length > 1 && <p>여러 페이지는 ZIP 파일로 내려받아요.</p>}
       {pending && <SectionMessage>{pending === 'preview' ? '미리보기를 만들고 있어요.' : '문서를 내려받고 있어요.'}</SectionMessage>}

@@ -1,6 +1,7 @@
 package com.moon.catchup.controller.template.dto;
 
 import java.util.List;
+import java.util.Map;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.moon.catchup.domain.template.TemplateBlockType;
@@ -29,6 +30,13 @@ public final class GridTemplateStructureUpdateRequest {
         @JsonProperty
         @Schema(description = "A4 용지 방향", defaultValue = "PORTRAIT")
         private TemplatePageOrientation orientation;
+
+        /** 페이지 여백과 배경, 공통 서식 및 블록 식별자별 자유 배치 */
+        @JsonProperty
+        @Schema(description = "생략하면 그리드 배치. margins(기본 각 15mm), background, commonStyle과 "
+                + "blocks[블록 ID]의 여백 안쪽 x, y, width, height(mm), zIndex, style, mode, content, groupId를 지정합니다. "
+                + "자유 배치는 겹칠 수 있으며 기존 placement는 호환을 위해 유지합니다.")
+        private Map<String, Object> design;
 
         /** 이 페이지에 배치할 블록 목록 */
         @JsonProperty

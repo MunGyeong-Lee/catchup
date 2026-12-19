@@ -66,6 +66,7 @@ async function openEditor(run) {
     await heading.getByRole('heading', { name: '템플릿', exact: true }).waitFor()
     await heading.getByRole('button', { name: '템플릿 생성', exact: true }).click()
     await page.getByRole('heading', { name: '템플릿 작성' }).waitFor()
+    await page.getByRole('button', { name: '격자 편집', exact: true }).click()
     await run(page)
   } finally {
     await browser.close()

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
@@ -16,6 +17,7 @@ import com.moon.catchup.domain.export.DocumentExportInputVo.TextVo;
 import com.moon.catchup.domain.export.DocumentExportOptionsVo;
 import com.moon.catchup.domain.guid.GridGuidContentVo;
 import com.moon.catchup.domain.guid.GuidBodyVo;
+import com.moon.catchup.domain.guid.GuidDesignVo;
 import com.moon.catchup.domain.guid.GuidEntity;
 import com.moon.catchup.domain.guid.GuidImageVo;
 import com.moon.catchup.domain.guid.GuidTableVo;
@@ -86,9 +88,11 @@ public class DocumentExportInputReader {
                 }
             }
         }
+        GuidDesignVo design = options == null ? GuidDesignVo.of(null) : options.getDesign();
+        if (paragraph && !design.isEmpty()) throw new ApiException(ErrorCode.INVALID_REQUEST);
         List<PageVo> pageList = paragraph
                 ? this.getParagraphPages(guid, bodyByTarget, overrides)
-                : this.getGridPages(guid, bodyByTarget, overrides);
+                : this.getGridPages(guid, bodyByTarget, overrides, design);
         if (!overrides.isEmpty()) throw new ApiException(ErrorCode.INVALID_REQUEST);
         if (options == null) return DocumentExportInputVo.of(guid.getTitle(), pageList);
         if (!options.getPages().isEmpty()) {
@@ -130,13 +134,14 @@ public class DocumentExportInputReader {
      * 그리드 각 블록에 같은 페이지의 저장 자료를 연결하고 등록된 PNG 사본을 읽는다.
      *
      * @param guid 잠근 그리드 가이드
+     * @param design 저장된 블록에 적용할 임시 디자인
      * @param overrides 대상을 확인할 때마다 소비하는 임시 본문
      * @param bodyByTarget 페이지와 블록별 저장 본문
      * @return 방향과 블록 배치를 보존한 페이지 목록
      * @throws ApiException 참조한 PNG를 읽을 수 없는 경우
      */
     private List<PageVo> getGridPages(GuidEntity guid, Map<Target, String> bodyByTarget,
-                                          Map<Target, String> overrides) {
+                                          Map<Target, String> overrides, GuidDesignVo design) {
         GridGuidContentVo grid = GridGuidContentVo.from(guid.getContent());
         Map<Target, GuidTableVo> tableByTarget = new HashMap<>();
         for (GuidTableVo table : grid.getTables()) {
@@ -147,7 +152,7 @@ public class DocumentExportInputReader {
             imageByTarget.put(new Target(image.getPageNumber(), image.getBlockId()), image);
         }
         List<PageVo> pageList = new ArrayList<>();
-        for (GridTemplatePageVo page : grid.getTemplateStructure().getPages()) {
+        for (GridTemplatePageVo page : design.apply(grid.getTemplateStructure()).getPages()) {
             List<ElementVo> elementList = new ArrayList<>();
             // 빈 블록도 편집기에서 차지한 행을 유지한다.
             int gridRowCount = 16;
@@ -155,6 +160,7 @@ public class DocumentExportInputReader {
                 Target target = new Target(pageList.size() + 1, block.getId());
                 gridRowCount = Math.max(gridRowCount, block.getPlacement().getRow() - 1
                         + block.getPlacement().getRowSpan());
+                int previousSize = elementList.size();
                 switch (block.getType()) {
                     case TEXT -> {
                         String text = overrides.containsKey(target)
@@ -179,9 +185,39 @@ public class DocumentExportInputReader {
                         }
                     }
                 }
+                if (previousSize == elementList.size() && !page.getDesign().isEmpty()) {
+                    elementList.add(TextVo.of(getDefaultContent(page, block.getId()), block.getPlacement(), block.getId()));
+                }
             }
-            pageList.add(PageVo.of(page.getOrientation(), elementList, pageList.size() + 1, gridRowCount));
+            pageList.add(PageVo.of(page.getOrientation(), elementList, pageList.size() + 1, gridRowCount, page.getDesign()));
         }
         return pageList;
+    }
+
+    /**
+     * 미작성 블록에만 템플릿의 기본 본문과 카드 항목을 순서대로 사용한다.
+     * @param page 자유 배치 페이지
+     * @param blockId 페이지 내부 블록 식별자
+     * @return 기본 콘텐츠가 없으면 빈 문자열
+     */
+    private static String getDefaultContent(GridTemplatePageVo page, int blockId) {
+        if (!(page.getDesign().get("blocks") instanceof Map<?, ?> blocks)
+                || !(blocks.get(String.valueOf(blockId)) instanceof Map<?, ?> block)
+                || !(block.get("content") instanceof List<?> contentList)) return "";
+        List<String> lineList = new ArrayList<>();
+        for (Object value : contentList) {
+            if (!(value instanceof Map<?, ?> item)) continue;
+            if (item.get("text") instanceof String text) lineList.add(text);
+            if (item.get("title") instanceof String title) lineList.add(title);
+            if (item.get("items") instanceof List<?> fieldList) {
+                for (Object field : fieldList) {
+                    if (field instanceof Map<?, ?> entry) {
+                        lineList.add((Objects.toString(entry.get("label"), "") + " "
+                                + Objects.toString(entry.get("value"), "")).strip());
+                    }
+                }
+            }
+        }
+        return String.join("\n", lineList);
     }
 }

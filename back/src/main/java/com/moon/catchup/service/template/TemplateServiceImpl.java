@@ -292,7 +292,7 @@ public class TemplateServiceImpl implements TemplateService {
             if (page == null) throw new ApiException(ErrorCode.INVALID_REQUEST);
             List<GridTemplateBlockUpdateVo> blockList = requireValue(page.getBlocks(), "blocks").stream()
                     .map(TemplateServiceImpl::toGridBlockUpdateVo).toList();
-            pageList.add(GridTemplatePageUpdateVo.of(page.getOrientation(), blockList));
+            pageList.add(GridTemplatePageUpdateVo.of(page.getOrientation(), blockList, page.getDesign()));
         }
         return GridTemplateStructureUpdateVo.of(pageList);
     }
@@ -345,7 +345,7 @@ public class TemplateServiceImpl implements TemplateService {
             if (page == null) throw new ApiException(ErrorCode.INVALID_REQUEST);
             List<GridTemplateBlockVo> blockList = requireValue(page.getBlocks(), "blocks").stream()
                     .map(TemplateServiceImpl::toGridBlock).toList();
-            pageList.add(GridTemplatePageVo.of(page.getOrientation(), blockList));
+            pageList.add(GridTemplatePageVo.of(page.getOrientation(), blockList).withDesign(page.getDesign()));
         }
         return GridTemplateStructureVo.of(pageList);
     }
@@ -397,7 +397,7 @@ public class TemplateServiceImpl implements TemplateService {
             if (page == null) throw new ApiException(ErrorCode.INVALID_REQUEST);
             List<GridTemplateBlockVo> blockList = requireValue(page.getBlocks(), "blocks").stream()
                     .map(TemplateServiceImpl::toGridBlock).toList();
-            pageList.add(GridTemplatePageVo.of(page.getOrientation(), blockList));
+            pageList.add(GridTemplatePageVo.of(page.getOrientation(), blockList).withDesign(page.getDesign()));
         }
         return GridTemplateStructureVo.of(pageList);
     }

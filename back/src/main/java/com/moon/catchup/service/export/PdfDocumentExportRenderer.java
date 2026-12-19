@@ -1,5 +1,6 @@
 package com.moon.catchup.service.export;
 
+import java.awt.Color;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
@@ -20,6 +21,7 @@ import com.moon.catchup.domain.export.DocumentExportInputVo.ImageVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.PageVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.TableVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.TextVo;
+import com.moon.catchup.domain.export.DocumentTextStyleVo;
 import com.moon.catchup.domain.template.TemplatePageOrientation;
 import org.apache.pdfbox.cos.COSArray;
 import org.apache.pdfbox.cos.COSInteger;
@@ -28,7 +30,9 @@ import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.font.PDType0Font;
+import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
+import org.apache.pdfbox.pdmodel.graphics.state.RenderingMode;
 import org.apache.pdfbox.pdmodel.interactive.action.PDActionURI;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink;
 import org.springframework.stereotype.Component;
@@ -50,8 +54,6 @@ import org.springframework.stereotype.Component;
 public class PdfDocumentExportRenderer implements DocumentExportRenderer {
     private static final float POINTS_PER_MILLIMETER = 72f / 25.4f;
     private static final float MARGIN = DocumentRenderingSettings.PAGE_MARGIN_MILLIMETERS * POINTS_PER_MILLIMETER;
-    private static final float FONT_SIZE = 11;
-    private static final float LINE_HEIGHT = 16;
     private static final float CELL_PADDING = 4;
     // 세로 A4의 기본 한 행에 머리글과 본문 한 줄씩을 함께 담는다.
     private static final float GRID_CELL_PADDING = 3;
@@ -100,8 +102,9 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
                 PageLayout layout = new PageLayout(document, PDType0Font.load(document, fontStream, true))) {
             for (PageVo page : input.getPages()) {
                 for (ElementVo element : page.getElements()) {
-                    if (element.getPlacement() != null && !(element instanceof ImageVo)) {
-                        float excess = layout.layoutBlock(page, element);
+                    DocumentBlockBoundsVo frame = DocumentBlockBoundsVo.of(page, element);
+                    if (frame != null) {
+                        float excess = layout.layoutBlock(page, element, frame);
                         if (excess > 0) {
                             overflowList.add(DocumentOverflowVo.of(page.getPageNumber(), element.getBlockId(), excess));
                         }
@@ -145,6 +148,8 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
         private PDRectangle pageSize;
         private PDPageContentStream content;
         private float cursor;
+        private float fontSize = 11;
+        private float lineHeight = 16;
         private float horizontalExcess;
         private PDRectangle clipBounds;
 
@@ -158,10 +163,15 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
                     ? TemplatePageOrientation.PORTRAIT : page.getOrientation();
             this.pageSize = new PDRectangle(orientation.getWidth() * POINTS_PER_MILLIMETER,
                     orientation.getHeight() * POINTS_PER_MILLIMETER);
+            this.fontSize = 11;
+            this.lineHeight = 16;
             this.startPage();
-            for (ElementVo element : page.getElements()) {
-                if (element.getPlacement() != null) {
-                    this.layoutBlock(page, element);
+            this.drawDecoration(DocumentDecoration.page(page, false));
+            for (ElementVo element : DocumentBlockBoundsVo.drawingOrder(page)) {
+                DocumentBlockBoundsVo frame = DocumentBlockBoundsVo.of(page, element);
+                if (frame != null) {
+                    this.drawDecoration(DocumentDecoration.block(DocumentBlockBoundsVo.style(page, element), frame));
+                    this.layoutBlock(page, element, frame);
                     continue;
                 }
                 switch (element) {
@@ -174,14 +184,42 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
         }
 
         /**
+         * 래스터 장식을 현재 레이어의 텍스트와 이미지보다 먼저 배치한다.
+         * @param decoration 용지 또는 블록 장식. 비어 있으면 건너뛴다.
+         * @throws IOException PDF에 장식을 기록할 수 없는 경우
+         */
+        private void drawDecoration(DocumentDecoration decoration) throws IOException {
+            if (decoration == null) {
+                return;
+            }
+            PDImageXObject picture = LosslessFactory.createFromImage(this.document, decoration.getImage());
+            float height = decoration.getHeight();
+            this.content.drawImage(picture, decoration.getLeft(),
+                    this.pageSize.getHeight() - decoration.getTop() - height, decoration.getWidth(), height);
+        }
+
+        /**
          * 내용 스트림이 열려 있으면 그리드 경계에 맞춰 그리고, 없으면 같은 계산으로 크기만 구한다.
          * @param page 원본 페이지
          * @param element 배치 정보가 있는 출력 요소
+         * @param frame 여백과 테두리를 포함한 블록 외곽
          * @return 블록의 가로 또는 세로 초과 길이 중 최댓값
          * @throws IOException 출력 요소를 해석하거나 기록할 수 없는 경우
          */
-        private float layoutBlock(PageVo page, ElementVo element) throws IOException {
-            DocumentBlockBoundsVo bounds = DocumentBlockBoundsVo.of(page, element.getPlacement());
+        private float layoutBlock(PageVo page, ElementVo element, DocumentBlockBoundsVo frame) throws IOException {
+            if (element instanceof TextVo text && text.getText().isEmpty()) {
+                return 0;
+            }
+            DocumentTextStyleVo textStyle = DocumentTextStyleVo.of(page, element);
+            this.fontSize = textStyle.getFontSize();
+            this.lineHeight = page.getDesign().isEmpty() ? 16 : this.fontSize * 1.5f;
+            DocumentBlockBoundsVo bounds = frame.contentBounds(page, element);
+            if (bounds.getWidth() <= 0 || bounds.getHeight() <= 0) {
+                return this.lineHeight;
+            }
+            if (this.content == null && element instanceof ImageVo) {
+                return 0;
+            }
             this.horizontalExcess = 0;
             float top = this.content == null ? 0 : this.pageSize.getHeight() - bounds.getTop();
             this.cursor = top;
@@ -189,6 +227,13 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
                 this.clipBounds = new PDRectangle(bounds.getLeft(), top - bounds.getHeight(),
                         bounds.getWidth(), bounds.getHeight());
                 this.content.saveGraphicsState();
+                Color color = Color.decode("#" + textStyle.getColor());
+                this.content.setNonStrokingColor(color);
+                if (textStyle.isBold()) {
+                    this.content.setStrokingColor(color);
+                    this.content.setLineWidth(this.fontSize / 35);
+                    this.content.setRenderingMode(RenderingMode.FILL_STROKE);
+                }
                 this.content.addRect(bounds.getLeft(), this.clipBounds.getLowerLeftY(),
                         bounds.getWidth(), bounds.getHeight());
                 this.content.clip();
@@ -199,7 +244,7 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
                         if (this.content != null && this.cursor > this.clipBounds.getLowerLeftY()) {
                             this.drawLine(line, bounds.getLeft(), this.cursor);
                         }
-                        this.cursor -= LINE_HEIGHT;
+                        this.cursor -= this.lineHeight;
                     }
                 }
                 case TableVo table -> this.layoutGridTable(table, bounds);
@@ -233,7 +278,7 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
                 if (this.content != null && this.cursor > this.clipBounds.getLowerLeftY()) {
                     this.drawRow(cellList, 0, lines, columnCount, columnWidth, cellPadding);
                 } else {
-                    this.cursor -= rowHeight(lines, cellPadding);
+                    this.cursor -= this.rowHeight(lines, cellPadding);
                 }
             }
         }
@@ -275,11 +320,11 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
 
         private void writeLines(List<WrappedLine> lineList) throws IOException {
             for (WrappedLine line : lineList) {
-                if (this.availableHeight() < LINE_HEIGHT) {
+                if (this.availableHeight() < this.lineHeight) {
                     this.startPage();
                 }
                 this.drawLine(line, MARGIN, this.cursor);
-                this.cursor -= LINE_HEIGHT;
+                this.cursor -= this.lineHeight;
             }
         }
 
@@ -288,8 +333,8 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
                 return;
             }
             this.content.beginText();
-            this.content.setFont(this.font, FONT_SIZE);
-            this.content.newLineAtOffset(left, top - FONT_SIZE);
+            this.content.setFont(this.font, this.fontSize);
+            this.content.newLineAtOffset(left, top - this.fontSize);
             this.content.showText(line.text);
             this.content.endText();
             for (MatchResult link : line.linkList) {
@@ -314,7 +359,7 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
             int end = Math.min(line.text.length(), link.end() - line.offset);
             float x = left + this.textWidth(line.text.substring(0, start));
             float right = left + this.textWidth(line.text.substring(0, end));
-            float bottom = top - LINE_HEIGHT;
+            float bottom = top - this.lineHeight;
             if (this.clipBounds != null) {
                 right = Math.min(right, this.clipBounds.getUpperRightX());
                 bottom = Math.max(bottom, this.clipBounds.getLowerLeftY());
@@ -353,8 +398,8 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
             PDImageXObject picture = this.readImage(image);
             List<WrappedLine> captionList = image.getAlt() == null || image.getAlt().isBlank()
                     ? List.of() : this.wrap(image.getAlt(), this.contentWidth());
-            int captionLinesOnImagePage = Math.min(captionList.size(), (int) (this.pageContentHeight() / (2 * LINE_HEIGHT)));
-            float captionHeight = captionLinesOnImagePage * LINE_HEIGHT;
+            int captionLinesOnImagePage = Math.min(captionList.size(), (int) (this.pageContentHeight() / (2 * this.lineHeight)));
+            float captionHeight = captionLinesOnImagePage * this.lineHeight;
             float scale = Math.min(1, Math.min(this.contentWidth() / picture.getWidth(),
                     (this.pageContentHeight() - captionHeight) / picture.getHeight()));
             float imageHeight = picture.getHeight() * scale;
@@ -375,9 +420,9 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
             float columnWidth = this.contentWidth() / columnCount;
             float cellPadding = Math.min(CELL_PADDING, columnWidth / 8);
             List<List<WrappedLine>> header = this.wrapRow(table.getHeader(), columnWidth - 2 * cellPadding);
-            float headerHeight = header.isEmpty() ? 0 : rowHeight(lineCount(header), cellPadding);
+            float headerHeight = header.isEmpty() ? 0 : this.rowHeight(lineCount(header), cellPadding);
             float bodyCapacity = this.pageContentHeight() - headerHeight;
-            if (bodyCapacity < rowHeight(1, cellPadding) || table.getRows().isEmpty()) {
+            if (bodyCapacity < this.rowHeight(1, cellPadding) || table.getRows().isEmpty()) {
                 this.writeRow(header, List.of(), columnCount, columnWidth, cellPadding);
                 header = List.of();
             }
@@ -387,9 +432,9 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
                 List<List<WrappedLine>> wrappedRow = this.wrapRow(row.isEmpty() ? List.of("") : row,
                         columnWidth - 2 * cellPadding);
                 if (firstRow && !header.isEmpty()) {
-                    float firstRowHeight = rowHeight(lineCount(wrappedRow), cellPadding);
+                    float firstRowHeight = this.rowHeight(lineCount(wrappedRow), cellPadding);
                     float minimumBodyHeight = firstRowHeight <= bodyCapacity
-                            ? firstRowHeight : rowHeight(1, cellPadding);
+                            ? firstRowHeight : this.rowHeight(1, cellPadding);
                     if (this.availableHeight() < headerHeight + minimumBodyHeight) {
                         this.startPage();
                     }
@@ -406,18 +451,18 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
                 return;
             }
             int totalLines = lineCount(row);
-            float height = rowHeight(totalLines, cellPadding);
-            float headerHeight = repeatedHeader.isEmpty() ? 0 : rowHeight(lineCount(repeatedHeader), cellPadding);
+            float height = this.rowHeight(totalLines, cellPadding);
+            float headerHeight = repeatedHeader.isEmpty() ? 0 : this.rowHeight(lineCount(repeatedHeader), cellPadding);
             boolean fitsWholePage = height <= this.pageContentHeight() - headerHeight;
             for (int firstLine = 0; firstLine < totalLines;) {
-                float requiredHeight = fitsWholePage ? height : rowHeight(1, cellPadding);
+                float requiredHeight = fitsWholePage ? height : this.rowHeight(1, cellPadding);
                 if (this.availableHeight() < requiredHeight) {
                     this.startPage();
                     if (!repeatedHeader.isEmpty()) {
                         this.drawRow(repeatedHeader, 0, lineCount(repeatedHeader), columnCount, columnWidth, cellPadding);
                     }
                 }
-                int availableLines = (int) ((this.availableHeight() - 2 * cellPadding) / LINE_HEIGHT);
+                int availableLines = (int) ((this.availableHeight() - 2 * cellPadding) / this.lineHeight);
                 int fragmentLines = Math.min(availableLines, totalLines - firstLine);
                 this.drawRow(row, firstLine, fragmentLines, columnCount, columnWidth, cellPadding);
                 firstLine += fragmentLines;
@@ -426,7 +471,7 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
 
         private void drawRow(List<List<WrappedLine>> row, int firstLine, int fragmentLines,
                              int columnCount, float columnWidth, float cellPadding) throws IOException {
-            float height = rowHeight(fragmentLines, cellPadding);
+            float height = this.rowHeight(fragmentLines, cellPadding);
             for (int column = 0; column < columnCount; column++) {
                 float left = (this.clipBounds == null ? MARGIN : this.clipBounds.getLowerLeftX()) + column * columnWidth;
                 this.content.addRect(left, this.cursor - height, columnWidth, height);
@@ -443,7 +488,7 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
                     List<WrappedLine> cellLineList = row.get(column);
                     int endLine = Math.min(firstLine + fragmentLines, cellLineList.size());
                     for (int line = firstLine; line < endLine; line++) {
-                        float top = this.cursor - cellPadding - (line - firstLine) * LINE_HEIGHT;
+                        float top = this.cursor - cellPadding - (line - firstLine) * this.lineHeight;
                         if (this.clipBounds != null && top <= this.clipBounds.getLowerLeftY()) {
                             break;
                         }
@@ -470,8 +515,8 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
             return row.stream().mapToInt(List::size).max().orElse(0);
         }
 
-        private static float rowHeight(int lineCount, float cellPadding) {
-            return lineCount * LINE_HEIGHT + 2 * cellPadding;
+        private float rowHeight(int lineCount, float cellPadding) {
+            return lineCount * this.lineHeight + 2 * cellPadding;
         }
 
         private List<WrappedLine> wrap(String text, float width) throws IOException {
@@ -516,7 +561,7 @@ public class PdfDocumentExportRenderer implements DocumentExportRenderer {
 
         private float textWidth(String text) throws IOException {
             try {
-                return this.font.getStringWidth(text) * FONT_SIZE / 1000;
+                return this.font.getStringWidth(text) * this.fontSize / 1000;
             } catch (IllegalArgumentException failure) {
                 throw new IOException("PDF font cannot encode document text", failure);
             }

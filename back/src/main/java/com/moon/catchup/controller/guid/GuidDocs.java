@@ -7,6 +7,7 @@ import com.moon.catchup.controller.guid.dto.GuidBodiesUpdateResponse;
 import com.moon.catchup.controller.guid.dto.GuidBodyUpdateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateResponse;
+import com.moon.catchup.controller.guid.dto.GuidDesignRequest;
 import com.moon.catchup.controller.guid.dto.GuidDetailsResponse;
 import com.moon.catchup.controller.guid.dto.GuidListResponse;
 import com.moon.catchup.controller.guid.dto.GuidUpdateRequest;
@@ -23,6 +24,21 @@ import lombok.Getter;
 /** 가이드 등록, 목록·상세 조회, 수정과 삭제 API의 요청과 응답을 문서화한다. */
 @Tag(name = "Guides")
 public interface GuidDocs {
+    /**
+     * 가이드 디자인과 본문 일괄 저장
+     * @param documentId 가이드 식별자
+     * @param req 수정 기준 시각과 페이지별 디자인 및 본문
+     * @return 저장 후 수정 시각
+     */
+    @Operation(summary = "가이드 디자인과 본문 일괄 저장", description = "기존 블록 식별자와 템플릿 원본을 유지하고 "
+            + "이 가이드의 페이지 배치 및 서식과 지정한 본문만 한 트랜잭션에서 변경합니다.")
+    @ApiResponse(responseCode = "200", description = "저장된 수정 시각",
+            content = @Content(schema = @Schema(implementation = GuidBodiesUpdateEnvelope.class)))
+    @ApiResponse(responseCode = "400", description = "잘못된 디자인이나 대상")
+    @ApiResponse(responseCode = "404", description = "가이드 없음")
+    @ApiResponse(responseCode = "409", description = "GUID_BODY_CONFLICT 수정 시각 불일치")
+    public ResponseVo updateDesign(long documentId, GuidDesignRequest req);
+
     /**
      * 단일 대상 본문 저장의 요청과 성공·실패 응답을 문서화한다.
      *

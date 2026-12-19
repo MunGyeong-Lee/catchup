@@ -194,4 +194,49 @@ test('previews unsaved text, checks overflow and downloads selected pages with t
   await edit.waitFor({ state: 'hidden' })
   await page.getByLabel('페이지 범위').selectOption('current')
   assert.deepEqual((await download('pdf', 'corrected')).pages, [1])
+
+  // Convert an existing guide without modifying the source template or its body associations.
+  await button('자유 배치로 전환').click()
+  await button('1. 지원 동기').click()
+  const position = page.getByLabel('가로 위치 (mm)', { exact: true })
+  await position.fill('22')
+  await position.blur()
+  await button('배치 실행 취소').click()
+  assert.equal(await position.inputValue(), '0')
+  await button('배치 다시 실행').click()
+  assert.equal(await position.inputValue(), '22')
+  await page.getByLabel('최초 작성 방식').selectOption('AI')
+  await body.fill('변경한 자유 배치 본문')
+  const [layoutPreview] = await Promise.all([waitExport(), button('완성본 미리보기').click()])
+  assert.equal(layoutPreview.status(), 200)
+  const previewBytes = await layoutPreview.body()
+  const design = layoutPreview.request().postDataJSON().designs[1]
+  assert.equal(design.blocks[1].x, 22)
+  assert.equal(design.blocks[1].mode, 'AI')
+  assert.equal((await getGuide()).template_structure.pages[0].design, undefined)
+  await button('편집으로 돌아가기').click()
+  const [layoutSave] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === guidePath + '/design'),
+    button('가이드 저장').click(),
+  ])
+  assert.equal(layoutSave.status(), 200)
+  const edited = await getGuide()
+  assert.equal(edited.template_structure.pages[0].design.blocks[1].x, 22)
+  assert.equal(edited.bodies.find(item => item.block_id === 1).content, '변경한 자유 배치 본문')
+  assert.equal(edited.bodies.find(item => item.block_id === 2).content, '오른쪽 경력')
+  assert.equal((await request('GET', '/api/templates/' + templateId)).structure.pages[0].design, undefined)
+  await page.goto('/')
+  await button('가이드 목록').click()
+  await button(title).click()
+  await button('1. 지원 동기').click()
+  assert.equal(await position.inputValue(), '22')
+  assert.equal(await body.inputValue(), '변경한 자유 배치 본문')
+  const downloaded = await requestPdf(page, guidePath)
+  assert.deepEqual(await readPdfPages(downloaded), await readPdfPages(previewBytes))
 })
+
+async function requestPdf(page, guidePath) {
+  const response = await page.request.post(guidePath + '/export', { data: { format: 'PDF' } })
+  assert.equal(response.status(), 200)
+  return response.body()
+}

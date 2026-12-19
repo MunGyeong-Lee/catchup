@@ -1,7 +1,9 @@
 package com.moon.catchup.controller.template.dto;
 
 import java.util.List;
+import java.util.Map;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.moon.catchup.domain.template.GridTemplateBlockPlacementVo;
 import com.moon.catchup.domain.template.GridTemplateBlockVo;
@@ -47,6 +49,11 @@ public final class GridTemplateStructureResponse {
         @Schema(description = "A4 용지 방향", requiredMode = Schema.RequiredMode.REQUIRED)
         private final TemplatePageOrientation orientation;
 
+        /** 페이지 여백과 배경, 공통 서식 및 블록 식별자별 자유 배치 */
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        @Schema(description = "저장된 디자인 구조. 기존 그리드 페이지는 생략합니다.")
+        private final Map<String, Object> design;
+
         /** 페이지에 배치한 블록 목록 */
         @Schema(description = "페이지에 배치한 블록 목록", requiredMode = Schema.RequiredMode.REQUIRED)
         private final List<Block> blocks;
@@ -58,6 +65,7 @@ public final class GridTemplateStructureResponse {
          */
         private Page(GridTemplatePageVo page) {
             this.orientation = page.getOrientation();
+            this.design = page.getDesign();
             this.blocks = page.getBlocks().stream().map(Block::new).toList();
         }
     }
