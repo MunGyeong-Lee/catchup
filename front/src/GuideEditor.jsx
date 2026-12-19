@@ -558,7 +558,9 @@ function GuideDraft({
           {submitting && !generating ? '저장 중…' : '가이드 저장'}
         </button>
         {editing && !showAiSettings && (
-          <GuideGenerationActions disabled={editingDisabled} target={target} onOpenSettings={() => setShowAiSettings(true)} />
+          <GuideGenerationActions
+            key={job?.status === 'FAILED' || job?.status === 'SUCCEEDED' ? job.job_id : 'current'}
+            disabled={editingDisabled} target={target} onOpenSettings={() => setShowAiSettings(true)} />
         )}
       </div>
     </form>

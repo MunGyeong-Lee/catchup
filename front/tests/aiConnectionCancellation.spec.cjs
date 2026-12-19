@@ -90,7 +90,7 @@ test('manual refresh shows progress, confirms unchanged status and allows retry 
   assert.equal(await success.count(), 0)
   const borders = await page.locator('.ai-connection-actions button').evaluateAll(buttons =>
     buttons.map(button => getComputedStyle(button).border))
-  assert.equal(borders.length, 3)
+  assert.equal(borders.length, 4)
   assert.equal(new Set(borders).size, 1)
   await refresh.click()
   assert.ok(await button('새로고침 중…').isDisabled())
@@ -102,4 +102,58 @@ test('manual refresh shows progress, confirms unchanged status and allows retry 
   await refresh.click()
   await success.waitFor()
   assert.equal(reads, 4)
+})
+
+test('reset is separate from disconnect and requires confirmation even after revocation', {
+  skip: configured ? false : 'Configure the frontend, Playwright and Chromium',
+  timeout: 20000,
+}, async t => {
+  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
+  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const connection = '/api/ai/connection'
+  let state = 'READY'
+  const mutations = []
+  await page.route('**/api/**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const reply = response => route.fulfill({ json: { error: null, response } })
+    if (path === '/api/sources') return reply({ items: [], pageNumber: 1, totalPages: 0 })
+    if (request.method() !== 'GET') {
+      mutations.push([request.method(), path, request.headers()['x-catchup-request']])
+      if (mutations.length === 2) {
+        return route.fulfill({ status: 409, json: { error: 'AI_CONNECTION_BUSY', response: null } })
+      }
+      state = path === connection ? 'REVOKED' : 'NOT_REGISTERED'
+    }
+    return reply({ connectionStatus: state, operationStatus: 'IDLE', generationAvailable: state === 'READY' })
+  })
+  await page.goto(CATCHUP_BROWSER_URL)
+  await button('AI 설정').click()
+  await button('연결 정보 초기화').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText(/인증 토큰과 Client ID/).waitFor()
+  await button('취소').click()
+  assert.equal(await dialog.isVisible(), false)
+  assert.deepEqual(mutations, [])
+  await button('연결 해제').click()
+  await button('ChatGPT로 계속하기').waitFor()
+  await button('연결 정보 초기화').click()
+  await button('초기화').click()
+  await page.getByText(/연결 정보 초기화를 확인하지 못했어요/).waitFor()
+  assert.equal(await page.getByText(/연결 정보를 초기화했어요/).count(), 0)
+  await button('상태 새로고침').click()
+  await button('연결 정보 초기화').click()
+  await button('초기화').click()
+  await page.getByText(/연결 정보를 초기화했어요/).waitFor()
+  assert.ok(await button('ChatGPT로 계속하기').isEnabled())
+  assert.equal(await button('연결 정보 초기화').count(), 0)
+  assert.deepEqual(mutations, [
+    ['DELETE', connection, '1'],
+    ['DELETE', connection + '/registration', '1'],
+    ['DELETE', connection + '/registration', '1'],
+  ])
 })

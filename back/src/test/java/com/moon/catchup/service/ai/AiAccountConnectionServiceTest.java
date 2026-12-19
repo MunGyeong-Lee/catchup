@@ -2,6 +2,8 @@ package com.moon.catchup.service.ai;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.moon.catchup.common.http.ApiExceptionHandler;
 import com.moon.catchup.controller.ai.AiConnectionController;
@@ -12,6 +14,7 @@ import com.moon.catchup.domain.ai.AiConnectionCredentialsVo;
 import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository;
 import com.moon.catchup.repository.ai.LocalAiConnectionCredentialRepository;
+import com.moon.catchup.repository.generation.GenerationJobRepository;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -46,6 +49,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
@@ -588,6 +592,125 @@ public class AiAccountConnectionServiceTest {
         }
     }
 
+    /** 재인증이 성공해도 같은 연결에서 확인된 생성 한도는 유지된다. */
+    @Test
+    public void preservesUsageLimitAcrossReauthentication() throws Exception {
+        BlockingQueue<URI> browserRequests = new LinkedBlockingQueue<>();
+        try (ServletWebServerApplicationContext server = this.startManagementServer(browserRequests)) {
+            String origin = this.managementOrigin(server);
+            this.assertStatus(this.managementRequest(origin, "POST", "", origin, true),
+                    202, "NOT_REGISTERED", "SIGNING_IN", false);
+            this.approveManagementLogin(this.takeAuthorization(browserRequests), SUBJECT, signingKey);
+            this.awaitManagementStatus(origin, "READY", "SUCCEEDED", true);
+            AiInstallationConnectionVo installation = this.repository().loadInstallation().orElseThrow();
+            when(server.getBean(GenerationJobRepository.class).findLatestUsageLimitReached(
+                    installation.getLocalUserId(), installation.getConnectionId())).thenReturn(Optional.of(true));
+            HttpResponse<String> pending = this.managementRequest(origin, "POST", "/reauthentication", origin, true);
+            this.assertStatus(pending, 202, "READY", "SIGNING_IN", false);
+            this.approveManagementLogin(this.takeAuthorization(browserRequests), SUBJECT, signingKey);
+            this.awaitManagementStatus(origin, "READY", "SUCCEEDED", false);
+        }
+    }
+
+    /** 활성·해제·원격 폐기 미확인 연결을 초기화해도 설치 사용자를 보존하고 다음 로그인만 신규 등록한다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"READY", "REVOKED", "REVOCATION_UNCONFIRMED"})
+    public void resetsOnlyCurrentRegistrationOverHttp(String initialStatus) throws Exception {
+        BlockingQueue<URI> browserRequests = new LinkedBlockingQueue<>();
+        String path = "/registration";
+        AiInstallationConnectionVo installation;
+        try (ServletWebServerApplicationContext server = this.startManagementServer(browserRequests)) {
+            String origin = this.managementOrigin(server);
+            this.assertStatus(this.managementRequest(origin, "DELETE", path, origin, true),
+                    200, "NOT_REGISTERED", "IDLE", false);
+            assertThat(this.repository().loadInstallation()).isEmpty();
+            this.assertStatus(this.managementRequest(origin, "POST", "", origin, true),
+                    202, "NOT_REGISTERED", "SIGNING_IN", false);
+            Map<String, String> login = this.takeAuthorization(browserRequests);
+            this.assertManagementError(this.managementRequest(origin, "DELETE", path, origin, true),
+                    409, "AI_CONNECTION_BUSY");
+            this.approveManagementLogin(login, SUBJECT, signingKey);
+            this.awaitManagementStatus(origin, "READY", "SUCCEEDED", true);
+            installation = this.repository().loadInstallation().orElseThrow();
+            this.assertManagementError(this.managementRequest(origin, "DELETE", path, origin, false),
+                    403, "AI_CONNECTION_FORBIDDEN");
+            this.assertManagementError(this.managementRequest(origin, "DELETE", path, "https://foreign.example", true),
+                    403, "AI_CONNECTION_FORBIDDEN");
+            this.assertManagementError(this.managementRequest(origin, "DELETE", path + "?id=1", origin, true),
+                    400, "INVALID_REQUEST");
+            assertThat(this.saved(installation.getConnectionId()).getAccessToken()).isNotNull();
+            if (!"READY".equals(initialStatus)) {
+                this.revokeStatus.set("REVOKED".equals(initialStatus) ? 200 : 503);
+                this.assertStatus(this.managementRequest(origin, "DELETE", "", origin, true),
+                        200, initialStatus, "SUCCEEDED", false);
+            }
+            this.assertStatus(this.managementRequest(origin, "DELETE", path, origin, true),
+                    200, "NOT_REGISTERED", "SUCCEEDED", false);
+            this.assertStatus(this.managementRequest(origin, "DELETE", path, origin, true),
+                    200, "NOT_REGISTERED", "SUCCEEDED", false);
+            assertThat(this.revokeCount.get()).isEqualTo("REVOCATION_UNCONFIRMED".equals(initialStatus) ? 3 : 1);
+            assertThat(this.credentialsDirectory.resolve(installation.getConnectionId() + ".properties")).doesNotExist();
+            AiInstallationConnectionVo cleared = this.repository().loadInstallation().orElseThrow();
+            assertThat(cleared.getConnectionId()).isNull();
+            assertThat(cleared.getLocalUserId()).isEqualTo(installation.getLocalUserId());
+        }
+        try (ServletWebServerApplicationContext server = this.startManagementServer(browserRequests)) {
+            String origin = this.managementOrigin(server);
+            this.assertStatus(this.managementRequest(origin, "POST", "", origin, true),
+                    202, "NOT_REGISTERED", "SIGNING_IN", false);
+            Map<String, String> login = this.takeAuthorization(browserRequests);
+            assertThat(login).containsEntry("client_id", "dynamic_agent_client").containsEntry("agent_name_hint", "Catchup");
+            this.approveManagementLogin(login, SUBJECT, signingKey);
+            this.awaitManagementStatus(origin, "READY", "SUCCEEDED", true);
+            AiInstallationConnectionVo registered = this.repository().loadInstallation().orElseThrow();
+            assertThat(registered.getLocalUserId()).isEqualTo(installation.getLocalUserId());
+            assertThat(registered.getConnectionId()).isNotEqualTo(installation.getConnectionId());
+        }
+    }
+
+    /** 해제 결과와 관계없이 재시작 후 기존 등록을 사용하고 동일 계정만 다시 연결한다. */
+    @ParameterizedTest
+    @ValueSource(ints = {200, 503})
+    public void reconnectsWithSavedClientAfterDisconnect(int revokeStatus) throws Exception {
+        BlockingQueue<URI> browserRequests = new LinkedBlockingQueue<>();
+        String disconnectedStatus = revokeStatus == 200 ? "REVOKED" : "REVOCATION_UNCONFIRMED";
+        UUID connectionId;
+        try (ServletWebServerApplicationContext server = this.startManagementServer(browserRequests)) {
+            String origin = this.managementOrigin(server);
+            this.assertStatus(this.managementRequest(origin, "POST", "", origin, true),
+                    202, "NOT_REGISTERED", "SIGNING_IN", false);
+            Map<String, String> firstLogin = this.takeAuthorization(browserRequests);
+            assertThat(firstLogin).containsEntry("client_id", "dynamic_agent_client");
+            this.approveManagementLogin(firstLogin, SUBJECT, signingKey);
+            this.awaitManagementStatus(origin, "READY", "SUCCEEDED", true);
+            connectionId = this.repository().loadInstallation().orElseThrow().getConnectionId();
+            this.revokeStatus.set(revokeStatus);
+            this.assertStatus(this.managementRequest(origin, "DELETE", "", origin, true),
+                    200, disconnectedStatus, "SUCCEEDED", false);
+        }
+
+        try (ServletWebServerApplicationContext server = this.startManagementServer(browserRequests)) {
+            String origin = this.managementOrigin(server);
+            this.assertStatus(this.managementRequest(origin, "POST", "", origin, true),
+                    202, disconnectedStatus, "SIGNING_IN", false);
+            Map<String, String> wrongAccount = this.takeAuthorization(browserRequests);
+            assertThat(wrongAccount).containsEntry("client_id", CLIENT_ID).doesNotContainKey("agent_name_hint");
+            this.approveManagementLogin(wrongAccount, "different-private-subject", signingKey);
+            this.awaitManagementStatus(origin, disconnectedStatus, "FAILED", false);
+            assertThat(this.saved(connectionId).getAccessToken()).isNull();
+            assertThat(browserRequests).isEmpty();
+
+            this.assertStatus(this.managementRequest(origin, "POST", "", origin, true),
+                    202, disconnectedStatus, "SIGNING_IN", false);
+            Map<String, String> reconnect = this.takeAuthorization(browserRequests);
+            assertThat(reconnect).containsEntry("client_id", CLIENT_ID).doesNotContainKey("agent_name_hint");
+            this.approveManagementLogin(reconnect, SUBJECT, signingKey);
+            this.awaitManagementStatus(origin, "READY", "SUCCEEDED", true);
+            assertThat(this.repository().loadInstallation().orElseThrow().getConnectionId()).isEqualTo(connectionId);
+            assertThat(this.saved(connectionId).getIdentity().getClientId()).isEqualTo(CLIENT_ID);
+        }
+    }
+
     /** 실제 HTTP에서 연결 공유, 재인증, 새 계정 전환과 경합을 확인한다. */
     @Test
     @ExtendWith(OutputCaptureExtension.class)
@@ -603,9 +726,12 @@ public class AiAccountConnectionServiceTest {
             assertThat(contractResponse.statusCode()).isEqualTo(200);
             JsonNode paths = JSON_MAPPER.readTree(contractResponse.body()).path("paths");
             assertThat(paths.path(CONNECTION_PATH + "/sign-ins/{signInId}").path("delete").path("responses").has("200")).isTrue();
+            assertThat(paths.path(CONNECTION_PATH).path("post").path("description").asString())
+                    .contains("기존 Client ID", "동일 계정");
             assertThat(paths.path(CONNECTION_PATH).path("post").path("responses").has("202")).isTrue();
             assertThat(paths.path(CONNECTION_PATH).path("get").path("responses").has("403")).isTrue();
             assertThat(paths.path(CONNECTION_PATH).path("delete").path("responses").has("409")).isTrue();
+            assertThat(paths.path(CONNECTION_PATH + "/registration").path("delete").path("responses").has("200")).isTrue();
             assertThat(paths.path(CONNECTION_PATH + "/reauthentication").path("post").path("responses").has("404")).isTrue();
             this.assertStatus(this.managementRequest(origin, "GET", "", null, false),
                     200, "NOT_REGISTERED", "IDLE", false);
@@ -770,6 +896,7 @@ public class AiAccountConnectionServiceTest {
         return (ServletWebServerApplicationContext) new SpringApplicationBuilder(ManagementHttpConfiguration.class)
                 .initializers(context -> {
                     ServletWebServerApplicationContext webContext = (ServletWebServerApplicationContext) context;
+                    webContext.registerBean(GenerationJobRepository.class, () -> mock(GenerationJobRepository.class));
                     webContext.registerBean(AiConnectionCredentialRepository.class, this::repository);
                     webContext.registerBean(OpenAiAccountConnector.class, () -> this.provider);
                     webContext.registerBean(AiConnectionBrowser.class, () -> new AiConnectionBrowser() {
@@ -833,6 +960,9 @@ public class AiAccountConnectionServiceTest {
                 + "{\"connectionStatus\":\"" + state + "\",\"operationStatus\":\"" + operation
                 + "\",\"generationAvailable\":" + generationAvailable + "}}");
         JsonNode actual = JSON_MAPPER.readTree(response.body());
+        if ("READY".equals(state) && !generationAvailable) {
+            ((ObjectNode) expected.path("response")).put("usageLimitReached", true);
+        }
         if ("SIGNING_IN".equals(operation)) {
             ObjectNode data = (ObjectNode) actual.path("response");
             assertThat(UUID.fromString(data.remove("signInId").asString())).isNotNull();

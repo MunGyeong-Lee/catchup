@@ -312,13 +312,21 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
         throw invalidResponse();
     }
 
+    /**
+     * 완료 이벤트에서 최종 본문을 읽고 오류 이벤트는 제공자 코드로 분류한다.
+     * error 이벤트는 중첩된 error.code를 우선하고 기존 최상위 code도 허용한다.
+     * @param eventData 한 SSE 이벤트의 JSON 데이터
+     * @return 최종 본문 또는 아직 완료되지 않았으면 null
+     * @throws ApiException 생성이 실패하거나 완료 응답이 잘못된 경우
+     */
     private String readEvent(String eventData) {
         JsonNode event = this.jsonMapper.readTree(eventData);
         JsonNode response = event.path("response");
         return switch (event.path("type").asString("")) {
             case "response.completed" -> readCompletedOutput(response);
             case "response.failed" -> throw providerError(200, response.path("error").path("code").asString(""));
-            case "error" -> throw providerError(200, event.path("code").asString(""));
+            case "error" -> throw providerError(200,
+                    event.path("error").path("code").asString(event.path("code").asString("")));
             case "response.incomplete", "" -> throw invalidResponse();
             default -> null;
         };

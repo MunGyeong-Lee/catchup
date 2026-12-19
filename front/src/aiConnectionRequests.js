@@ -11,6 +11,7 @@ const requests = {
   status: { method: 'GET', path: connectionPath, expectedStatus: 200 },
   connect: { method: 'POST', path: connectionPath, expectedStatus: 202 },
   reauthenticate: { method: 'POST', path: `${connectionPath}/reauthentication`, expectedStatus: 202 },
+  reset: { method: 'DELETE', path: `${connectionPath}/registration`, expectedStatus: 200 },
   disconnect: { method: 'DELETE', path: connectionPath, expectedStatus: 200 },
 }
 
@@ -29,6 +30,7 @@ async function requestAiConnection(action, signal, signInId) {
     throw new AiConnectionForbiddenError()
   }
   if (method !== 'GET' && response.status === 409 && body?.error === 'AI_CONNECTION_BUSY') {
+    if (action === 'reset') throw new Error('Connection management in progress')
     return requestAiConnection('status', signal)
   }
 
@@ -39,7 +41,9 @@ async function requestAiConnection(action, signal, signInId) {
     throw new Error('Invalid AI connection response')
   }
   const { connectionStatus, operationStatus, generationAvailable } = status
+  if (action === 'reset' && connectionStatus !== 'NOT_REGISTERED') throw new Error('Registration was not cleared')
   const result = { connectionStatus, operationStatus, generationAvailable }
+  if (status.usageLimitReached === true) result.usageLimitReached = true
   if (operationStatus === 'SIGNING_IN' && status.signInId != null) {
     if (typeof status.signInId !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(status.signInId)
         || !Number.isSafeInteger(status.signInExpiresAt)) {

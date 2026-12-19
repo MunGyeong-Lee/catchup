@@ -9,6 +9,7 @@ import com.moon.catchup.domain.ai.AiConnectionOperationStatus;
 import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository.LockedInstallation;
+import com.moon.catchup.repository.generation.GenerationJobRepository;
 import jakarta.annotation.PreDestroy;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -31,6 +32,7 @@ import org.springframework.stereotype.Service;
 public class AiConnectionManagementServiceImpl implements AiConnectionManagementService {
     private final AiAccountConnectionService aiAccountConnectionService;
     private final AiConnectionCredentialRepository aiConnectionCredentialRepository;
+    private final GenerationJobRepository generationJobRepository;
     private final AiConnectionBrowser aiConnectionBrowser;
     private final OpenAiConnectionSettings openAiConnectionSettings;
     private volatile AiSignInAttempt activeSignIn;
@@ -68,12 +70,17 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
                 throw new ApiException(ErrorCode.AI_CONNECTION_NOT_REGISTERED);
             }
             AiAccountConnectionStatus connectionStatus = this.getSavedStatus(installation);
+            boolean reuseRegistration = reauthenticate
+                    || connectionStatus == AiAccountConnectionStatus.REVOKED
+                    || connectionStatus == AiAccountConnectionStatus.REVOCATION_UNCONFIRMED;
+            boolean usageLimitReached = this.isUsageLimitReached(installation, connectionStatus);
             AiSignInAttempt attempt = new AiSignInAttempt(this.openAiConnectionSettings.getCallbackTimeout());
             this.activeSignIn = attempt;
             this.operationStatus = AiConnectionOperationStatus.SIGNING_IN;
-            this.signInExecutorService.execute(() -> this.signIn(lock, installation, reauthenticate, attempt));
+            this.signInExecutorService.execute(() -> this.signIn(lock, installation, reuseRegistration, attempt));
             submitted = true;
-            return AiConnectionManagementVo.signingIn(connectionStatus, attempt.getId(), attempt.getExpiresAt());
+            return AiConnectionManagementVo.signingIn(connectionStatus, usageLimitReached,
+                    attempt.getId(), attempt.getExpiresAt());
         } catch (ApiException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -86,11 +93,11 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
         }
     }
 
-    private void signIn(LockedInstallation lock, AiInstallationConnectionVo installation, boolean reauthenticate,
+    private void signIn(LockedInstallation lock, AiInstallationConnectionVo installation, boolean reuseRegistration,
             AiSignInAttempt attempt) {
         AiConnectionOperationStatus completionStatus = AiConnectionOperationStatus.FAILED;
         try {
-            if (reauthenticate) {
+            if (reuseRegistration) {
                 this.aiAccountConnectionService.signInAgain(installation.getLocalUserId(),
                         installation.getConnectionId(), this.aiConnectionBrowser::open, attempt);
             } else {
@@ -133,12 +140,15 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
         try {
             AiConnectionOperationStatus currentOperationStatus = this.operationStatus;
             AiSignInAttempt attempt = this.activeSignIn;
-            AiAccountConnectionStatus connectionStatus = this.aiConnectionCredentialRepository.loadInstallation()
-                    .map(this::getSavedStatus).orElse(AiAccountConnectionStatus.NOT_REGISTERED);
+            AiInstallationConnectionVo installation = this.aiConnectionCredentialRepository.loadInstallation().orElse(null);
+            AiAccountConnectionStatus connectionStatus = installation == null
+                    ? AiAccountConnectionStatus.NOT_REGISTERED : this.getSavedStatus(installation);
+            boolean usageLimitReached = this.isUsageLimitReached(installation, connectionStatus);
             if (attempt != null && !attempt.getCallback().isDone()) {
-                return AiConnectionManagementVo.signingIn(connectionStatus, attempt.getId(), attempt.getExpiresAt());
+                return AiConnectionManagementVo.signingIn(connectionStatus, usageLimitReached,
+                        attempt.getId(), attempt.getExpiresAt());
             }
-            return AiConnectionManagementVo.of(connectionStatus, currentOperationStatus);
+            return AiConnectionManagementVo.of(connectionStatus, currentOperationStatus, usageLimitReached);
         } catch (RuntimeException e) {
             throw unavailable();
         }
@@ -147,19 +157,38 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
     /** {@inheritDoc} */
     @Override
     public AiConnectionManagementVo disconnect() {
+        return this.disconnect(false);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public AiConnectionManagementVo resetRegistration() {
+        return this.disconnect(true);
+    }
+
+    /**
+     * 설치 잠금을 유지한 채 현재 연결을 해제하고 요청에 따라 등록까지 제거한다.
+     * @param resetRegistration 다음 연결에서 새 Client ID를 발급받을지 여부
+     * @return 해제 또는 초기화 후 상태
+     */
+    private AiConnectionManagementVo disconnect(boolean resetRegistration) {
         LockedInstallation lock = this.lockInstallation();
         AiConnectionOperationStatus completionStatus = AiConnectionOperationStatus.FAILED;
         try {
             AiInstallationConnectionVo installation = this.aiConnectionCredentialRepository.loadInstallation().orElse(null);
             if (installation == null || installation.getConnectionId() == null) {
                 completionStatus = this.operationStatus;
-                return AiConnectionManagementVo.of(AiAccountConnectionStatus.NOT_REGISTERED, completionStatus);
+                return AiConnectionManagementVo.of(AiAccountConnectionStatus.NOT_REGISTERED, completionStatus, false);
             }
             this.operationStatus = AiConnectionOperationStatus.DISCONNECTING;
             AiAccountConnectionStatus connectionStatus = this.aiAccountConnectionService.disconnect(
                     installation.getLocalUserId(), installation.getConnectionId());
+            if (resetRegistration) {
+                this.deleteRegistration(lock, installation);
+                connectionStatus = AiAccountConnectionStatus.NOT_REGISTERED;
+            }
             completionStatus = AiConnectionOperationStatus.SUCCEEDED;
-            return AiConnectionManagementVo.of(connectionStatus, completionStatus);
+            return AiConnectionManagementVo.of(connectionStatus, completionStatus, false);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw unavailable();
@@ -168,6 +197,41 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
         } finally {
             this.complete(lock, completionStatus);
         }
+    }
+
+    /**
+     * 설치 사용자만 남긴 뒤 해제된 등록을 삭제한다. 삭제 실패 시 재시도할 수 있도록 연결 참조를 복구한다.
+     * @param lock 현재 설치 잠금
+     * @param installation 해제한 연결과 사용자
+     * @throws InterruptedException 연결 잠금 대기가 중단된 경우
+     */
+    private void deleteRegistration(LockedInstallation lock, AiInstallationConnectionVo installation)
+            throws InterruptedException {
+        this.aiConnectionCredentialRepository.withLock(installation.getConnectionId(), connection -> {
+            lock.save(AiInstallationConnectionVo.of(installation.getLocalUserId(), null));
+            try {
+                connection.deleteRegistration();
+            } catch (RuntimeException e) {
+                lock.save(installation);
+                throw e;
+            }
+            return null;
+        });
+    }
+
+    /**
+     * 생성에 사용할 수 있는 연결만 해당 설치의 작업 이력과 대조한다.
+     * @param installation 현재 설치 또는 미등록 시 null
+     * @param status 저장된 인증 상태
+     * @return 마지막으로 확인된 한도 초과 여부
+     */
+    private boolean isUsageLimitReached(AiInstallationConnectionVo installation, AiAccountConnectionStatus status) {
+        if (installation == null || (status != AiAccountConnectionStatus.READY
+                && status != AiAccountConnectionStatus.REFRESH_REQUIRED)) {
+            return false;
+        }
+        return this.generationJobRepository.findLatestUsageLimitReached(
+                installation.getLocalUserId(), installation.getConnectionId()).orElse(false);
     }
 
     private AiAccountConnectionStatus getSavedStatus(AiInstallationConnectionVo installation) {

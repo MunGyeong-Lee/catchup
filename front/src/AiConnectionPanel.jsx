@@ -13,6 +13,8 @@ const connectionLabels = {
   REVOKED: 'ChatGPT 연결이 해제됐어요.',
 }
 
+const usageLimitMessage = '최근 생성 요청에서 ChatGPT 사용 한도에 도달했어요. 사용량을 확인한 뒤 가이드에서 다시 시도해 주세요.'
+
 const operationLabels = {
   SIGNING_IN: '기본 브라우저에서 ChatGPT 연결을 승인하거나 취소해 주세요.',
   DISCONNECTING: 'ChatGPT 연결을 해제하고 있어요.',
@@ -27,6 +29,7 @@ const requestErrors = {
   status: 'ChatGPT 연결 상태를 확인하지 못했어요.',
   connect: 'ChatGPT 연결을 시작하지 못했어요.',
   reauthenticate: 'ChatGPT 재인증을 시작하지 못했어요.',
+  reset: '연결 정보 초기화를 확인하지 못했어요. 상태를 새로고침한 뒤 다시 시도해 주세요.',
   disconnect: 'ChatGPT 연결 해제 결과를 확인하지 못했어요.',
 }
 
@@ -59,10 +62,12 @@ export function GuideGenerationActions({ disabled, target, onOpenSettings }) {
   const { status, error } = useAiConnection()
   const pending = isAiConnectionPending(status)
   // 생성 접수 시 서버가 갱신 가능한 연결과 플랜 권한을 최종 확인한다.
-  const unavailable = !error && (pending || (!status?.generationAvailable && status?.connectionStatus !== 'REFRESH_REQUIRED'))
+  const retryLimit = status?.usageLimitReached && !pending
+  const unavailable = !error && (pending || (!retryLimit && !status?.generationAvailable && status?.connectionStatus !== 'REFRESH_REQUIRED'))
   let message = null
   if (error) message = requestErrors[error]
   else if (pending) message = operationLabels[status.operationStatus]
+  else if (retryLimit) message = usageLimitMessage
   else if (disconnectedStatuses.has(status?.connectionStatus)) {
     message = '초안을 생성하려면 AI 설정에서 ChatGPT 계정을 연결해 주세요.'
   } else if (status && unavailable) message = connectionLabels[status.connectionStatus]
@@ -71,19 +76,25 @@ export function GuideGenerationActions({ disabled, target, onOpenSettings }) {
   return (
     <>
       {message && (
-        <SectionMessage>
+        <SectionMessage kind={retryLimit ? 'warning' : 'info'}>
           {message}{' '}
           <button type="button" disabled={disabled} onClick={onOpenSettings}>AI 설정으로 이동</button>
         </SectionMessage>
       )}
-      <button type="submit" value="ALL" disabled={disabled || unavailable}>전체 생성</button>
-      <button type="submit" value="SELECTED" disabled={disabled || unavailable || !target}>선택 생성</button>
+      <button type="submit" value="ALL" disabled={disabled || unavailable}>
+        {retryLimit ? '전체 생성 재시도' : '전체 생성'}
+      </button>
+      <button type="submit" value="SELECTED" disabled={disabled || unavailable || !target}>
+        {retryLimit ? '선택 생성 재시도' : '선택 생성'}
+      </button>
     </>
   )
 }
 
 function AiConnectionPanel() {
   const { status, action, error, connection } = useAiConnection()
+  const resetDialog = useRef(null)
+  const [resetComplete, setResetComplete] = useState(false)
   const [refreshState, setRefreshState] = useState('idle')
   const refreshing = refreshState === 'loading'
 
@@ -93,7 +104,15 @@ function AiConnectionPanel() {
     return () => clearTimeout(timer)
   }, [refreshState])
 
+  async function resetRegistration() {
+    resetDialog.current.close()
+    setRefreshState('idle')
+    const result = await connection.current.run('reset')
+    setResetComplete(result?.connectionStatus === 'NOT_REGISTERED')
+  }
+
   async function refreshConnectionStatus() {
+    setResetComplete(false)
     setRefreshState('loading')
     const result = await connection.current.run('status')
     setRefreshState(result ? 'success' : 'idle')
@@ -119,6 +138,7 @@ function AiConnectionPanel() {
         {!status && !refreshing && action === 'status' && <p>연결 상태를 확인하고 있어요.</p>}
         {operationMessage && <p>{operationMessage}</p>}
       </div>
+      {status?.usageLimitReached && !error && <SectionMessage kind="warning">{usageLimitMessage}</SectionMessage>}
       {status?.signInId && !error && <SignInCountdown expiresAt={status.signInExpiresAt} />}
       {error && <SectionMessage kind="danger">{requestErrors[error]}</SectionMessage>}
       <div className="ai-connection-actions">
@@ -129,7 +149,10 @@ function AiConnectionPanel() {
           </button>
         )}
         {showConnectionActions && (disconnected
-          ? <button type="button" className="button-primary" disabled={Boolean(action) || pending} onClick={() => connection.current.run('connect')}>
+          ? <button type="button" className="button-primary" disabled={Boolean(action) || pending} onClick={() => {
+            setResetComplete(false)
+            connection.current.run('connect')
+          }}>
             ChatGPT로 계속하기
           </button>
           : <>
@@ -140,6 +163,12 @@ function AiConnectionPanel() {
               연결 해제
             </button>
           </>)}
+        {showConnectionActions && status.connectionStatus !== 'NOT_REGISTERED' && (
+          <button type="button" className="button-danger-text" disabled={Boolean(action) || pending}
+            onClick={() => resetDialog.current.showModal()}>
+            {action === 'reset' ? '초기화 중…' : '연결 정보 초기화'}
+          </button>
+        )}
         {(refreshing || error || (status && !pending)) && (
           <button type="button" disabled={Boolean(action) || refreshing} aria-busy={refreshing} onClick={refreshConnectionStatus}>
             {refreshing ? '새로고침 중…' : '상태 새로고침'}
@@ -147,6 +176,21 @@ function AiConnectionPanel() {
         )}
         <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">사용량 관리</a>
       </div>
+      <dialog ref={resetDialog} className="confirmation-dialog" aria-labelledby="reset-ai-title" aria-describedby="reset-ai-description">
+        <h2 id="reset-ai-title">연결 정보를 초기화할까요?</h2>
+        <div id="reset-ai-description">
+          <p>이 기기에 저장된 인증 토큰과 Client ID를 삭제해요. 다음에 연결하면 새 앱으로 등록돼요.</p>
+          <p>문서와 생성 이력은 유지돼요. ChatGPT의 외부 앱 목록에는 기존 항목이 남을 수 있어요.</p>
+        </div>
+        <div className="confirmation-actions">
+          <button type="button" onClick={() => resetDialog.current.close()}>취소</button>
+          <button type="button" className="button-danger" disabled={Boolean(action) || pending}
+            onClick={resetRegistration}>초기화</button>
+        </div>
+      </dialog>
+      {resetComplete && !error && !action && (
+        <SectionMessage kind="success">연결 정보를 초기화했어요. 다음 연결은 새 앱으로 등록돼요.</SectionMessage>
+      )}
       {refreshState === 'success' && !error && !action && (
         <SectionMessage kind="success">연결 상태를 새로고침했어요.</SectionMessage>
       )}

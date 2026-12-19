@@ -421,6 +421,21 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
             }
         }
 
+        /** {@inheritDoc} */
+        @Override
+        public void deleteRegistration() {
+            this.checkLock();
+            State state = this.load().orElseThrow(LocalAiConnectionCredentialRepository::storageFailure).getState();
+            if (state != State.REVOKED && state != State.REVOCATION_UNCONFIRMED) {
+                throw storageFailure();
+            }
+            try {
+                Files.delete(LocalAiConnectionCredentialRepository.this.directory.resolve(this.connectionId + ".properties"));
+            } catch (IOException e) {
+                throw storageFailure();
+            }
+        }
+
         private void removePendingWrite() throws IOException {
             LocalAiConnectionCredentialRepository.removePendingWrite(
                     LocalAiConnectionCredentialRepository.this.directory.resolve(this.connectionId + ".pending"), this.owner);
