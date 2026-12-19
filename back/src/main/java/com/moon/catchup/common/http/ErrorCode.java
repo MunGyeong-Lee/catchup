@@ -35,6 +35,7 @@ public enum ErrorCode {
     AI_GENERATION_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "ChatGPT로 문단을 생성하지 못했어요."),
     AI_GENERATION_INVALID_RESPONSE(HttpStatus.BAD_GATEWAY, "ChatGPT가 완성된 문단을 반환하지 않았어요."),
     AI_GENERATION_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "ChatGPT 문단 생성 시간이 초과됐어요."),
+    DOCUMENT_EXPORT_OVERFLOW(HttpStatus.UNPROCESSABLE_CONTENT, "블록을 벗어난 내용을 수정한 후 다시 내려받아 주세요."),
     DOCUMENT_EXPORT_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "다른 문서를 변환 중이에요. 잠시 후 다시 시도해 주세요."),
     DOCUMENT_EXPORT_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "문서 변환 시간이 초과됐어요."),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.");

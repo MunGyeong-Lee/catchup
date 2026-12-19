@@ -3,6 +3,7 @@ package com.moon.catchup.controller.export;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
+import com.moon.catchup.domain.export.DocumentOverflowVo;
 import com.moon.catchup.service.export.DocumentExportResult;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.AccessLevel;
@@ -31,6 +32,9 @@ public final class DocumentFileResponse {
                 .replaceAll("^[. ]+|[. ]+$", "");
         String filename = (stem.isEmpty() ? "document" : stem) + result.getExtension();
         ContentDisposition disposition = ContentDisposition.attachment().filename(filename, StandardCharsets.UTF_8).build();
+        if (!result.getOverflowList().isEmpty()) {
+            response.setHeader(DocumentOverflowVo.HEADER, DocumentOverflowVo.toHeader(result.getOverflowList()));
+        }
         response.setContentLengthLong(result.getContentLength());
         response.setContentType(result.getContentType());
         response.setHeader(HttpHeaders.CONTENT_DISPOSITION, disposition.toString());

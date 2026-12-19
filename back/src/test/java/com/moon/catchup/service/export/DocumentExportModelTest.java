@@ -239,6 +239,21 @@ public class DocumentExportModelTest {
         this.assertJpeg(Files.readAllBytes(jpegFile), 1240, 1753);
     }
 
+    /**
+     * 300 DPI 요청이 빈 페이지에서도 실제 픽셀 수와 JPEG 메타데이터 양쪽에 반영되는지 확인한다.
+     * @param directory 결과를 열어 볼 임시 디렉터리
+     * @throws IOException JPG를 기록하거나 읽을 수 없는 경우
+     */
+    @Test
+    public void rendersHighResolutionBlankPage(@TempDir Path directory) throws IOException {
+        DocumentExportInputVo input = DocumentExportInputVo.of("고해상도",
+                List.of(PageVo.of(TemplatePageOrientation.LANDSCAPE, List.of())), 300);
+        Path jpegFile = directory.resolve("high-resolution.jpg");
+        JpgDocumentExportRenderer renderer = new JpgDocumentExportRenderer(new PdfDocumentExportRenderer());
+        renderer.render(input, DocumentExportFormat.JPG, List.of(jpegFile));
+        this.assertJpeg(Files.readAllBytes(jpegFile), 3507, 2480, 300);
+    }
+
     @Test
     public void reopensZipWithPortraitThenLandscapeJpeg(@TempDir Path directory) throws IOException {
         DocumentExportInputVo fixture = this.readFixture();
@@ -362,6 +377,19 @@ public class DocumentExportModelTest {
     }
 
     private BufferedImage assertJpeg(byte[] bytes, int width, int height) throws IOException {
+        return this.assertJpeg(bytes, width, height, 150);
+    }
+
+    /**
+     * JPG를 다시 열어 요청한 해상도와 픽셀 크기를 검증한다.
+     * @param bytes JPEG 원본
+     * @param width 기대 너비
+     * @param height 기대 높이
+     * @param dpi 기대 해상도
+     * @return 검증된 이미지
+     * @throws IOException JPEG를 읽을 수 없는 경우
+     */
+    private BufferedImage assertJpeg(byte[] bytes, int width, int height, int dpi) throws IOException {
         try (ImageInputStream imageInput = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
             ImageReader reader = ImageIO.getImageReaders(imageInput).next();
             try {
@@ -371,8 +399,8 @@ public class DocumentExportModelTest {
                         .getAsTree("javax_imageio_jpeg_image_1.0");
                 IIOMetadataNode density = (IIOMetadataNode) tree.getElementsByTagName("app0JFIF").item(0);
                 assertThat(density.getAttribute("resUnits")).isEqualTo("1");
-                assertThat(density.getAttribute("Xdensity")).isEqualTo("150");
-                assertThat(density.getAttribute("Ydensity")).isEqualTo("150");
+                assertThat(density.getAttribute("Xdensity")).isEqualTo(Integer.toString(dpi));
+                assertThat(density.getAttribute("Ydensity")).isEqualTo(Integer.toString(dpi));
                 BufferedImage image = reader.read(0);
                 assertThat(image.getWidth()).isEqualTo(width);
                 assertThat(image.getHeight()).isEqualTo(height);

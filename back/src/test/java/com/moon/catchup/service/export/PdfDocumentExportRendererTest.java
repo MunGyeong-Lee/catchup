@@ -1,6 +1,7 @@
 package com.moon.catchup.service.export;
 
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
@@ -17,6 +18,8 @@ import com.moon.catchup.domain.export.DocumentExportInputVo.ImageVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.PageVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.TableVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.TextVo;
+import com.moon.catchup.domain.export.DocumentOverflowVo;
+import com.moon.catchup.domain.template.GridTemplateBlockPlacementVo;
 import com.moon.catchup.domain.template.TemplatePageOrientation;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.cos.COSName;
@@ -24,6 +27,8 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDResources;
 import org.apache.pdfbox.pdmodel.graphics.PDXObject;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
+import org.apache.pdfbox.pdmodel.interactive.action.PDActionURI;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.Test;
@@ -149,6 +154,100 @@ public class PdfDocumentExportRendererTest {
                 List.of(TextVo.of("그림 앞 본문", null), ImageVo.of(new byte[] {1, 2, 3}, "그림", 10, 10, null)))));
         assertThatThrownBy(() -> this.render(input, "invalid-image.pdf")).isInstanceOf(IOException.class);
         assertThat(this.outputDirectory.resolve("invalid-image.pdf")).doesNotExist();
+    }
+
+    /**
+     * 세로 A4에서 20mm 여백, 비어 있는 행, 6열 너비와 이미지의 중앙 정렬을 픽셀로 확인한다.
+     * @throws IOException PDF 또는 표본 이미지를 읽고 쓸 수 없는 경우
+     */
+    @Test
+    public void positionsGridTextAndImageAboveMergedTable() throws IOException {
+        BufferedImage picture = new BufferedImage(20, 10, BufferedImage.TYPE_INT_RGB);
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        ImageIO.write(picture, "PNG", png);
+        PageVo page = PageVo.of(TemplatePageOrientation.PORTRAIT, List.of(
+                TextVo.of("왼쪽", GridTemplateBlockPlacementVo.of(1, 1, 6, 4), 7),
+                ImageVo.of(png.toByteArray(), "대체 설명", 20, 10,
+                        GridTemplateBlockPlacementVo.of(1, 7, 6, 4), 8),
+                TableVo.of(List.of("항목", "내용"), List.of(List.of("첫째", "실적")),
+                        GridTemplateBlockPlacementVo.of(7, 1, 12, 3), 9)), 1, 16);
+        DocumentExportInputVo input = DocumentExportInputVo.of("배치", List.of(page));
+        assertThat(new PdfDocumentExportRenderer().inspect(input)).isEmpty();
+        try (PDDocument pdf = Loader.loadPDF(this.render(input, "grid.pdf").toFile())) {
+            assertThat(pdf.getNumberOfPages()).isOne();
+            assertThat(pageText(pdf, 1)).contains("왼쪽", "실적").doesNotContain("대체 설명");
+            BufferedImage raster = new PDFRenderer(pdf).renderImageWithDPI(0, 72);
+            // 오른쪽 블록은 x=298~539, y=57~239이고 원본 비율 2:1에 맞춰 y=88~208을 채운다.
+            assertThat(raster.getRGB(400, 65)).isEqualTo(-1);
+            assertThat(raster.getRGB(400, 100)).isEqualTo(0xff000000);
+            assertThat(raster.getRGB(400, 215)).isEqualTo(-1);
+            assertThat(raster.getRGB(100, 100)).isEqualTo(-1);
+            assertThat(raster.getRGB(298, 260)).isEqualTo(-1);
+            assertThat(raster.getRGB(297, 340)).isNotEqualTo(-1);
+        }
+    }
+
+    /**
+     * 원본 페이지 번호와 블록 ID로 세로 초과량을 식별하고 미리보기에서 이웃 영역을 보호한다.
+     * @throws IOException PDF를 변환하거나 측정할 수 없는 경우
+     */
+    @Test
+    public void measuresAndClipsGridOverflowWithoutPushingTheNextBlock() throws IOException {
+        PageVo page = PageVo.of(TemplatePageOrientation.LANDSCAPE, List.of(
+                TextVo.of("한 줄\n두 줄\n세 줄", GridTemplateBlockPlacementVo.of(1, 1, 5, 1), 14),
+                TableVo.of(List.of("제목"), List.of(List.of("본문")),
+                        GridTemplateBlockPlacementVo.of(1, 8, 5, 1), 21),
+                TextVo.of("다음", GridTemplateBlockPlacementVo.of(5, 1, 12, 1), 32)), 6, 20);
+        DocumentExportInputVo input = DocumentExportInputVo.of("초과", List.of(page));
+        List<DocumentOverflowVo> overflowList = new PdfDocumentExportRenderer().inspect(input);
+        assertThat(overflowList).extracting(DocumentOverflowVo::getBlock).containsExactly(14, 21);
+        for (DocumentOverflowVo overflow : overflowList) {
+            assertThat(overflow.getPage()).isEqualTo(6);
+            float contentHeight = overflow.getBlock() == 14 ? 48 : 44;
+            assertThat(overflow.getExcess()).isCloseTo(contentHeight - 170 * 72f / 25.4f / 20, within(0.01f));
+        }
+        try (PDDocument pdf = Loader.loadPDF(this.render(input, "grid-overflow.pdf").toFile())) {
+            assertThat(pdf.getNumberOfPages()).isOne();
+            assertThat(pageText(pdf, 1)).contains("한 줄", "다음").doesNotContain("세 줄", "본문");
+            BufferedImage raster = new PDFRenderer(pdf).renderImageWithDPI(0, 72);
+            for (int y = 83; y < 150; y++) {
+                for (int x = 0; x < raster.getWidth(); x++) {
+                    assertThat(raster.getRGB(x, y)).isEqualTo(-1);
+                }
+            }
+        }
+    }
+
+    /**
+     * 한 글자보다 좁은 표 셀은 가로 초과로 안내하고 이미지 검사에서는 원본을 해석하지 않는다.
+     * @throws IOException 글꼴을 측정하지 못한 경우
+     */
+    @Test
+    public void detectsNarrowCellsAndSkipsImageDecodingDuringInspection() throws IOException {
+        PageVo page = PageVo.of(TemplatePageOrientation.PORTRAIT, List.of(
+                TableVo.of(List.of(), List.of(List.of("글", "자", "폭", "검", "사")),
+                        GridTemplateBlockPlacementVo.of(1, 1, 1, 8), 1),
+                ImageVo.of(new byte[]{1}, null, 10, 10, GridTemplateBlockPlacementVo.of(1, 3, 5, 2), 2)), 1, 16);
+        assertThat(new PdfDocumentExportRenderer().inspect(DocumentExportInputVo.of("표", List.of(page))))
+                .extracting(DocumentOverflowVo::getBlock).containsExactly(1);
+    }
+
+    /**
+     * 줄바꿈한 URL 조각은 같은 전체 주소로 연결하고 웹 주소가 아닌 문자열은 그대로 둔다.
+     * @throws IOException PDF를 변환하거나 주석을 읽지 못한 경우
+     */
+    @Test
+    public void preservesTheWholeUrlAcrossWrappedLines() throws IOException {
+        String url = "https://example.com/portfolio/abcdefghijk0123456789";
+        TextVo text = TextVo.of("웹 " + url + " ftp://example.com", GridTemplateBlockPlacementVo.of(1, 1, 3, 6), 2);
+        DocumentExportInputVo input = DocumentExportInputVo.of("웹 링크", List.of(PageVo.of(null, List.of(text))));
+        try (PDDocument pdf = Loader.loadPDF(this.render(input, "links.pdf").toFile())) {
+            assertThat(pdf.getPage(0).getAnnotations()).hasSizeGreaterThan(1).allSatisfy(annotation -> {
+                PDAnnotationLink link = (PDAnnotationLink) annotation;
+                assertThat(((PDActionURI) link.getAction()).getURI()).isEqualTo(url);
+                assertThat(link.getRectangle().getWidth()).isPositive();
+            });
+        }
     }
 
     private Path render(DocumentExportInputVo input, String filename) throws IOException {

@@ -152,10 +152,10 @@ function loadSources(key, signal) {
   return fetchSourcePage(Number(page), category, signal)
 }
 
-function TextArea({ label, value, onChange }) {
+function TextArea({ label, value, onChange, inputRef }) {
   return (
     <label className="guid-field">{label}
-      <textarea value={value ?? ''} rows={3} readOnly={!onChange}
+      <textarea ref={inputRef} value={value ?? ''} rows={3} readOnly={!onChange}
         onChange={onChange ? event => onChange(event.target.value) : undefined} />
     </label>
   )
@@ -260,6 +260,8 @@ function GuideDraft({
   const [savedBodies, setSavedBodies] = useState(savedGuide?.bodies ?? {})
   const [updatedAt, setUpdatedAt] = useState(savedGuide?.updatedAt)
   const [bodyEdits, setBodyEdits] = useState({})
+  const bodyInput = useRef(null)
+  const settingsPanel = useRef(null)
   const [jobId, setJobId] = useState(null)
   const [job, setJob] = useState(null)
   const [lookupError, setLookupError] = useState(null)
@@ -343,6 +345,16 @@ function GuideDraft({
   function changePage(nextPage) {
     setPageNumber(nextPage)
     setActiveId(null)
+  }
+
+  function editOverflowingBlock(page, block) {
+    setPageNumber(page)
+    setActiveId(block)
+    requestAnimationFrame(() => {
+      const field = bodyInput.current ?? settingsPanel.current
+      field?.focus()
+      field?.scrollIntoView({ block: 'center' })
+    })
   }
 
   function updatePage(values) {
@@ -478,7 +490,7 @@ function GuideDraft({
                 totalPages={template.pages.length} onChange={changePage} />
             )}
           </section>
-          <section className="guid-settings" aria-label="작성 설정">
+          <section className="guid-settings" aria-label="작성 설정" ref={settingsPanel} tabIndex={-1}>
             <h2>{paragraphMode ? (paragraphPending ? `문단 ${paragraphIndex + 1}` : '문항') : blockName(block)}</h2>
             {paragraphMode ? paragraphPending ? (
               <TextArea label={`문단 ${paragraphIndex + 1} 작성 가이드 및 주의사항`}
@@ -500,7 +512,7 @@ function GuideDraft({
                 update={updateBlock} sourceTypes={sourceTypes} />
             )}
             {editing && target && (
-              <TextArea label="본문" value={bodyEdits[bodyKey]?.content ?? savedBodies[bodyKey]} onChange={updateBody} />
+              <TextArea label="본문" inputRef={bodyInput} value={bodyEdits[bodyKey]?.content ?? savedBodies[bodyKey]} onChange={updateBody} />
             )}
           </section>
         </div>
@@ -549,7 +561,9 @@ function GuideDraft({
         </SectionMessage>
       )}
       {editing && <DocumentDownloadButton documentId={documentId} disabled={editingDisabled}
-        beforeDownload={() => submitGuide('DOWNLOAD')} />}
+        title={title} pages={template.pages} pageNumber={pageNumber} bodyEdits={bodyEdits} dirty={dirty}
+        activeId={activeId} paragraphMode={paragraphMode}
+        onEditBlock={editOverflowingBlock} beforeDownload={() => submitGuide('DOWNLOAD')} />}
       <div className="guid-actions">
         {editing && <button className="button-danger-text" type="button" disabled={submitting}
           onClick={() => onRequestDelete(documentId, template.title)}>가이드 삭제</button>}

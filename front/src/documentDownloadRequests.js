@@ -44,34 +44,58 @@ function getDownloadFilename(disposition, extension) {
   return stem + (matchingExtension ? suffix[0] : '.' + extension)
 }
 
-export async function fetchDocumentDownload(documentId, format, signal, beforeDownload) {
+// Keep GET available to callers requesting the saved document without export options.
+export async function fetchDocumentDownload(documentId, format, signal, beforeDownload, options) {
   if (beforeDownload && !await beforeDownload()) return null
   if (signal?.aborted) return null
-  const endpoint = '/api/documents/' + encodeURIComponent(documentId) + '/download?format=' + encodeURIComponent(format)
+  const base = '/api/documents/' + encodeURIComponent(documentId)
+  const endpoint = options ? base + '/export' : base + '/download?format=' + encodeURIComponent(format)
+  const request = { signal, cache: 'no-store' }
+  if (options) {
+    request.method = 'POST'
+    request.headers = { 'Content-Type': 'application/json' }
+    request.body = JSON.stringify({ format, ...options })
+  }
   let response
   try {
-    response = await fetch(endpoint, { signal, cache: 'no-store' })
+    response = await fetch(endpoint, request)
   } catch (cause) {
     throw new Error(documentDownloadFailureMessage, { cause })
   }
+  const overflow = readOverflow(response)
   if (!response.ok) {
     const body = await response.json().catch(() => null)
     const message = body?.error_message
     throw Object.assign(new Error(
       typeof message === 'string' && message.trim() ? message : documentDownloadFailureMessage,
-    ), { code: body?.error })
+    ), { code: body?.error, overflow })
   }
 
   const contentType = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase()
   const extension = fileExtensions.get(contentType)
-  if (!extension) throw new Error(documentDownloadFailureMessage)
+  if (!extension || (options?.preview && extension !== 'pdf')) throw new Error(documentDownloadFailureMessage)
 
   const filename = getDownloadFilename(response.headers.get('Content-Disposition'), extension)
   try {
-    return { blob: await response.blob(), filename }
+    return { blob: await response.blob(), filename, overflow }
   } catch (cause) {
     throw new Error(documentDownloadFailureMessage, { cause })
   }
+}
+
+function readOverflow(response) {
+  const header = response.headers.get('X-Document-Overflow')
+  if (!header) return []
+  try {
+    const items = JSON.parse(header)
+    if (Array.isArray(items)) {
+      return items.filter(item => Number.isInteger(item?.page) && Number.isInteger(item.block)
+        && Number.isFinite(item.excess))
+    }
+  } catch {
+    // Keep the server error message even if the optional detail header is malformed.
+  }
+  return []
 }
 
 export function saveDocumentDownload({ blob, filename }) {
