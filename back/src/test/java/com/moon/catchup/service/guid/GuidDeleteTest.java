@@ -44,6 +44,8 @@ public class GuidDeleteTest {
         this.guidService.delete(GUID_ID);
 
         verify(this.guidRepository).findForUpdateByGuidId(GUID_ID);
+        verify(this.guidRepository).hasActiveGeneration(GUID_ID);
+        verify(this.guidRepository).preserveGenerationTitle(GUID_ID, "삭제");
         verify(this.guidVersionRepository).getImageIds(GUID_ID);
         verify(this.guidRepository).delete(guid);
         verifyNoMoreInteractions(this.guidRepository);

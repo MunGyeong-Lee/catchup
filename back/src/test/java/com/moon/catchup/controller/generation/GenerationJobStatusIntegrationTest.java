@@ -58,6 +58,7 @@ public class GenerationJobStatusIntegrationTest {
     private final HttpClient httpClient = HttpClient.newHttpClient();
     private String origin;
     private JsonNode examples;
+    private long guidId;
 
     @LocalServerPort private int port;
     @Autowired private JsonMapper jsonMapper;
@@ -69,6 +70,10 @@ public class GenerationJobStatusIntegrationTest {
     @BeforeEach
     public void prepare() throws Exception {
         this.origin = "http://127.0.0.1:" + this.port;
+        this.guidId = this.jdbcTemplate.queryForObject("""
+                INSERT INTO guids(guid_type, title, status, content)
+                VALUES ('RESUME', '비공개 제목', 'DRAFT', '{}') RETURNING guid_id
+                """, Long.class);
         try (InputStream stream = getClass().getResourceAsStream("/contracts/generation-job-status-examples.json")) {
             this.examples = this.jsonMapper.readTree(stream);
         }
@@ -79,6 +84,7 @@ public class GenerationJobStatusIntegrationTest {
     @AfterEach
     public void cleanup() {
         this.jdbcTemplate.update("DELETE FROM generation_jobs WHERE requester_id = ?", this.requesterId);
+        this.jdbcTemplate.update("DELETE FROM guids WHERE guid_id = ?", this.guidId);
     }
 
     /** 워커가 선점할 수 있는 대기 상태는 DB 저장 전에 DTO 변환을 검증한다. */
@@ -88,6 +94,7 @@ public class GenerationJobStatusIntegrationTest {
         GenerationJobStatusResponse response = GenerationJobStatusResponse.from(GenerationJobStatusVo.from(job));
         JsonNode expected = this.examples.at("/queued/body/response");
         ((ObjectNode) expected).remove("job_id");
+        ((ObjectNode) expected).set("document_id", this.jsonMapper.readTree(Long.toString(this.guidId)));
         assertThat(this.jsonMapper.readTree(this.jsonMapper.writeValueAsString(response))).isEqualTo(expected);
     }
 
@@ -110,6 +117,7 @@ public class GenerationJobStatusIntegrationTest {
         UUID jobId = this.generationJobRepository.saveAndFlush(job).getJobId();
         JsonNode expected = this.examples.get(example).get("body");
         ((ObjectNode) expected.get("response")).put("job_id", jobId.toString());
+        ((ObjectNode) expected.get("response")).set("document_id", this.jsonMapper.readTree(Long.toString(this.guidId)));
         assertThat(this.send(this.request(jobId.toString()), 200)).isEqualTo(expected);
         this.send(this.request(jobId.toString()).HEAD(), 200);
     }
@@ -250,7 +258,7 @@ public class GenerationJobStatusIntegrationTest {
     private GenerationJobEntity createJob(String example) {
         boolean paragraph = example.equals("running") || example.equals("edit_conflict");
         GuidVo guid = mock(GuidVo.class);
-        when(guid.getGuidId()).thenReturn(42L);
+        when(guid.getGuidId()).thenReturn(this.guidId);
         when(guid.getGuidType()).thenReturn(paragraph ? GuidType.COVER_LETTER : GuidType.RESUME);
         when(guid.getTitle()).thenReturn("비공개 제목");
         when(guid.getUpdatedAt()).thenReturn(Instant.parse("2026-12-12T10:15:30.123456Z"));

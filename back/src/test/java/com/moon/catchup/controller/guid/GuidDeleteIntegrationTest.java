@@ -100,6 +100,40 @@ public class GuidDeleteIntegrationTest {
         }
     }
 
+    /** 실행 중인 작업은 삭제를 막고 종료한 작업은 마지막 제목과 초안을 유지한다. */
+    @Test
+    public void protectsActiveJobThenKeepsDraftAndLatestTitle() throws IOException, InterruptedException {
+        long id = this.jdbcTemplate.queryForObject("""
+                INSERT INTO guids(guid_type, title, status, content)
+                VALUES ('RESUME', '마지막 제목', 'DRAFT', '{}') RETURNING guid_id
+                """, Long.class);
+        UUID jobId = UUID.randomUUID();
+        try {
+            this.jdbcTemplate.update("""
+                    INSERT INTO generation_jobs(job_id, guid_id, guid_title, requester_id, connection_id,
+                        requested_document_updated_at, input_snapshot, target_key, status, revision)
+                    VALUES (?, ?, '원래 제목', ?, ?, now(), '{}', '["1:block:2"]', 'RUNNING', 0)
+                    """, jobId, id, UUID.randomUUID(), UUID.randomUUID());
+            String path = DOCUMENT_PATH + "/" + id;
+            JsonNode conflict = this.read(this.request(path).DELETE().build(), 409);
+            assertThat(conflict.get("error").asString()).isEqualTo("GUID_GENERATION_ACTIVE");
+            assertThat(conflict.get("error_message").asString()).contains("작업이 끝난 후");
+            this.jdbcTemplate.update("""
+                    UPDATE generation_jobs SET status = 'SUCCEEDED', application_status = 'EDIT_CONFLICT',
+                        draft_contents = '["보존할 초안"]' WHERE job_id = ?
+                    """, jobId);
+            this.read(this.request(path).DELETE().build(), 200);
+            assertThat(this.jdbcTemplate.queryForObject("""
+                    SELECT guid_id IS NULL AND guid_title = '마지막 제목'
+                        AND draft_contents = '["보존할 초안"]' AND application_status = 'EDIT_CONFLICT'
+                    FROM generation_jobs WHERE job_id = ?
+                    """, Boolean.class, jobId)).isTrue();
+        } finally {
+            this.jdbcTemplate.update("DELETE FROM generation_jobs WHERE job_id = ?", jobId);
+            this.jdbcTemplate.update("DELETE FROM guids WHERE guid_id = ?", id);
+        }
+    }
+
     /**
      * 잘못된 경로 값과 처음부터 없는 대상에 대해 문서화된 오류 응답을 반환하는지 확인한다.
      *
@@ -138,7 +172,7 @@ public class GuidDeleteIntegrationTest {
         assertThat(parameter.path("required").asBoolean()).isTrue();
         assertThat(parameter.path("schema").path("type").asString()).isEqualTo("integer");
         assertThat(parameter.path("schema").path("format").asString()).isEqualTo("int64");
-        assertThat(operation.path("responses").propertyNames()).containsExactlyInAnyOrder("200", "400", "404");
+        assertThat(operation.path("responses").propertyNames()).containsExactlyInAnyOrder("200", "400", "404", "409");
     }
 
     /**

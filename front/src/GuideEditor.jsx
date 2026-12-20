@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AiSettings, GuideGenerationActions } from './AiConnectionPanel.jsx'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import { PageState, SectionMessage } from './UiFeedback.jsx'
@@ -12,8 +12,6 @@ import WritingSettings from './WritingSettings.jsx'
 import { convertGridPage, patchDesign, updateBlocks } from './freeformLayout.js'
 import DocumentHistory from './DocumentHistory.jsx'
 import DocumentDownloadButton from './DocumentDownloadButton.jsx'
-import GenerationStatusPanel from './GenerationStatusPanel.jsx'
-import { createGenerationJobPoller } from './generationJobRequests.js'
 import ListPagination from './ListPagination.jsx'
 import SourceDetail from './SourceDetail.jsx'
 import {
@@ -249,6 +247,7 @@ function TemplatePreview({ page, paragraphMode, activeId, onSelect }) {
 
 function GuideDraft({
   templateId, template: initialTemplate, sourceTypes, onBusy, onSaved, onOpenGuide, savedGuide, documentId, onBack, onRequestDelete,
+  onJobAccepted,
 }) {
   const editing = documentId !== undefined
   const [showAiSettings, setShowAiSettings] = useState(false)
@@ -279,22 +278,10 @@ function GuideDraft({
   const bodyInput = useRef(null)
   const settingsPanel = useRef(null)
   const [jobId, setJobId] = useState(null)
-  const [job, setJob] = useState(null)
-  const [lookupError, setLookupError] = useState(null)
-  const [generationRefresh, setGenerationRefresh] = useState(null)
-  const [confirmReload, setConfirmReload] = useState(false)
-  const [poller] = useState(() => createGenerationJobPoller({
-    onStatus(status) {
-      setJob(status)
-      if (status.result?.application_status === 'APPLIED') setGenerationRefresh('pending')
-    },
-    onError: setLookupError,
-  }))
   const [generating, setGenerating] = useState(false)
   const inFlight = useRef(false)
   const currentKey = editing ? guideDraftKey(template, title, pageEdits) : null
-  const reloading = generationRefresh === 'discard'
-  const editingDisabled = reloading || submitting || refreshFailed || guidId !== null
+  const editingDisabled = submitting || refreshFailed || guidId !== null
   const settingsDirty = editing && currentKey !== baseline
   const changedBodies = Object.values(bodyEdits)
   const designDirty = Object.keys(designEdits).length > 0
@@ -342,34 +329,6 @@ function GuideDraft({
     setRefreshFailed(false)
     setBodyEdits({})
   }
-
-  useLayoutEffect(() => {
-    if (!jobId) return
-    poller.start(jobId)
-    return poller.stop
-  }, [jobId, poller])
-
-  // Cancel a background read before edits or a save can supersede its snapshot.
-  const unsaved = dirty || title !== template.title
-  useLayoutEffect(() => {
-    if (submitting || refreshFailed) return
-    if (!reloading && (generationRefresh !== 'pending' || unsaved)) return
-    const controller = new AbortController()
-    fetchGuideDraft(documentId, controller.signal)
-      .then(detail => {
-        if (controller.signal.aborted || inFlight.current) return
-        applyGuideDetail(detail)
-        setGenerationRefresh(null)
-        if (reloading) {
-          setError(null)
-          setFieldErrors({})
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setGenerationRefresh('failed')
-      })
-    return () => controller.abort()
-  }, [documentId, generationRefresh, reloading, unsaved, submitting, refreshFailed])
 
   function layoutSnapshot() {
     return { pages: template.pages, edits: designEdits, pageNumber, bodyEdits }
@@ -536,6 +495,7 @@ function GuideDraft({
     setSubmitting(true)
     onBusy?.(true)
     setError(null)
+    if (generate) setJobId(null)
     setUpdateSaved(false)
     setFieldErrors({})
     const fallback = '가이드를 저장하지 못했어요. 다시 시도해 주세요.'
@@ -549,8 +509,7 @@ function GuideDraft({
               regeneration)
             if (regeneration) setShowRegeneration(false)
             setJobId(acceptedId)
-            setJob(null)
-            setLookupError(null)
+            onJobAccepted(acceptedId, title.trim())
           } catch (requestError) {
             setError(requestError.message)
           }
@@ -695,28 +654,10 @@ function GuideDraft({
           </div>
         </SectionMessage>
       )}
-      {jobId && <SectionMessage kind="success">마지막으로 접수된 생성 작업 ID {jobId}</SectionMessage>}
-      {lookupError ? (
-        <SectionMessage kind="danger">
-          <p>{lookupError.message}</p>
-          {lookupError.retryable && <button type="button" onClick={() => {
-            setLookupError(null)
-            poller.retry()
-          }}>상태 조회 다시 시도</button>}
-        </SectionMessage>
-      ) : <GenerationStatusPanel job={job} />}
-      {generationRefresh && !refreshFailed && !submitting && (
-        !reloading && (unsaved || generationRefresh === 'failed') ? (
-          <SectionMessage kind="warning">
-            <p>{generationRefresh === 'failed'
-              ? '서버에 반영된 가이드를 불러오지 못했어요.'
-              : '서버에 초안이 반영됐어요. 저장하지 않은 입력이 있어 화면 갱신을 보류했어요.'}</p>
-            <button type="button" onClick={() => unsaved ? setConfirmReload(true) : setGenerationRefresh('pending')}>
-              다시 불러오기
-            </button>
-          </SectionMessage>
-        ) : <SectionMessage>최신 가이드를 불러오고 있어요.</SectionMessage>
-      )}
+      {jobId && <SectionMessage kind="success">
+        생성 요청을 접수했어요. 진행 상황과 결과는 AI 생성 작업에서 확인할 수 있어요.
+        <small className="generation-receipt">작업 ID {jobId}</small>
+      </SectionMessage>}
       {guidId !== null && <SectionMessage kind="success">가이드를 저장했어요. 가이드 ID {guidId}</SectionMessage>}
       {updateSaved && !dirty && !refreshFailed && !submitting &&
         <SectionMessage kind="success">가이드를 저장했어요.</SectionMessage>}
@@ -736,15 +677,12 @@ function GuideDraft({
         {editing && <button className="button-danger-text" type="button" disabled={submitting}
           onClick={() => onRequestDelete(documentId, template.title)}>가이드 삭제</button>}
         {editing && <DocumentHistory documentId={documentId} updatedAt={updatedAt} dirty={dirty}
-          disabled={editingDisabled || (jobId && !['FAILED', 'SUCCEEDED'].includes(job?.status))}
+          disabled={editingDisabled}
           onRestore={detail => {
             applyGuideDetail(detail)
             setActiveId(null)
             setUpdateSaved(true)
             setJobId(null)
-            setJob(null)
-            setLookupError(null)
-            setGenerationRefresh(null)
             setError(null)
           }} />}
         {guidId !== null && <button type="button" onClick={() => onOpenGuide(guidId)}>저장한 가이드 열기</button>}
@@ -753,7 +691,6 @@ function GuideDraft({
         </button>
         {editing && !showAiSettings && (!designMode || needsPlan) && (
           <GuideGenerationActions
-            key={job?.status === 'FAILED' || job?.status === 'SUCCEEDED' ? job.job_id : 'current'}
             disabled={editingDisabled} target={generationTarget} onOpenSettings={() => setShowAiSettings(true)}
             generatedPortfolio={generatedPortfolio} missingBrief={missingBrief}
             onRegenerate={generatedPortfolio || regenerationChoices.body.length ? () => {
@@ -775,17 +712,12 @@ function GuideDraft({
       {showRegeneration && <RegenerationDialog options={regenerationChoices} submitting={submitting} error={error}
         missingBrief={missingBrief} onClearError={() => setError(null)} onCancel={() => setShowRegeneration(false)}
         onConfirm={request => submitGuide(request.scope, request)} />}
-      {confirmReload && <DiscardGuideDialog discardLabel="입력 버리고 다시 불러오기"
-        onKeepEditing={() => setConfirmReload(false)} onDiscard={() => {
-          setConfirmReload(false)
-          setGenerationRefresh('discard')
-        }} />}
       {confirmExit && <DiscardGuideDialog onKeepEditing={() => setConfirmExit(false)} onDiscard={onBack} />}
     </GuideScreen>
   )
 }
 
-function DiscardGuideDialog({ onKeepEditing, onDiscard, discardLabel = '저장하지 않고 나가기' }) {
+function DiscardGuideDialog({ onKeepEditing, onDiscard }) {
   const dialog = useRef(null)
   useEffect(() => {
     const element = dialog.current
@@ -799,7 +731,7 @@ function DiscardGuideDialog({ onKeepEditing, onDiscard, discardLabel = '저장�
       <h2 id="guid-discard-title">저장하지 않은 변경사항이 있어요.</h2>
       <div className="confirmation-actions">
         <button className="button-primary" type="button" onClick={onKeepEditing}>계속 수정</button>
-        <button className="button-danger" type="button" onClick={onDiscard}>{discardLabel}</button>
+        <button className="button-danger" type="button" onClick={onDiscard}>저장하지 않고 나가기</button>
       </div>
     </dialog>
   )
@@ -828,11 +760,11 @@ function GuideScreen({ title, closeLabel, onBack, busy, onCloseSettings, childre
   )
 }
 
-function SavedGuide({ guideId, onBack, sourceTypes, onRequestDelete }) {
+function SavedGuide({ guideId, onBack, sourceTypes, onRequestDelete, onJobAccepted }) {
   const [result, retry] = useLoad(fetchGuideDraft, guideId)
 
   if (result?.data) {
-    return <GuideDraft onRequestDelete={onRequestDelete} documentId={guideId} template={result.data.template} savedGuide={result.data}
+    return <GuideDraft onJobAccepted={onJobAccepted} onRequestDelete={onRequestDelete} documentId={guideId} template={result.data.template} savedGuide={result.data}
       sourceTypes={sourceTypes} onBack={onBack} />
   }
 
@@ -898,8 +830,8 @@ function NewGuide({ onBack, sourceTypes, onOpenGuide }) {
   )
 }
 
-export default function GuideEditor({ guideId, onBack, sourceTypes, onOpenGuide, onRequestDelete }) {
+export default function GuideEditor({ guideId, onBack, sourceTypes, onOpenGuide, onRequestDelete, onJobAccepted }) {
   return guideId === null
     ? <NewGuide onBack={onBack} sourceTypes={sourceTypes} onOpenGuide={onOpenGuide} />
-    : <SavedGuide onRequestDelete={onRequestDelete} guideId={guideId} onBack={onBack} sourceTypes={sourceTypes} />
+    : <SavedGuide onJobAccepted={onJobAccepted} onRequestDelete={onRequestDelete} guideId={guideId} onBack={onBack} sourceTypes={sourceTypes} />
 }

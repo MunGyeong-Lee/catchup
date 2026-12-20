@@ -28,7 +28,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * 접수 시 확정한 생성 입력과 작업의 실행 결과를 PostgreSQL에 보관한다.
  *
- * <p>문서 ID와 연결 ID는 접수 당시의 이력 값이다. 가이드나 연결을 삭제해도 입력 복사본과 결과를
+ * <p>가이드 삭제 시 FK만 비우고 삭제 직전 제목과 접수 당시의 문서 ID를 유지한다. 입력 복사본과 결과를
  * 복원할 수 있다. 요청자 UUID는 신뢰된 내부 호출자가 결정한다. 로컬 설치의 서버 관리
  * localUserId를 사용할 수 있으며, 운영 사용자 인증과 조회 권한 검증은 호출 계층에서 정한다.
  */
@@ -45,8 +45,14 @@ public class GenerationJobEntity extends BaseEntity {
     @Column(name = "job_id")
     private UUID jobId;
 
-    @Column(name = "document_id", nullable = false, updatable = false)
-    private long documentId;
+    @Column(name = "guid_id", updatable = false)
+    private Long guidId;
+
+    @Column(name = "guid_title", nullable = false, updatable = false)
+    private String guidTitle;
+
+    @Column(name = "event_id", nullable = false)
+    private long eventId;
 
     @Column(name = "requester_id", nullable = false, updatable = false)
     private UUID requesterId;
@@ -101,11 +107,12 @@ public class GenerationJobEntity extends BaseEntity {
     public GenerationJobEntity(UUID requesterId, UUID connectionId, GenerationInputVo input) {
         this.requesterId = Objects.requireNonNull(requesterId);
         this.connectionId = Objects.requireNonNull(connectionId);
-        this.documentId = input.getDocumentId();
+        this.guidId = input.getDocumentId();
+        this.guidTitle = Objects.requireNonNull(input.getTitle());
         this.requestedDocumentUpdatedAt = Objects.requireNonNull(input.getRequestedDocumentUpdatedAt());
         List<GenerationTargetVo> targetList = input.getTargetList().stream()
                 .map(target -> target.getCurrent().getPosition()).toList();
-        if (this.documentId <= 0 || targetList.isEmpty() || new HashSet<>(targetList).size() != targetList.size()) {
+        if (this.guidId <= 0 || targetList.isEmpty() || new HashSet<>(targetList).size() != targetList.size()) {
             throw new IllegalArgumentException("A valid document and distinct generation targets are required.");
         }
         boolean coverLetter = input.getGuidType() == GuidType.COVER_LETTER;
@@ -113,6 +120,26 @@ public class GenerationJobEntity extends BaseEntity {
         this.targetKey = JSON_MAPPER.writeValueAsString(targetKeyList);
         this.inputSnapshot = JSON_MAPPER.writeValueAsString(input);
         this.status = GenerationJobStatus.QUEUED;
+    }
+
+    /**
+     * 상세 상태 API가 사용할 접수 당시의 문서 식별자를 읽는다.
+     * @return 가이드 삭제 후에도 입력 복사본에 남은 식별자
+     */
+    public long getDocumentId() {
+        return this.guidId == null ? this.getInput().getDocumentId() : this.guidId;
+    }
+
+    /**
+     * 작업 상태 전이와 함께 커밋할 이벤트 순번을 지정한다.
+     * @param eventId DB 시퀀스로 발급한 양수 순번
+     * @throws IllegalArgumentException 이전 순번과 같거나 작을 때
+     */
+    public void assignEventId(long eventId) {
+        if (eventId <= this.eventId) {
+            throw new IllegalArgumentException("Generation event ID must increase.");
+        }
+        this.eventId = eventId;
     }
 
     /**

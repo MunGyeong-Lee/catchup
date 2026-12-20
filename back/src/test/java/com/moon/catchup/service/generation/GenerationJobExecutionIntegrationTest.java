@@ -125,7 +125,7 @@ public class GenerationJobExecutionIntegrationTest {
     @Test
     public void startsOnlyAfterAcceptanceCommits() throws Exception {
         UUID jobId = new TransactionTemplate(this.transactionManager).execute(transaction -> {
-            UUID pendingId = this.generationJobStorageService.create(this.requesterId, this.connectionId, createInput());
+            UUID pendingId = this.generationJobStorageService.create(this.requesterId, this.connectionId, this.createInput());
             verify(this.generationJobExecutor, never()).onJobQueued(any());
             verify(this.aiParagraphGenerationProvider, after(350).never()).generate(any(), any(), any(), anyString());
             return pendingId;
@@ -146,7 +146,7 @@ public class GenerationJobExecutionIntegrationTest {
     @Test
     public void neverExecutesARolledBackAcceptance() {
         UUID jobId = new TransactionTemplate(this.transactionManager).execute(transaction -> {
-            UUID pendingId = this.generationJobStorageService.create(this.requesterId, this.connectionId, createInput());
+            UUID pendingId = this.generationJobStorageService.create(this.requesterId, this.connectionId, this.createInput());
             transaction.setRollbackOnly();
             return pendingId;
         });
@@ -160,7 +160,7 @@ public class GenerationJobExecutionIntegrationTest {
     @Test
     public void recoversQueuedJobWithoutAcceptanceEvent() throws Exception {
         GenerationJobEntity job = this.generationJobRepository.saveAndFlush(
-                new GenerationJobEntity(this.requesterId, this.connectionId, createInput()));
+                new GenerationJobEntity(this.requesterId, this.connectionId, this.createInput()));
 
         GenerationJobExecutor.DraftGenerated result = this.draftListener.eventQueue.poll(5, TimeUnit.SECONDS);
         assertThat(result).isNotNull();
@@ -176,7 +176,7 @@ public class GenerationJobExecutionIntegrationTest {
         when(this.aiParagraphGenerationProvider.generate(eq(this.requesterId), eq(this.connectionId),
                 any(UUID.class), anyString())).thenThrow(new ApiException(ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED,
                         new IllegalStateException(SENSITIVE_MESSAGE)));
-        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId, createInput());
+        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId, this.createInput());
 
         verify(this.aiParagraphGenerationProvider, timeout(5000)).generate(eq(this.requesterId),
                 eq(this.connectionId), any(UUID.class), anyString());
@@ -199,7 +199,7 @@ public class GenerationJobExecutionIntegrationTest {
                 .markFailed(any(UUID.class), eq(GenerationJobFailureReason.GENERATION_FAILED));
         when(this.aiParagraphGenerationProvider.generate(eq(this.requesterId), eq(this.connectionId),
                 any(UUID.class), anyString())).thenThrow(new IllegalStateException(SENSITIVE_MESSAGE));
-        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId, createInput());
+        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId, this.createInput());
 
         Awaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                 assertThat(output.getAll())
@@ -720,12 +720,16 @@ public class GenerationJobExecutionIntegrationTest {
                 .doesNotContain(SENSITIVE_MESSAGE);
     }
 
-    /** 삭제된 가이드는 복원하지 않고 작업에서 검증된 초안을 읽을 수 있다. */
+    /** 실행 중인 생성은 가이드 삭제를 막으며 작업 종료 후에는 삭제해도 충돌 초안이 남는다. */
     @Test
     public void preservesDraftAfterDeletion() {
         DraftGenerated event = this.createDraft();
-        this.guidService.delete(this.guidId);
+        assertThatThrownBy(() -> this.guidService.delete(this.guidId))
+                .isInstanceOfSatisfying(ApiException.class,
+                        failure -> assertThat(failure.getCode()).isEqualTo(ErrorCode.GUID_GENERATION_ACTIVE));
+        this.guidService.updateBody(this.guidId, GuidBodyVo.of(1, 9, "최신 편집"));
         this.generationJobExecutor.onDraftGenerated(event);
+        this.guidService.delete(this.guidId);
         this.assertConflict(event.jobId());
         assertThat(this.guidRepository.findById(this.guidId)).isEmpty();
     }
@@ -793,9 +797,17 @@ public class GenerationJobExecutionIntegrationTest {
                 AiGeneratedParagraphVo.of(UUID.nameUUIDFromBytes((jobId + ":1").getBytes(StandardCharsets.UTF_8)), "둘째")));
     }
 
-    private static GenerationInputVo createInput() {
+    /**
+     * 실제 가이드를 등록하고 접수 직후 편집한 상황과 같은 과거 기준 시각을 제공한다.
+     * @return 한 블록을 포함한 접수 입력
+     */
+    private GenerationInputVo createInput() {
+        this.guidId = this.jdbcTemplate.queryForObject("""
+                INSERT INTO guids(guid_type, title, status, content)
+                VALUES ('RESUME', '이력서', 'DRAFT', '{}') RETURNING guid_id
+                """, Long.class);
         GuidVo guid = mock(GuidVo.class);
-        when(guid.getGuidId()).thenReturn(1L);
+        when(guid.getGuidId()).thenReturn(this.guidId);
         when(guid.getGuidType()).thenReturn(GuidType.RESUME);
         when(guid.getTitle()).thenReturn("이력서");
         when(guid.getUpdatedAt()).thenReturn(Instant.parse("2026-12-13T10:11:12Z"));

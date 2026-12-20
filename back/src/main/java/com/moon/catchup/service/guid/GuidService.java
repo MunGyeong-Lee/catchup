@@ -189,11 +189,11 @@ public interface GuidService {
     /**
      * 식별자로 대상 가이드를 삭제한다.
      *
-     * <p>쓰기 트랜잭션에서 대상 가이드 행만 삭제하여 원본 템플릿, 참조 소스와 첨부파일,
+     * <p>가이드 잠금 후 활성 작업이 없으면 최종 제목을 생성 이력에 보관하고 FK를 비운다. 원본 템플릿, 참조 소스와 첨부파일,
      * 다른 가이드를 보존한다. 버전 이력을 함께 삭제하고 과거 이력을 포함한 가이드 소유 PNG는 삭제 커밋 후 정리한다. 같은 가이드에 대한 동시 삭제는 한 건만 성공한다.
      *
      * @param guidId 삭제할 가이드 식별자
-     * @throws ApiException 대상이 처음부터 없거나 이미 삭제된 경우 (GUID_NOT_FOUND)
+     * @throws ApiException 대상이 없거나 삭제된 경우(GUID_NOT_FOUND), 대기·생성 중인 경우(GUID_GENERATION_ACTIVE)
      */
     public void delete(long guidId);
 }

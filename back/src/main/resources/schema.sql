@@ -92,7 +92,9 @@ ALTER TABLE guids DROP COLUMN IF EXISTS template_id;
 -- 가이드와 연결 정보가 삭제된 뒤에도 접수 시점의 생성 작업과 입력을 복원한다.
 CREATE TABLE IF NOT EXISTS generation_jobs (
     job_id uuid PRIMARY KEY,
-    document_id bigint NOT NULL CHECK (document_id > 0),
+    guid_id bigint CONSTRAINT generation_jobs_guid_fk REFERENCES guids(guid_id) ON DELETE SET NULL,
+    guid_title text NOT NULL,
+    event_id bigint NOT NULL DEFAULT 0,
     requester_id uuid NOT NULL,
     connection_id uuid NOT NULL,
     requested_document_updated_at timestamptz NOT NULL,
@@ -112,9 +114,34 @@ CREATE TABLE IF NOT EXISTS generation_jobs (
     )
 );
 
+-- 기존 document_id를 이름 변경하면 부분 유일 인덱스의 키도 함께 변경된다.
+-- Spring SQL 초기화가 블록 내부의 세미콜론을 나누지 않도록 본문을 작은따옴표로 감싼다.
+DO 'BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = ''generation_jobs''::regclass AND attname = ''document_id'' AND NOT attisdropped
+    ) THEN
+        ALTER TABLE generation_jobs RENAME COLUMN document_id TO guid_id;
+        ALTER TABLE generation_jobs ALTER COLUMN guid_id DROP NOT NULL;
+        ALTER TABLE generation_jobs ADD COLUMN guid_title text;
+        UPDATE generation_jobs j SET guid_title = g.title FROM guids g WHERE j.guid_id = g.guid_id;
+        UPDATE generation_jobs SET guid_id = NULL, guid_title = ''삭제된 가이드'' WHERE guid_title IS NULL;
+        ALTER TABLE generation_jobs ALTER COLUMN guid_title SET NOT NULL;
+        ALTER TABLE generation_jobs ADD CONSTRAINT generation_jobs_guid_fk
+            FOREIGN KEY (guid_id) REFERENCES guids(guid_id) ON DELETE SET NULL;
+    END IF;
+END';
+
+-- 기존 작업의 0은 실시간 이벤트를 발행하지 않은 이력이다. 이후의 전이는 1부터 번호를 할당한다.
+CREATE SEQUENCE IF NOT EXISTS generation_event_seq AS bigint START WITH 1;
+ALTER TABLE generation_jobs ADD COLUMN IF NOT EXISTS event_id bigint NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS generation_jobs_requester_event_idx ON generation_jobs (requester_id, event_id);
+CREATE INDEX IF NOT EXISTS generation_jobs_requester_order_idx ON generation_jobs (requester_id, created_at DESC, job_id DESC);
+CREATE INDEX IF NOT EXISTS generation_jobs_guid_status_idx ON generation_jobs (guid_id, status);
+
 -- 대상이 많아도 B-tree 항목 크기 제한에 걸리지 않도록 정규화한 목록을 고정 길이로 인덱싱한다.
 CREATE UNIQUE INDEX IF NOT EXISTS generation_jobs_active_target_unique
-    ON generation_jobs (requester_id, document_id, sha256(target_key::text::bytea))
+    ON generation_jobs (requester_id, guid_id, sha256(target_key::text::bytea))
     WHERE status IN ('QUEUED', 'RUNNING');
 
 -- 복구 스캔은 접수 순서로 대기 행만 읽는다.

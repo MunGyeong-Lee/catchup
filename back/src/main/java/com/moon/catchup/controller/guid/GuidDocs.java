@@ -189,7 +189,10 @@ public interface GuidDocs {
      * @return 응답 데이터가 없는 공통 성공 응답
      */
     @Operation(summary = "가이드 삭제",
-            description = "지정한 가이드를 삭제하고 원본 템플릿, 참조 소스와 첨부파일 및 다른 가이드를 보존합니다.")
+            description = "활성 생성 작업이 없는 가이드를 삭제합니다. 종료된 작업의 마지막 가이드명, 이력과 초안은 유지하고 "
+                    + "가이드 FK만 비웁니다. 원본 템플릿, 참조 소스와 첨부파일 및 다른 가이드는 보존합니다.")
+    @ApiResponse(responseCode = "409", description = "GUID_GENERATION_ACTIVE 대기·실행 중인 작업 종료 후 다시 삭제합니다.",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
     @ApiResponse(responseCode = "200", description = "가이드 삭제 완료",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = GuidUpdateEnvelope.class),
                     examples = @ExampleObject(name = "DELETED", value = """

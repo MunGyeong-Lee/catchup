@@ -45,6 +45,8 @@ public class AiConnectionRequestGuard extends OncePerRequestFilter {
             PathPatternParser.defaultInstance.parse("/api/ai/connection/sign-ins/{signInId}");
     private static final PathPattern GENERATION =
             PathPatternParser.defaultInstance.parse("/api/documents/{documentId}/generation-jobs");
+    private static final PathPattern JOB_LIST = PathPatternParser.defaultInstance.parse("/api/generation-jobs");
+    private static final PathPattern JOB_EVENTS = PathPatternParser.defaultInstance.parse("/api/generation-jobs/events");
     private static final PathPattern GENERATION_STATUS =
             PathPatternParser.defaultInstance.parse("/api/generation-jobs/{jobId}");
     private static final String REQUEST_HEADER = "X-Catchup-Request";
@@ -80,7 +82,7 @@ public class AiConnectionRequestGuard extends OncePerRequestFilter {
         String method = request.getMethod();
         boolean generation = "POST".equals(method) && GENERATION.matches(path);
         boolean bodylessRequest = switch (method) {
-            case "GET", "HEAD" -> CONNECTION.matches(path) || GENERATION_STATUS.matches(path);
+            case "GET", "HEAD" -> CONNECTION.matches(path) || GENERATION_STATUS.matches(path) || JOB_LIST.matches(path);
             case "DELETE" -> CONNECTION.matches(path) || REGISTRATION.matches(path) || SIGN_IN.matches(path);
             case "POST" -> CONNECTION.matches(path) || REAUTHENTICATION.matches(path);
             default -> false;
@@ -88,6 +90,14 @@ public class AiConnectionRequestGuard extends OncePerRequestFilter {
         if (generation || bodylessRequest) {
             try {
                 validateOrigin(request, response, "POST".equals(method) || "DELETE".equals(method));
+                if (request.getQueryString() != null) {
+                    Set<String> allowed = JOB_LIST.matches(path) ? Set.of("page_number", "page_size")
+                            : JOB_EVENTS.matches(path) ? Set.of("after") : Set.of();
+                    if (allowed.isEmpty() || !allowed.containsAll(request.getParameterMap().keySet())
+                            || request.getParameterMap().values().stream().anyMatch(values -> values.length != 1)) {
+                        throw new ApiException(ErrorCode.INVALID_REQUEST);
+                    }
+                }
                 if (bodylessRequest && (request.getContentLengthLong() > 0
                         || request.getHeader(HttpHeaders.TRANSFER_ENCODING) != null)) {
                     throw new ApiException(ErrorCode.INVALID_REQUEST);
@@ -116,9 +126,6 @@ public class AiConnectionRequestGuard extends OncePerRequestFilter {
                 || (fetchSite != null && !"same-origin".equals(fetchSite) && !"none".equals(fetchSite))
                 || (mutation && (origin == null || !"1".equals(getSingleHeader(request, REQUEST_HEADER))))) {
             throw forbidden();
-        }
-        if (request.getQueryString() != null) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST);
         }
     }
 

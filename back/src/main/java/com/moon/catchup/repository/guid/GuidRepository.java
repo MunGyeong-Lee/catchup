@@ -7,6 +7,7 @@ import com.moon.catchup.domain.guid.GuidEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 /** 가이드의 저장, 식별자 조회와 삭제를 제공한다. */
@@ -42,4 +43,25 @@ public interface GuidRepository extends JpaRepository<GuidEntity, Long> {
      */
     @Query("SELECT guid.updatedAt FROM GuidEntity guid WHERE guid.guidId = :guidId")
     public Instant getStoredUpdatedAt(long guidId);
+
+    /**
+     * 가이드 삭제와 작업 접수의 경합을 피하도록 가이드 배타 잠금 후 모든 요청자의 활성 작업을 확인한다.
+     * @param guidId 삭제할 가이드 식별자
+     * @return 대기 또는 실행 중 작업이 하나라도 있는지 여부
+     */
+    @Query("""
+            SELECT EXISTS (SELECT 1 FROM GenerationJobEntity job
+                           WHERE job.guidId = :guidId AND job.status IN (QUEUED, RUNNING))
+            """)
+    public boolean hasActiveGeneration(long guidId);
+
+    /**
+     * 삭제 시 FK를 비우기 전에 가이드의 최종 제목만 작업에 보존한다.
+     * <p>이력 전체의 입력과 초안을 읽지 않도록 한 번의 갱신으로 처리한다.
+     * @param guidId 삭제할 가이드 식별자
+     * @param title 잠근 가이드의 현재 제목
+     */
+    @Modifying
+    @Query("UPDATE GenerationJobEntity job SET job.guidTitle = :title WHERE job.guidId = :guidId AND job.guidTitle <> :title")
+    public void preserveGenerationTitle(long guidId, String title);
 }

@@ -55,7 +55,7 @@ public class GenerationJobQueryServiceTest {
     @ParameterizedTest
     @EnumSource(GenerationJobFailureReason.class)
     public void exposesFailureOnlyAfterFailure(GenerationJobFailureReason reason) {
-        GenerationJobEntity job = createJob();
+        GenerationJobEntity job = createJob(1L);
         assertNoResult(job, GenerationJobStatus.QUEUED);
         job.markRunning();
         assertNoResult(job, GenerationJobStatus.RUNNING);
@@ -81,9 +81,9 @@ public class GenerationJobQueryServiceTest {
                 exception -> assertThat(exception.getCode()).isEqualTo(ErrorCode.GENERATION_JOB_NOT_FOUND));
     }
 
-    private static GenerationJobEntity createJob() {
+    private static GenerationJobEntity createJob(long guidId) {
         GuidVo guid = mock(GuidVo.class);
-        when(guid.getGuidId()).thenReturn(1L);
+        when(guid.getGuidId()).thenReturn(guidId);
         when(guid.getGuidType()).thenReturn(GuidType.COVER_LETTER);
         when(guid.getTitle()).thenReturn("자기소개서");
         when(guid.getUpdatedAt()).thenReturn(UPDATED_AT);
@@ -105,10 +105,21 @@ public class GenerationJobQueryServiceTest {
         @Autowired private GenerationJobQueryService generationJobQueryService;
         @Autowired private EntityManager entityManager;
 
+        /**
+         * 외래 키가 가리킬 가이드를 테스트 트랜잭션에만 등록한다.
+         * @return 발급된 가이드 식별자
+         */
+        private long insertGuide() {
+            return ((Number) this.entityManager.createNativeQuery("""
+                    INSERT INTO guids(guid_type, title, status, content)
+                    VALUES ('COVER_LETTER', '자기소개서', 'DRAFT', '{}') RETURNING guid_id
+                    """, Long.class).getSingleResult()).longValue();
+        }
+
         @ParameterizedTest
         @EnumSource(GenerationJobApplicationStatus.class)
         public void preservesOwnerAccessAfterSwitchAndDisconnect(GenerationJobApplicationStatus applicationStatus) {
-            GenerationJobEntity job = createJob();
+            GenerationJobEntity job = createJob(this.insertGuide());
             job.markRunning();
             job.markSucceeded(applicationStatus, List.of("첫 초안", "둘째 초안"));
             UUID jobId = this.generationJobRepository.saveAndFlush(job).getJobId();
@@ -116,7 +127,7 @@ public class GenerationJobQueryServiceTest {
             this.selectInstallation(job.getRequesterId(), UUID.randomUUID());
             GenerationJobStatusVo status = this.generationJobQueryService.getStatus(jobId);
             assertThat(status.getJobId()).isEqualTo(jobId);
-            assertThat(status.getDocumentId()).isEqualTo(1L);
+            assertThat(status.getDocumentId()).isEqualTo(job.getGuidId());
             assertThat(status.getRequestedDocumentUpdatedAt()).isEqualTo(UPDATED_AT);
             assertThat(status.getTargetList()).containsExactlyElementsOf(TARGET_LIST);
             assertThat(status.getStatus()).isEqualTo(GenerationJobStatus.SUCCEEDED);
@@ -130,7 +141,7 @@ public class GenerationJobQueryServiceTest {
 
         @Test
         public void hidesForeignJobEvenWithMatchingConnection() {
-            GenerationJobEntity job = this.generationJobRepository.saveAndFlush(createJob());
+            GenerationJobEntity job = this.generationJobRepository.saveAndFlush(createJob(this.insertGuide()));
             this.entityManager.clear();
             this.selectInstallation(UUID.randomUUID(), job.getConnectionId());
             assertNotFound(this.generationJobQueryService, job.getJobId());

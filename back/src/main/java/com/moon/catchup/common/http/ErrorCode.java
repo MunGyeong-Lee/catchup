@@ -15,6 +15,7 @@ public enum ErrorCode {
     SOURCE_NOT_FOUND(HttpStatus.NOT_FOUND, "소스를 찾을 수 없어요."),
     TEMPLATE_NOT_FOUND(HttpStatus.NOT_FOUND, "템플릿을 찾을 수 없어요."),
     GUID_VERSION_NOT_FOUND(HttpStatus.NOT_FOUND, "가이드 버전을 찾을 수 없어요."),
+    GUID_GENERATION_ACTIVE(HttpStatus.CONFLICT, "대기 중이거나 생성 중인 작업이 있어요. 작업이 끝난 후 다시 삭제해 주세요."),
     GUID_NOT_FOUND(HttpStatus.NOT_FOUND, "가이드를 찾을 수 없어요."),
     GENERATION_JOB_NOT_FOUND(HttpStatus.NOT_FOUND, "생성 작업을 찾을 수 없어요."),
     GENERATION_JOB_DUPLICATE(HttpStatus.CONFLICT, "같은 대상의 생성 작업이 진행 중이에요."),

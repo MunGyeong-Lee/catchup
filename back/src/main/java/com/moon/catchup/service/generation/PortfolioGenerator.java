@@ -45,7 +45,10 @@ public class PortfolioGenerator {
      * @throws ApiException 편집 충돌, 참조 분석 실패 또는 잘못된 생성 응답이 있는 경우
      */
     public void generate(GenerationJobEntity job, GenerationInputVo input) {
-        GuidVo guid = this.guidService.get(job.getDocumentId());
+        if (job.getGuidId() == null) {
+            throw new ApiException(ErrorCode.GUID_NOT_FOUND);
+        }
+        GuidVo guid = this.guidService.get(job.getGuidId());
         if (!guid.getUpdatedAt().equals(job.getRequestedDocumentUpdatedAt())) {
             throw new ApiException(ErrorCode.GUID_BODY_CONFLICT);
         }
