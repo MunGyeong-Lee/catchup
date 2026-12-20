@@ -13,6 +13,7 @@ import com.moon.catchup.domain.generation.GenerationJobEntity;
 import com.moon.catchup.domain.generation.GenerationTargetInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetVo;
 import com.moon.catchup.domain.generation.PortfolioInputVo;
+import com.moon.catchup.domain.generation.RegenerationMode;
 import com.moon.catchup.domain.guid.GridGuidContentVo;
 import com.moon.catchup.domain.guid.GuidBodyVo;
 import com.moon.catchup.domain.guid.GuidDesignVo;
@@ -50,7 +51,8 @@ public class PortfolioGenerator {
         }
         List<GridTemplatePageVo> pageList = ((GridGuidContentVo) guid.getContent()).getTemplateStructure().getPages();
         Map<String, Object> first = pageList.getFirst().getDesign();
-        boolean reusePlan = input.isSelected() && first.get("designAnalysis") instanceof String analysis
+        boolean reusePlan = input.getRegenerationMode() != RegenerationMode.ALL
+                && first.get("designAnalysis") instanceof String analysis
                 && !analysis.isBlank() && first.get("commonStyle") instanceof Map<?, ?>;
         Map<String, Object> plan = reusePlan ? first : this.plan(job, input);
         Map<String, Object> common = fields(plan.get("commonStyle"));
@@ -75,10 +77,19 @@ public class PortfolioGenerator {
             Map<String, Object> block = fields(blocks.get(blockId));
             List<String> selected = input.getPortfolio().getTargetAreas().get(key);
             BlockCapacityVo capacity = BlockCapacityService.measure(block, common);
-            String prompt = blockPrompt(input, target, key, selected, common, capacity, previous);
+            RegenerationMode mode = input.getRegenerationMode();
+            boolean restricted = mode == RegenerationMode.BODY || mode == RegenerationMode.DESIGN;
+            String prompt = blockPrompt(input, target, key, selected, common, capacity, previous, restricted);
+            if (mode != null) {
+                prompt += "\n재생성 범위: " + mode + "\n추가 요청: " + input.getInstructions()
+                        + "\n현재 구성: " + PortfolioRegeneration.describe(block, selected, mode);
+                if (reusePlan) prompt += "\n기존 디자인 분석: " + first.get("designAnalysis");
+            }
             String response = this.aiParagraphGenerationProvider.generatePortfolio(job.getRequesterId(),
                     job.getConnectionId(), prompt, List.of(), false);
-            Map<String, Object> updated = PortfolioComponents.replace(response, block, selected, common);
+            Map<String, Object> updated = restricted
+                    ? PortfolioRegeneration.apply(response, block, selected, mode, common)
+                    : PortfolioComponents.replace(response, block, selected, common);
             BlockCapacityVo actual = BlockCapacityService.measure(updated, common);
             updated.put("overflowLines", actual.getOverflowLines());
             blocks.put(blockId, updated);
@@ -113,6 +124,7 @@ public class PortfolioGenerator {
                 문서 요청: %s
                 페이지:블록 순서와 역할 및 지침: %s
                 """.formatted(input.getTitle(), portfolio.getDesignBrief(), JSON.writeValueAsString(portfolio.getBlockList()));
+        if (!input.getInstructions().isBlank()) prompt += "\n전체 재생성 추가 요청: " + input.getInstructions();
         return PortfolioComponents.plan(this.aiParagraphGenerationProvider.generatePortfolio(job.getRequesterId(),
                 job.getConnectionId(), prompt, imageList, true));
     }
@@ -126,16 +138,13 @@ public class PortfolioGenerator {
      * @param common 공통 스타일
      * @param capacity 영역별 권장량
      * @param previous 이 작업에서 완료한 앞선 블록
+     * @param restricted 기존 컴포넌트 ID로 변경 값을 받는지 여부
      * @return 제공자에게 보낼 요청 본문
      */
     private static String blockPrompt(GenerationInputVo input, GenerationTargetInputVo target, String key,
                                       List<String> selected, Map<String, Object> common, BlockCapacityVo capacity,
-                                      Map<String, String> previous) {
-        return """
-                포트폴리오에서 현재 블록의 지정한 영역만 한국어로 작성한다. 프로젝트별 기간·역할·기술·성과 수치,
-                용어와 문체를 통일하고 다른 프로젝트의 사실이나 수치를 섞지 않는다. 기존 소개를 반복하지 말고
-                다른 블록과의 흐름을 잇는다. 영역 소재와 현재 블록의 소재만 근거로 하며 문맥·예시는 사실 근거가 아니다.
-                고정 문구와 유지할 영역은 출력하지 않는다. 작성 영역마다 권장 분량 안에서 짧고 구체적으로 작성한다.
+                                      Map<String, String> previous, boolean restricted) {
+        String contract = restricted ? PortfolioRegeneration.instructions(input.getRegenerationMode()) : """
                 선택 ID를 각각 정확히 한 번 포함한 {"areas":[{"areaId":"선택 ID","components":[...]}]} 형태의 JSON만 반환한다.
                 지원하는 요소를 순서대로 조합한다. 아래 예시의 필드는 모두 필수이며 text, label, value는 문자열이다.
                 {"type":"TEXT","role":"body","text":"본문"} role은 heading, subheading, body 중 하나.
@@ -143,6 +152,13 @@ public class PortfolioGenerator {
                 {"type":"METRIC_CARD","title":"성과","direction":"ROW","items":[{"label":"항목","value":"값"}]}
                 카드는 명시된 지표를 강조할 때만 사용한다. 항목 1개 이상, 방향은 ROW 또는 COLUMN.
                 블록별 명시적 색상 요청이 있을 때만 TEXT에 color 속성(#RRGGBB)을 추가할 수 있다.
+                """;
+        return """
+                포트폴리오에서 현재 블록의 지정한 영역만 한국어로 작성한다. 프로젝트별 기간·역할·기술·성과 수치,
+                용어와 문체를 통일하고 다른 프로젝트의 사실이나 수치를 섞지 않는다. 기존 소개를 반복하지 말고
+                다른 블록과의 흐름을 잇는다. 영역 소재와 현재 블록의 소재만 근거로 하며 문맥·예시는 사실 근거가 아니다.
+                고정 문구와 유지할 영역은 출력하지 않는다. 작성 영역마다 권장 분량 안에서 짧고 구체적으로 작성한다.
+                %s
                 제목: %s
                 문서 요청: %s
                 공통 스타일: %s
@@ -152,7 +168,7 @@ public class PortfolioGenerator {
                 블록 소재와 설정: %s
                 권장 분량: %s
                 선택 ID: %s
-                """.formatted(input.getTitle(), input.getPortfolio().getDesignBrief(), JSON.writeValueAsString(common),
+                """.formatted(contract, input.getTitle(), input.getPortfolio().getDesignBrief(), JSON.writeValueAsString(common),
                 JSON.writeValueAsString(input.getPortfolio().getBlockList()), JSON.writeValueAsString(previous), key,
                 JSON.writeValueAsString(target), JSON.writeValueAsString(capacity), JSON.writeValueAsString(selected));
     }

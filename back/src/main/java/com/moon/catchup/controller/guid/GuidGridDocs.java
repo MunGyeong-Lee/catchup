@@ -93,7 +93,7 @@ public interface GuidGridDocs {
      * @param req 저장 위치와 수정 조건
      * @return 저장된 수정 시각
      */
-    @Operation(summary = "가이드 이미지 삭제", description = "이미지 자리를 비우고 커밋 후 사본을 삭제합니다.")
+    @Operation(summary = "가이드 이미지 삭제", description = "이미지 자리를 비우고 이전 버전 복원에 필요한 PNG는 가이드 삭제까지 보관합니다.")
     @ApiResponse(responseCode = "200", description = "저장 후 updated_at. 변경이 없으면 기존 시각 유지",
             content = @Content(mediaType = "application/json",
                     schema = @Schema(implementation = GuidDocs.GuidBodiesUpdateEnvelope.class)))
@@ -115,7 +115,7 @@ public interface GuidGridDocs {
      * @param imageId 사본 식별자
      * @return PNG 바이트
      */
-    @Operation(summary = "가이드 이미지 조회", description = "지정한 가이드에 현재 등록된 사본만 반환합니다.")
+    @Operation(summary = "가이드 이미지 조회", description = "현재 가이드 또는 저장된 버전이 보유한 사본만 조회합니다.")
     @ApiResponse(responseCode = "200", description = "PNG 사본",
             content = @Content(mediaType = "image/png", schema = @Schema(type = "string", format = "binary")))
     @ApiResponse(responseCode = "400", description = "잘못된 위치, 형식 또는 한도 초과",

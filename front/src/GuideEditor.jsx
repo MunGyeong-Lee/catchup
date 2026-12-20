@@ -6,8 +6,11 @@ import FreeformEditor from './FreeformEditor.jsx'
 import { plainText } from './richText.js'
 import { FreeformPage } from './FreeformPage.jsx'
 import PortfolioReferences from './PortfolioReferences.jsx'
+import RegenerationDialog from './RegenerationDialog.jsx'
+import { regenerationOptions, ungeneratedAreas } from './regeneration.js'
 import WritingSettings from './WritingSettings.jsx'
 import { convertGridPage, patchDesign, updateBlocks } from './freeformLayout.js'
+import DocumentHistory from './DocumentHistory.jsx'
 import DocumentDownloadButton from './DocumentDownloadButton.jsx'
 import GenerationStatusPanel from './GenerationStatusPanel.jsx'
 import { createGenerationJobPoller } from './generationJobRequests.js'
@@ -268,6 +271,7 @@ function GuideDraft({
   const [designEdits, setDesignEdits] = useState({})
   const [layoutHistory, setLayoutHistory] = useState({ undo: [], redo: [] })
   const [referenceCount, setReferenceCount] = useState(0)
+  const [showRegeneration, setShowRegeneration] = useState(false)
   const [areaSelection, setAreaSelection] = useState({})
   const [clipboard, setClipboard] = useState([])
   const [media, setMedia] = useState(savedGuide)
@@ -314,9 +318,13 @@ function GuideDraft({
     candidate.type === 'TEXT' && item.design?.blocks[candidate.id]?.mode === 'AI'))
   const missingBrief = needsPlan && !designBrief.trim() && !referenceCount
   const blockDesign = page.design?.blocks[blockId]
-  const selectedAreas = blockDesign?.areas?.filter(area => areaSelection[bodyKey]?.includes(area.id)) ?? []
-  const generationTarget = designMode && blockDesign?.mode !== 'AI' ? null : selectedAreas.length
-    ? { ...target, area_ids: selectedAreas.map(area => area.id) } : target
+  const regenerationChoices = regenerationOptions(template, savedBodies)
+  const generatedPortfolio = regenerationChoices.blocks.length > 0
+  const remainingAreas = ungeneratedAreas(blockDesign)
+  const selectedAreas = remainingAreas.filter(area => areaSelection[bodyKey]?.includes(area.id))
+  const initialAreas = selectedAreas.length ? selectedAreas : remainingAreas
+  const generationTarget = !designMode ? target : !target || !initialAreas.length ? null
+    : selectedAreas.length || generatedPortfolio ? { ...target, area_ids: initialAreas.map(area => area.id) } : target
 
   function applyGuideDetail(detail) {
     if (!detail?.updatedAt) throw new Error('Missing saved guide version')
@@ -512,11 +520,11 @@ function GuideDraft({
     setUpdateSaved(true)
   }
 
-  async function submitGuide(scope) {
+  async function submitGuide(scope, regeneration) {
     const generate = scope === 'ALL' || scope === 'SELECTED'
     if (inFlight.current || editingDisabled || (editing && !dirty && !generate && scope !== 'DOWNLOAD')) return
-    if (scope === 'SELECTED' && !generationTarget) return
-    if (generate && missingBrief) {
+    if (scope === 'SELECTED' && !generationTarget && !regeneration) return
+    if (generate && missingBrief && (!regeneration || scope === 'ALL')) {
       setError('문서 디자인 요청사항을 입력하거나 레퍼런스 파일을 추가해 주세요.')
       return
     }
@@ -537,7 +545,9 @@ function GuideDraft({
         if (generate) {
           setGenerating(true)
           try {
-            const acceptedId = await requestGuideGeneration(documentId, scope === 'SELECTED' ? generationTarget : null)
+            const acceptedId = await requestGuideGeneration(documentId, scope === 'SELECTED' ? generationTarget : null,
+              regeneration)
+            if (regeneration) setShowRegeneration(false)
             setJobId(acceptedId)
             setJob(null)
             setLookupError(null)
@@ -593,7 +603,7 @@ function GuideDraft({
           {editing && <PortfolioReferences documentId={documentId} disabled={editingDisabled} onCountChange={setReferenceCount} />}
           {editing ? <p>레퍼런스는 색상과 배치 분석에만 사용해요.</p>
             : <p>가이드를 저장하면 PDF나 이미지를 레퍼런스로 추가할 수 있어요.</p>}
-          {missingBrief && <p>AI 자동 생성에는 문서 디자인 요청사항 또는 레퍼런스 파일이 필요해요.</p>}
+          {missingBrief && <p>{generatedPortfolio ? '전체 재생성' : 'AI 자동 생성'}에는 문서 디자인 요청사항 또는 레퍼런스 파일이 필요해요.</p>}
           {!needsPlan && <p>모두 직접 작성으로 설정되어 있어요. AI로 작성할 블록은 최초 작성 방식을 변경해 주세요.</p>}
           {typeof analysis === 'string' && analysis && <details><summary>디자인 분석 결과</summary><p>{analysis}</p></details>}
         </section>}
@@ -656,11 +666,11 @@ function GuideDraft({
               <WritingSettings block={blockDesign} commonStyle={page.design.commonStyle} guide
                 patch={values => changeDesign(updateBlocks(page, [blockId], values))} />
             </>}
-            {editing && designMode && generationTarget && blockDesign?.areas?.length > 1 && (
+            {editing && designMode && generationTarget && remainingAreas.length > 1 && (
               <fieldset className="guid-settings-group">
                 <legend>선택 생성할 작성 영역</legend>
-                <p>선택하지 않으면 이 블록의 모든 작성 영역을 생성해요.</p>
-                {blockDesign.areas.map(area => <label className="checkbox" key={area.id}>
+                <p>선택하지 않으면 이 블록의 미생성 영역을 모두 작성해요.</p>
+                {remainingAreas.map(area => <label className="checkbox" key={area.id}>
                   <input type="checkbox" checked={selectedAreas.includes(area)} onChange={event => {
                     const ids = selectedAreas.map(item => item.id)
                     setAreaSelection({ ...areaSelection, [bodyKey]: event.target.checked
@@ -725,6 +735,18 @@ function GuideDraft({
       <div className="guid-actions">
         {editing && <button className="button-danger-text" type="button" disabled={submitting}
           onClick={() => onRequestDelete(documentId, template.title)}>가이드 삭제</button>}
+        {editing && <DocumentHistory documentId={documentId} updatedAt={updatedAt} dirty={dirty}
+          disabled={editingDisabled || (jobId && !['FAILED', 'SUCCEEDED'].includes(job?.status))}
+          onRestore={detail => {
+            applyGuideDetail(detail)
+            setActiveId(null)
+            setUpdateSaved(true)
+            setJobId(null)
+            setJob(null)
+            setLookupError(null)
+            setGenerationRefresh(null)
+            setError(null)
+          }} />}
         {guidId !== null && <button type="button" onClick={() => onOpenGuide(guidId)}>저장한 가이드 열기</button>}
         <button className="button-large" type="submit" disabled={editingDisabled || (editing && !dirty)}>
           {submitting && !generating ? '저장 중…' : '가이드 저장'}
@@ -732,7 +754,12 @@ function GuideDraft({
         {editing && !showAiSettings && (!designMode || needsPlan) && (
           <GuideGenerationActions
             key={job?.status === 'FAILED' || job?.status === 'SUCCEEDED' ? job.job_id : 'current'}
-            disabled={editingDisabled || missingBrief} target={generationTarget} onOpenSettings={() => setShowAiSettings(true)} />
+            disabled={editingDisabled} target={generationTarget} onOpenSettings={() => setShowAiSettings(true)}
+            generatedPortfolio={generatedPortfolio} missingBrief={missingBrief}
+            onRegenerate={generatedPortfolio || regenerationChoices.body.length ? () => {
+              setError(null)
+              setShowRegeneration(true)
+            } : undefined} />
         )}
       </div>
     </form>
@@ -745,6 +772,9 @@ function GuideDraft({
       onBack={requestExit}>
       <p>가이드 유형 {templateDocumentTypes[template.documentType]}</p>
       {draft}
+      {showRegeneration && <RegenerationDialog options={regenerationChoices} submitting={submitting} error={error}
+        missingBrief={missingBrief} onClearError={() => setError(null)} onCancel={() => setShowRegeneration(false)}
+        onConfirm={request => submitGuide(request.scope, request)} />}
       {confirmReload && <DiscardGuideDialog discardLabel="입력 버리고 다시 불러오기"
         onKeepEditing={() => setConfirmReload(false)} onDiscard={() => {
           setConfirmReload(false)

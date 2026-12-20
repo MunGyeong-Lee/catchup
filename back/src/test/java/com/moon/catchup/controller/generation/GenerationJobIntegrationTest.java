@@ -26,6 +26,7 @@ import com.moon.catchup.domain.ai.AiGeneratedParagraphVo;
 import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
 import com.moon.catchup.domain.generation.GenerationJobEntity;
 import com.moon.catchup.domain.generation.GenerationJobStatus;
+import com.moon.catchup.domain.generation.RegenerationMode;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository;
 import com.moon.catchup.repository.generation.GenerationJobRepository;
 import com.moon.catchup.service.ai.AiParagraphGenerationProvider;
@@ -136,6 +137,27 @@ public class GenerationJobIntegrationTest {
                 """).join(), 1);
     }
 
+    /** 실제 재생성 요청의 범위와 입력 지침을 저장하고 본문 변경을 이력에 남긴다. */
+    @Test
+    public void acceptsRegenerationAndStoresInstructions() {
+        this.jdbcTemplate.update("""
+                UPDATE guids SET content = jsonb_set(content, '{bodies}',
+                    '[{"pageNumber":1,"targetId":2,"text":"이전 문구"}]'::jsonb) WHERE guid_id = ?
+                """, this.documentId);
+        HttpResponse<String> response = this.post("""
+                {"scope":"SELECTED","regeneration_mode":"BODY","instructions":"  수치를 강조  ",
+                 "targets":[{"page_number":1,"paragraph_id":2}]}
+                """).join();
+        this.verifyJob(response, 1);
+        UUID jobId = this.readJobId(this.jsonMapper.readTree(response.body()));
+        GenerationJobEntity job = this.generationJobRepository.findById(jobId).orElseThrow();
+        assertThat(job.getInput().getRegenerationMode()).isEqualTo(RegenerationMode.BODY);
+        assertThat(job.getInput().getInstructions()).isEqualTo("수치를 강조");
+        assertThat(this.jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM guid_versions WHERE guid_id = ? AND reason = 'REGENERATION'
+                """, Integer.class, this.documentId)).isEqualTo(1);
+    }
+
     /** 그리드의 선택한 텍스트 블록에만 생성 본문이 반영된다. */
     @Test
     public void acceptsSelectedBlock() {
@@ -182,6 +204,10 @@ public class GenerationJobIntegrationTest {
         for (String body : List.of("", "{}", "{\"scope\":null}", "{\"scope\":\"OTHER\"}",
                 "{\"scope\":\"ALL\",\"targets\":null}", "{\"scope\":\"ALL\",\"targets\":[]}",
                 "{\"scope\":\"SELECTED\"}", "{\"targets\":[]}",
+                "{\"scope\":\"ALL\",\"regeneration_mode\":\"BODY\"}",
+                "{\"scope\":\"ALL\",\"regeneration_mode\":\"OTHER\"}",
+                "{\"scope\":\"ALL\",\"instructions\":\"추가 지시\"}",
+                "{\"scope\":\"ALL\",\"regeneration_mode\":\"ALL\",\"instructions\":\"" + "가".repeat(2001) + "\"}",
                 "{\"scope\":\"ALL\",\"scope\":\"SELECTED\"}")) {
             assertThat(this.post(body).join().statusCode()).as(body).isEqualTo(400);
         }

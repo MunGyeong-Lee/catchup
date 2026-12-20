@@ -59,7 +59,7 @@ public interface GuidGridService {
     public Instant deleteImage(long guidId, Instant expectedUpdatedAt, int pageNumber, int blockId);
 
     /**
-     * 가이드 이미지 조회 작업을 처리한다. 공유 잠금으로 읽기 완료까지 사본을 보호한다.
+     * 현재 가이드나 이전 버전이 보유한 이미지 조회 작업을 처리한다. 공유 잠금으로 읽기 완료까지 사본을 보호한다.
      *
      * @param guidId 가이드 식별자
      * @param imageId 사본 식별자

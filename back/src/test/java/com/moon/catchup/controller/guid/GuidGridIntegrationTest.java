@@ -294,17 +294,28 @@ public class GuidGridIntegrationTest {
         this.failPut = false;
         assertThat(this.version()).isEqualTo(version);
         assertThat(this.files).hasSize(2);
-        this.failDelete = true;
+        long originalVersion = this.json("GET", "/versions", "", 200).at("/items/0/version_id").asLong();
         String replacement = this.saveImage(1);
-        this.json("GET", original, "", 404);
         this.guidImageStorage.reconcile();
         assertThat(this.files).hasSize(3);
-        this.failDelete = false;
-        this.guidImageStorage.reconcile();
-        assertThat(this.files).hasSize(2);
+        this.readPng(original);
         this.readPng(replacement);
         this.json("DELETE", "/images", this.target(1, 2, this.version()) + "}", 200);
         assertThat(this.detail().path("images").isEmpty()).isTrue();
+        this.guidImageStorage.reconcile();
+        assertThat(this.files).hasSize(3);
+        String restore = "/versions/" + originalVersion + "/restore";
+        String request = "{\"expected_updated_at\":\"" + this.version() + "\"}";
+        this.failRead = true;
+        this.json("POST", restore, request, 500);
+        this.failRead = false;
+        assertThat(this.detail().path("images").isEmpty()).isTrue();
+        assertThat(this.json("GET", "/versions", "", 200).path("totalElements").asInt()).isEqualTo(4);
+        this.json("POST", restore, request, 200);
+        assertThat("/images/" + this.detail().at("/images/0/image_id").asString()).isEqualTo(original);
+        this.failDelete = true;
+        this.json("DELETE", "", "", 200);
+        this.failDelete = false;
         this.guidImageStorage.reconcile();
         assertThat(this.files).containsOnlyKeys("attachments/" + this.attachmentId);
     }
@@ -324,12 +335,13 @@ public class GuidGridIntegrationTest {
         this.assertWriterWaitsForRead(writer);
         assertThat(reader.get(5, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
         assertThat(writer.get(5, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
-        this.json("GET", path, "", 404);
         this.guidImageStorage.reconcile();
         if (deleteGuide) {
+            this.json("GET", path, "", 404);
             assertThat(this.files).containsOnlyKeys("attachments/" + this.attachmentId);
         } else {
-            assertThat(this.files).hasSize(2);
+            this.readPng(path);
+            assertThat(this.files).hasSize(3);
             this.readPng("/images/" + this.detail().at("/images/0/image_id").asString());
         }
     }

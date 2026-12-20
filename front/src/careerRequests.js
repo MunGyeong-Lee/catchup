@@ -166,14 +166,14 @@ export async function saveGuideBodies(guideId, guidType, updatedAt, bodies, desi
   return savedAt
 }
 
-export async function requestGuideGeneration(guideId, target) {
+export async function requestGuideGeneration(guideId, target, regeneration) {
   const fallback = '생성 요청의 접수 여부를 확인하지 못했어요.'
   let response
   try {
     response = await fetch(`/api/documents/${encodeURIComponent(guideId)}/generation-jobs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Catchup-Request': '1' },
-      body: JSON.stringify(target ? { scope: 'SELECTED', targets: [target] } : { scope: 'ALL' }),
+      body: JSON.stringify(regeneration ?? (target ? { scope: 'SELECTED', targets: [target] } : { scope: 'ALL' })),
     })
   } catch {
     throw new Error(fallback)

@@ -9,8 +9,9 @@ import com.moon.catchup.controller.generation.dto.GenerationJobRequest;
 public interface GenerationJobService {
     /**
      * 현재 연결 권한을 확인하고 저장된 가이드 입력을 복사한 뒤 작업을 접수한다.
-     * <p>ALL은 모든 작성 위치를 사용한다. SELECTED는 요청 위치를 도메인 값으로 변환하고
-     * {@link GenerationInputService#createForSelected}에서 중복과 가이드 유형 및 위치를 검사한다.
+     * <p>최초 생성은 전체 또는 지정한 미작성 영역에 적용한다. 재생성 요청은
+     * {@link GenerationInputService#createForRegeneration}에서 문서 유형과 기존 작성 결과,
+     * 잠금을 해제한 영역을 검사하고 변경 범위 및 추가 지침을 입력에 고정한다.
      * @param documentId 저장된 가이드 ID
      * @param request 생성 범위와 대상 필드의 요청 형식 검증을 마친 요청
      * @return 커밋된 생성 작업 UUID

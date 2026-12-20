@@ -58,7 +58,7 @@ export function AiSettings({ onBack }) {
   )
 }
 
-export function GuideGenerationActions({ disabled, target, onOpenSettings }) {
+export function GuideGenerationActions({ disabled, target, onOpenSettings, onRegenerate, generatedPortfolio, missingBrief }) {
   const { status, error } = useAiConnection()
   const pending = isAiConnectionPending(status)
   // 생성 접수 시 서버가 갱신 가능한 연결과 플랜 권한을 최종 확인한다.
@@ -81,12 +81,16 @@ export function GuideGenerationActions({ disabled, target, onOpenSettings }) {
           <button type="button" disabled={disabled} onClick={onOpenSettings}>AI 설정으로 이동</button>
         </SectionMessage>
       )}
-      <button type="submit" value="ALL" disabled={disabled || unavailable}>
+      {!generatedPortfolio && <button type="submit" value="ALL" disabled={disabled || unavailable || missingBrief}>
         {retryLimit ? '전체 생성 재시도' : '전체 생성'}
-      </button>
-      <button type="submit" value="SELECTED" disabled={disabled || unavailable || !target}>
+      </button>}
+      {(!generatedPortfolio || target) && <button type="submit" value="SELECTED"
+        disabled={disabled || unavailable || missingBrief || !target}>
         {retryLimit ? '선택 생성 재시도' : '선택 생성'}
-      </button>
+      </button>}
+      {onRegenerate && <button type="button" disabled={disabled || unavailable} onClick={onRegenerate}>
+        {retryLimit ? 'AI 재생성 재시도' : 'AI 재생성'}
+      </button>}
     </>
   )
 }

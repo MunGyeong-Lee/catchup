@@ -78,6 +78,7 @@ public final class CoverLetterGenerator {
         int pageNumber = first.getCurrent().getPosition().getPageNumber();
         ObjectNode request = JSON.createObjectNode();
         request.put("question", first.getCurrent().getTitle());
+        if (!input.getInstructions().isBlank()) request.put("instructions", input.getInstructions());
         request.put("guidelines", first.getPageGuidelines());
         request.set("materials", JSON.valueToTree(first.getMaterialList()));
         request.put("directMaterial", first.getDirectMaterial());
