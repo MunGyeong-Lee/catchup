@@ -1,3 +1,4 @@
+const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { randomUUID } = require('node:crypto')
@@ -12,6 +13,7 @@ test('saves portfolio references independently and rechecks the design brief aft
   const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
   const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
   const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1440, height: 1050 } })
+  await loginFixture(page)
   page.setDefaultTimeout(8000)
   const failures = []
   page.on('pageerror', error => failures.push(error.message))
@@ -23,14 +25,14 @@ test('saves portfolio references independently and rechecks the design brief aft
   let guidePath
   t.after(async () => {
     try {
-      if (guidePath) await page.request.delete(guidePath)
-      if (templatePath) await page.request.delete(templatePath)
+      if (guidePath) await testApi(page).delete(guidePath)
+      if (templatePath) await testApi(page).delete(templatePath)
     } finally {
       await browser.close()
     }
   })
   async function request(method, path, data) {
-    const response = await page.request.fetch(path, { method, data })
+    const response = await testApi(page).fetch(path, { method, data })
     const json = await response.json()
     assert.ok(response.ok(), JSON.stringify(json))
     return json.response

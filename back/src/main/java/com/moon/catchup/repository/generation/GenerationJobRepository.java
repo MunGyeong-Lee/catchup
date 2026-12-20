@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import com.moon.catchup.domain.generation.GenerationJobEntity;
 import com.moon.catchup.domain.generation.GenerationJobSummaryVo;
+import com.moon.catchup.repository.OwnedRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -20,14 +21,22 @@ import org.springframework.transaction.annotation.Transactional;
  * 동시에 제출되어도 DB에서 중복을 판정하며 종료된 작업의 기록은 유지된다.
  */
 public interface GenerationJobRepository extends JpaRepository<GenerationJobEntity, UUID> {
+    /**
+     * 다른 사람의 입력 스냅샷과 초안을 메모리에 읽지 않도록 요청자까지 조회 조건에 넣는다.
+     * @param jobId 작업 식별자
+     * @param requesterId 로그인 계정
+     * @return 해당 사용자가 접수한 작업
+     */
+    public Optional<GenerationJobEntity> findByJobIdAndRequesterId(UUID jobId, UUID requesterId);
+
     /** 가이드가 삭제돼도 이력을 유지하며 AI 입력·결과 JSONB와 인증 정보는 가져오지 않는다. */
     public static final String SUMMARY = """
             SELECT new com.moon.catchup.domain.generation.GenerationJobSummaryVo(
                 j.jobId, j.guidId, coalesce(g.title, j.guidTitle), j.createdAt, j.status,
                 j.failureReason, j.applicationStatus, j.eventId)
             FROM GenerationJobEntity j LEFT JOIN GuidEntity g ON g.guidId = j.guidId
-            WHERE j.requesterId = :requesterId
-            """;
+            AND g.ownerId IS NOT DISTINCT FROM
+            """ + OwnedRepository.CURRENT_OWNER + " WHERE j.requesterId = :requesterId";
 
     /**
      * 작업 본문을 제외한 목록만 접수 시각과 작업 UUID 내림차순으로 조회한다.

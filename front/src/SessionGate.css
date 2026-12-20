@@ -1,0 +1,45 @@
+.session-page {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  padding: 20px;
+  background: var(--color-canvas);
+}
+.session-panel {
+  width: min(100%, 420px);
+  padding: clamp(22px, 6vw, 40px);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+.session-panel .career-brand { margin-bottom: 24px; }
+.session-form, .session-form label { display: grid; gap: 16px; }
+.session-form label { gap: 6px; font-size: 14px; font-weight: 600; }
+.session-form h1 { margin: 0; font-size: 26px; }
+.session-form p, .session-form small { margin: 0; color: var(--color-muted); font-size: 14px; line-height: 1.6; }
+.session-form [role="alert"], .session-user [role="alert"] { color: var(--color-danger); }
+.session-form [role="status"] { color: var(--color-brand); }
+.session-form input { width: 100%; min-width: 0; font-weight: 400; }
+.session-user {
+  display: flex;
+  justify-self: end;
+  grid-column: -2 / -1;
+  grid-row: 1;
+  gap: 12px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.session-user span { overflow: hidden; max-width: min(16vw, 210px); white-space: nowrap; text-overflow: ellipsis; }
+.session-user button { font-size: 13px; }
+.session-user [role="alert"] { position: absolute; top: 100%; right: 0; padding: 10px; background: var(--color-surface); }
+@media (width >= 768px) {
+  .career-header-inner:has(.session-user) { grid-template-columns: auto minmax(0, 1fr) auto; }
+}
+@media (width < 768px) {
+  .session-user { min-width: 0; max-width: 100%; gap: 4px; }
+  .session-user button { flex: none; padding-inline: 8px; }
+  .session-user span { max-width: 30vw; }
+  .career-header-inner:has(.session-user) { grid-template-columns: auto minmax(0, 1fr); gap: 0 12px; }
+  .career-header-inner:has(.session-user) .career-nav-links { grid-column: 1 / -1; }
+}

@@ -1,3 +1,4 @@
+const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { randomUUID } = require('node:crypto')
@@ -12,6 +13,7 @@ test('image transforms, replacement and removal stay local to each template or g
   const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
   const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
   const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1440, height: 1050 } })
+  await loginFixture(page)
   page.setDefaultTimeout(7000)
   const failures = []
   page.on('pageerror', error => failures.push(error.message))
@@ -25,7 +27,7 @@ test('image transforms, replacement and removal stay local to each template or g
     await tools.waitFor()
   }
   async function request(method, path, data) {
-    const response = await page.request.fetch(path, { method, data })
+    const response = await testApi(page).fetch(path, { method, data })
     const json = await response.json()
     assert.ok(response.ok(), JSON.stringify(json))
     return json.response
@@ -126,7 +128,7 @@ test('image transforms, replacement and removal stay local to each template or g
   assert.deepEqual([replacement.src, replacement.fit, replacement.flipY, replacement.radius], [portrait, 'STRETCH', true, 50])
   assert.deepEqual(photo((await request('GET', templatePath)).structure), saved)
   for (const format of ['PDF', 'DOCX']) {
-    const response = await page.request.post(guidePath + '/export', { data: { format } })
+    const response = await testApi(page).post(guidePath + '/export', { data: { format } })
     assert.ok(response.ok(), format + ' ' + response.status())
     assert.ok((await response.body()).length > 1000)
   }

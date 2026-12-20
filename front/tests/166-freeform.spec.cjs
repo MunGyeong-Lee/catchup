@@ -1,3 +1,4 @@
+const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { join } = require('node:path')
@@ -13,13 +14,14 @@ test('creates, edits, groups and restores freeform and legacy templates on an is
   const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
   const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
   const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1440, height: 1050 } })
+  await loginFixture(page)
   page.setDefaultTimeout(8000)
   const ids = []
   const failures = []
   page.on('pageerror', error => failures.push(error.message))
   t.after(async () => {
     try {
-      for (const id of ids) await page.request.delete('/api/templates/' + id)
+      for (const id of ids) await testApi(page).delete('/api/templates/' + id)
     } finally {
       await browser.close()
     }
@@ -132,7 +134,7 @@ test('creates, edits, groups and restores freeform and legacy templates on an is
   const template = (await (await page.request.get('/api/templates/' + id)).json()).response
   const blockId = template.structure.pages[0].blocks[0].id
   template.structure.pages[0].design.blocks[blockId].content = [card]
-  const seeded = await page.request.put('/api/templates/' + id, {
+  const seeded = await testApi(page).put('/api/templates/' + id, {
     data: { title, document_type: 'PORTFOLIO', structure: template.structure },
   })
   assert.ok(seeded.ok(), await seeded.text())

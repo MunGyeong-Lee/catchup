@@ -143,7 +143,7 @@ test('cancels only the displayed sign-in and allows immediate reauthentication',
 })
 
 test('distinguishes a rejected local origin from a status lookup failure', async t => {
-  const { updates } = observe(t, () => Response.json({ error: 'AI_CONNECTION_FORBIDDEN' }, { status: 403 }))
+  const { updates } = observe(t, () => Response.json({ error: 'ACCESS_DENIED' }, { status: 403 }))
   t.mock.timers.tick(1)
   await setImmediate()
   assert.equal(updates.at(-1).error, 'forbidden')

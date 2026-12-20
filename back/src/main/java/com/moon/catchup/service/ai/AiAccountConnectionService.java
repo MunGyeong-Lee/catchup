@@ -2,6 +2,7 @@ package com.moon.catchup.service.ai;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
+import com.moon.catchup.common.security.CurrentUser;
 import com.moon.catchup.domain.ai.AiAccountConnectionStatus;
 import com.moon.catchup.domain.ai.AiAccountIdentityVo;
 import com.moon.catchup.domain.ai.AiConnectionCredentialsVo;
@@ -69,6 +70,7 @@ public class AiAccountConnectionService {
         try {
             AiInstallationConnectionVo installation = this.aiConnectionCredentialRepository.loadInstallation()
                     .filter(saved -> saved.getConnectionId() != null)
+                    .filter(saved -> CurrentUser.id() == null || CurrentUser.id().equals(saved.getLocalUserId()))
                     .orElseThrow(() -> new ApiException(ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED));
             AiConnectionCredentialsVo credentials = this.aiConnectionCredentialRepository
                     .loadConnection(installation.getConnectionId())
@@ -125,6 +127,7 @@ public class AiAccountConnectionService {
             if (connection.load().isPresent()) {
                 throw new IllegalStateException("ChatGPT connection ID already exists.");
             }
+            attempt.checkSession();
             connection.save(credentials);
             return credentials.getIdentity();
         });
@@ -170,6 +173,7 @@ public class AiAccountConnectionService {
                     || !expectedIdentity.getSubject().equals(identity.getSubject())) {
                 throw new IllegalStateException("ChatGPT sign-in returned a different account.");
             }
+            attempt.checkSession();
             connection.save(credentials);
             return identity;
         });
@@ -236,6 +240,7 @@ public class AiAccountConnectionService {
                 .orElseThrow(() -> new ApiException(ErrorCode.AI_CONNECTION_BUSY))) {
             AiInstallationConnectionVo installation = this.aiConnectionCredentialRepository.loadInstallation()
                     .filter(saved -> saved.getConnectionId() != null)
+                    .filter(saved -> CurrentUser.id() == null || CurrentUser.id().equals(saved.getLocalUserId()))
                     .orElseThrow(() -> new ApiException(ErrorCode.AI_CONNECTION_NOT_REGISTERED));
             UUID connectionId = installation.getConnectionId();
             UUID localUserId = installation.getLocalUserId();
@@ -379,6 +384,10 @@ public class AiAccountConnectionService {
             Consumer<URI> openBrowser, AiSignInAttempt attempt) throws InterruptedException {
         Objects.requireNonNull(localUserId, "A local user is required.");
         Objects.requireNonNull(openBrowser, "A browser launcher is required.");
+        if (CurrentUser.id() != null && !CurrentUser.id().equals(localUserId)) {
+            throw new IllegalStateException("ChatGPT connection belongs to another user.");
+        }
+        attempt.checkSession();
         String hostId = this.getHostId();
         String state = randomValue();
         String nonce = randomValue();
@@ -407,6 +416,7 @@ public class AiAccountConnectionService {
 
             Map<String, String> parameters = callback.get(
                     Math.max(0L, attempt.getExpiresAt() - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+            attempt.checkSession();
             return this.openAiAccountConnector.exchange(connectionId, localUserId, parameters.get("client_id"),
                     parameters.get("code"), verifier, redirectUri, nonce);
         } catch (TimeoutException e) {
@@ -451,7 +461,9 @@ public class AiAccountConnectionService {
      * @return 설치 식별자를 보관하는 노드
      */
     private Preferences getHostPreferences() {
-        return Preferences.userRoot().node(this.openAiConnectionSettings.getPreferencesPath());
+        Preferences host = Preferences.userRoot().node(this.openAiConnectionSettings.getPreferencesPath());
+        UUID userId = CurrentUser.id();
+        return userId == null ? host : host.node("users").node(userId.toString());
     }
 
     private static String randomValue() {

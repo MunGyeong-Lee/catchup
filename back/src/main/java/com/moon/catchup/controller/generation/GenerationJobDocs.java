@@ -13,6 +13,7 @@ import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 
 /** 가이드 생성 요청과 접수 결과를 문서화한다. */
+@ApiResponse(responseCode = "401", description = "Catchup 로그인 세션 누락, 만료 또는 로그아웃")
 public interface GenerationJobDocs {
     /**
      * 가이드 생성 작업을 접수한다.
@@ -22,7 +23,7 @@ public interface GenerationJobDocs {
      * @throws ApiException 권한, 대상 또는 중복 조건을 위반한 경우
      */
     @Operation(summary = "가이드 생성 작업 접수", description = """
-            쿼리 없이 허용된 루프백 Host와 같은 Origin에서 요청합니다. 설치 사용자와 현재 연결은 서버가 결정합니다.
+            쿼리 없이 허용된 루프백 Host와 같은 Origin에서 요청합니다. 로그인 사용자와 현재 연결은 서버가 결정합니다.
             전체는 {"scope":"ALL"}이며 targets 키를 허용하지 않습니다.
             선택은 {"scope":"SELECTED","targets":[{"page_number":1,"block_id":2}]}처럼 지정합니다.
             자유 배치 포트폴리오는 AI 작성 블록만 대상으로 하며 문서 디자인 요청 또는 참조 파일이 필요합니다.

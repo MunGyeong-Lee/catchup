@@ -27,7 +27,7 @@ test('PATCH sends one batch with the original timestamp and returns the new vers
     Response.json({ error: null, response: { updated_at: savedAt } }))
   assert.equal(await saveGuideBodies(17, 'RESUME', updatedAt, bodies), savedAt)
   assert.deepEqual(request.mock.calls[0].arguments, ['/api/documents/17/bodies', {
-    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Catchup-Request': '1' },
     body: JSON.stringify({ guid_type: 'RESUME', expected_updated_at: updatedAt, bodies }),
   }])
 })
@@ -57,7 +57,7 @@ test('distinguishes plan access, origin, duplicates and invalid acceptance respo
   const request = mock.method(globalThis, 'fetch')
   for (const [status, error, expected] of [
     [403, 'AI_GENERATION_PLAN_ACCESS_REQUIRED', /연결과 플랜/],
-    [403, 'AI_CONNECTION_FORBIDDEN', /출처/],
+    [403, 'ACCESS_DENIED', /출처/],
     [409, 'GENERATION_JOB_DUPLICATE', /같은 대상/],
     [200, null, /접수 여부/],
     [202, null, /접수 여부/],

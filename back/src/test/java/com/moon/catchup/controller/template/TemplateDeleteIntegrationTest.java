@@ -96,7 +96,9 @@ public class TemplateDeleteIntegrationTest {
         assertThat(operation.path("operationId").asString()).isEqualTo("deleteTemplate");
         assertThat(operation.has("requestBody")).isFalse();
         JsonNode parameters = operation.path("parameters");
-        assertThat(parameters.size()).isEqualTo(1);
+        assertThat(parameters.size()).isEqualTo(2);
+        assertThat(parameters.at("/1/name").asString()).isEqualTo("X-Catchup-Request");
+        assertThat(parameters.at("/1/required").asBoolean()).isTrue();
         JsonNode identifier = parameters.get(0);
         assertThat(identifier.path("name").asString()).isEqualTo("templateId");
         assertThat(identifier.path("in").asString()).isEqualTo("path");

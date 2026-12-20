@@ -1,3 +1,18 @@
+CREATE TABLE IF NOT EXISTS catchup_users (
+    user_id uuid PRIMARY KEY,
+    email text NOT NULL UNIQUE CHECK (email = lower(email)),
+    password_hash text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS catchup_sessions (
+    session_id uuid PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES catchup_users(user_id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS catchup_session_expiry_idx ON catchup_sessions(expires_at);
+
 -- 최종 DB 구조를 초기화한다. 재실행 시 기존 테이블과 데이터를 유지한다.
 CREATE TABLE IF NOT EXISTS sources (
     source_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -148,3 +163,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS generation_jobs_active_target_unique
 CREATE INDEX IF NOT EXISTS generation_jobs_queued_order_idx
     ON generation_jobs (created_at, job_id)
     WHERE status = 'QUEUED';
+
+-- 소유자가 없는 기존 행은 관리자 이관 전까지 어느 로그인 계정에도 표시하지 않는다.
+-- 이미지는 가이드, 첨부는 소스, 레퍼런스와 버전은 가이드 FK로 부모의 소유권을 상속한다.
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES catchup_users(user_id);
+ALTER TABLE templates ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES catchup_users(user_id);
+ALTER TABLE guids ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES catchup_users(user_id);
+ALTER TABLE upload_attempts ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES catchup_users(user_id);
+CREATE INDEX IF NOT EXISTS sources_owner_order_idx ON sources(owner_id, created_at DESC, source_id DESC);
+CREATE INDEX IF NOT EXISTS templates_owner_order_idx ON templates(owner_id, created_at DESC, template_id DESC);
+CREATE INDEX IF NOT EXISTS guids_owner_order_idx ON guids(owner_id, created_at DESC, guid_id DESC);

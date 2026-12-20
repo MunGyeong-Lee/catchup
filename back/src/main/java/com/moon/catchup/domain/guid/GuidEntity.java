@@ -4,7 +4,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
 
-import com.moon.catchup.domain.BaseEntity;
+import com.moon.catchup.domain.OwnedEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -38,7 +38,7 @@ import tools.jackson.databind.json.JsonMapper;
 @OptimisticLocking(type = OptimisticLockType.ALL)
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-public class GuidEntity extends BaseEntity {
+public class GuidEntity extends OwnedEntity {
     private static final JsonMapper JSON_MAPPER = JsonMapper.shared();
     private static final TypeReference<Map<String, Object>> CONTENT_TYPE = new TypeReference<>() {};
 

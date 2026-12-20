@@ -1,3 +1,4 @@
+const { mockAccount } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { test } = require('node:test')
@@ -36,6 +37,7 @@ test('AI settings resume the countdown and allow immediate retry after cancellat
     }
     return route.abort()
   })
+  await mockAccount(page)
   await page.goto(CATCHUP_BROWSER_URL)
   await button('AI 설정').click()
   await button('재인증').click()
@@ -83,6 +85,7 @@ test('manual refresh shows progress, confirms unchanged status and allows retry 
       connectionStatus: 'READY', operationStatus: 'IDLE', generationAvailable: true,
     } } })
   })
+  await mockAccount(page)
   await page.goto(CATCHUP_BROWSER_URL)
   await button('AI 설정').click()
   const refresh = button('상태 새로고침')
@@ -131,6 +134,7 @@ test('reset is separate from disconnect and requires confirmation even after rev
     }
     return reply({ connectionStatus: state, operationStatus: 'IDLE', generationAvailable: state === 'READY' })
   })
+  await mockAccount(page)
   await page.goto(CATCHUP_BROWSER_URL)
   await button('AI 설정').click()
   await button('연결 정보 초기화').click()

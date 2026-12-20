@@ -1,3 +1,4 @@
+const { mockAccount } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { test } = require('node:test')
@@ -64,6 +65,7 @@ async function openGuide(t, handleRequest, handleConnection, onSubmit = () => ({
     if (!opened) return respond(guide)
     return handleRequest({ request, respond, guide })
   })
+  await mockAccount(page)
   await page.goto(CATCHUP_BROWSER_URL)
   await button('가이드 목록').click()
   await button(guide.title).click()

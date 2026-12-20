@@ -1,3 +1,4 @@
+import { apiFetch } from './apiFetch.js'
 import { useEffect, useRef, useState } from 'react'
 import './PortfolioReferences.css'
 
@@ -5,7 +6,7 @@ const limits = 'PDF·JPG·JPEG·PNG·WebP, 최대 5개, 파일당 20MB, PDF 10�
 const fileTypes = '.pdf,.jpg,.jpeg,.png,.webp'
 
 async function referenceRequest(path, options) {
-  const response = await fetch(path, options)
+  const response = await apiFetch(path, options)
   const result = await response.json().catch(() => null)
   if (!response.ok || !result || result.error) {
     throw new Error(result?.field_errors?.file || result?.error_message || '레퍼런스 요청에 실패했어요. 다시 시도해 주세요.')

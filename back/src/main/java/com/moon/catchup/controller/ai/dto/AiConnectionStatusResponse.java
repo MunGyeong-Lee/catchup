@@ -11,7 +11,7 @@ import lombok.Getter;
 /** 브라우저에서 표시할 현재 AI 연결과 작업 상태를 반환한다. */
 @Getter
 @JsonInclude(JsonInclude.Include.NON_NULL)
-@Schema(description = "이 설치에 저장된 현재 ChatGPT 연결 상태")
+@Schema(description = "로그인한 Catchup 계정의 ChatGPT 연결 상태")
 public final class AiConnectionStatusResponse {
     /** 현재 연결의 생성 권한과 자격 상태 */
     @Schema(description = "등록 없음, 플랜 권한 미부여, 갱신 또는 재로그인 필요, 생성 가능, 해제 상태를 구분합니다.")

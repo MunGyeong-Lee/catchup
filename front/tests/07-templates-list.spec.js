@@ -1,3 +1,4 @@
+import { loginFixture, testApi } from './account.cjs'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
@@ -13,6 +14,7 @@ test('lists, creates, edits, and reopens templates against the real API', browse
   const browser = await chromium.launch({ executablePath: chromiumPath })
   try {
     const page = await browser.newPage({ timezoneId: 'Asia/Seoul' })
+    await loginFixture(page)
     page.setDefaultTimeout(10000)
     const templatesUrl = new URL('/api/templates', browserUrl)
     const categories = page.getByRole('navigation', { name: '소스 카테고리' })
@@ -83,7 +85,7 @@ test('lists, creates, edits, and reopens templates against the real API', browse
     assert.ok(await savedButton.evaluate(button => document.activeElement === button))
 
     for (let index = 1; index <= 9; index++) {
-      const response = await page.request.post(templatesUrl.href, { data: {
+      const response = await testApi(page).post(templatesUrl.href, { data: {
         document_type: 'COVER_LETTER',
         title: `페이지 검증 템플릿 ${index}`,
         structure: { pages: [{ heading_id: 1, paragraph_ids: [1] }] },
@@ -168,7 +170,7 @@ test('lists, creates, edits, and reopens templates against the real API', browse
     assert.ok(await pagination.getByRole('button', { name: '이전 페이지' }).isDisabled())
 
     const gridTitle = '상세에서 확인할 그리드형 템플릿'
-    const registeredGrid = await page.request.post(templatesUrl.href, { data: {
+    const registeredGrid = await testApi(page).post(templatesUrl.href, { data: {
       document_type: 'PORTFOLIO',
       title: gridTitle,
       structure: { pages: [

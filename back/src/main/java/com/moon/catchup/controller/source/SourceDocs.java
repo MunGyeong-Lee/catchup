@@ -117,7 +117,7 @@ public interface SourceDocs {
             }))
     @ApiResponse(responseCode = "201", description = "생성했거나 재시도로 확인한 소스 식별자")
     @ApiResponse(responseCode = "400", description = "source 파트의 미정의 JSON 키나 형식 오류는 INVALID_REQUEST, 소스 입력 또는 첨부 검증 오류는 VALIDATION_FAILED를 반환합니다.")
-    @ApiResponse(responseCode = "404", description = "재시도할 등록의 소스가 삭제됨")
+    @ApiResponse(responseCode = "404", description = "현재 사용자의 업로드 요청 또는 재시도할 소스를 찾을 수 없음")
     @ApiResponse(responseCode = "413", description = "첨부 파일 크기 제한 초과")
     @ApiResponse(responseCode = "503", description = "첨부 원본 저장소 오류")
     public ResponseVo registerAttachments(
@@ -247,7 +247,7 @@ public interface SourceDocs {
     @ApiResponse(responseCode = "200", description = "수정한 소스 식별자")
     @ApiResponse(responseCode = "400", description = "요청 형식, 소스 입력 또는 첨부 파일 오류. "
             + "정의되지 않은 키나 변환할 수 없는 값은 INVALID_REQUEST, 필수 입력과 첨부 목록 등 업무 규칙 위반은 VALIDATION_FAILED와 field_errors를 반환합니다.")
-    @ApiResponse(responseCode = "404", description = "소스가 존재하지 않음")
+    @ApiResponse(responseCode = "404", description = "현재 사용자의 소스 또는 업로드 요청을 찾을 수 없음")
     @ApiResponse(responseCode = "413", description = "첨부 파일 크기 제한 초과")
     @ApiResponse(responseCode = "503", description = "첨부 원본 저장소 오류")
     public ResponseVo updateAttachments(long sourceId, SourceUpdateRequest req,

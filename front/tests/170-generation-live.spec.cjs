@@ -1,3 +1,4 @@
+const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { join } = require('node:path')
@@ -10,7 +11,9 @@ test('delivers a cover letter result once after leaving the editor, including wh
 }, async t => {
   const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
   const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1360, height: 960 } })
+  const context = await browser.newContext({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1360, height: 960 } })
+  const page = await context.newPage()
+  await loginFixture(page, { connected: true })
   page.setDefaultTimeout(12000)
   const button = name => page.getByRole('button', { name, exact: true })
   const title = '생성 상태 검증 ' + randomUUID().slice(0, 8)
@@ -18,15 +21,15 @@ test('delivers a cover letter result once after leaving the editor, including wh
   const paths = []
   let templatePath
   async function request(method, path, data) {
-    const response = await page.request.fetch(path, { method, data })
+    const response = await testApi(page).fetch(path, { method, data })
     const result = await response.json()
     assert.ok(response.ok(), JSON.stringify(result))
     return result.response
   }
   t.after(async () => {
     try {
-      for (const path of paths) await page.request.delete(path)
-      if (templatePath) await page.request.delete(templatePath)
+      for (const path of paths) await testApi(page).delete(path)
+      if (templatePath) await testApi(page).delete(templatePath)
     } finally {
       await browser.close()
     }
@@ -82,12 +85,12 @@ test('delivers a cover letter result once after leaving the editor, including wh
     jobs.push(jobId)
     await page.getByText(/생성 요청을 접수/).first().waitFor()
     if (!index) {
-      const deletion = await page.request.delete(paths[index])
+      const deletion = await testApi(page).delete(paths[index])
       assert.equal(deletion.status(), 409)
       assert.equal((await deletion.json()).error, 'GUID_GENERATION_ACTIVE')
     } else {
       // An independent test observer learns when the job has finished without polling the detail page.
-      const observer = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL })
+      const observer = await context.newPage()
       await observer.goto('/')
       await observer.getByRole('button', { name: 'AI 생성 작업', exact: true }).click()
       await observer.locator(`tr[data-job-id="${jobId}"]`).getByText('완료', { exact: true }).waitFor({ timeout: 150000 })

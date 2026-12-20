@@ -4,14 +4,14 @@ import java.time.Instant;
 import java.util.Optional;
 
 import com.moon.catchup.domain.guid.GuidEntity;
-import org.springframework.data.jpa.repository.JpaRepository;
+import com.moon.catchup.repository.OwnedRepository;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 /** 가이드의 저장, 식별자 조회와 삭제를 제공한다. */
-public interface GuidRepository extends JpaRepository<GuidEntity, Long> {
+public interface GuidRepository extends OwnedRepository<GuidEntity> {
     /**
      * PNG를 모두 읽거나 정리 대상 판정을 마칠 때까지 수정과 삭제를 막는다.
      * PostgreSQL 공유 잠금에는 쓰기 가능한 트랜잭션이 필요하다.
@@ -20,6 +20,7 @@ public interface GuidRepository extends JpaRepository<GuidEntity, Long> {
      * @return 잠근 가이드 또는 삭제된 경우 빈 값
      */
     @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT item FROM GuidEntity item WHERE item.guidId = :guidId AND " + OWNER_CONDITION)
     public Optional<GuidEntity> findForShareByGuidId(long guidId);
 
     /**
@@ -30,6 +31,7 @@ public interface GuidRepository extends JpaRepository<GuidEntity, Long> {
      * @return 잠금을 얻은 현재 가이드 또는 삭제됐다면 빈 값
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT item FROM GuidEntity item WHERE item.guidId = :guidId AND " + OWNER_CONDITION)
     public Optional<GuidEntity> findForUpdateByGuidId(long guidId);
 
     /**
@@ -64,4 +66,12 @@ public interface GuidRepository extends JpaRepository<GuidEntity, Long> {
     @Modifying
     @Query("UPDATE GenerationJobEntity job SET job.guidTitle = :title WHERE job.guidId = :guidId AND job.guidTitle <> :title")
     public void preserveGenerationTitle(long guidId, String title);
+
+    /**
+     * 야간 PNG 정리에서만 모든 소유자의 파일을 보호하기 위해 사용자 조건 없이 가이드를 잠근다.
+     * @param guidId 파일 키에 포함된 가이드 식별자
+     * @return 보존 여부를 판정할 가이드 또는 빈 값
+     */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    public Optional<GuidEntity> findForImageCleanupByGuidId(long guidId);
 }

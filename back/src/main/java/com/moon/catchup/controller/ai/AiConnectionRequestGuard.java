@@ -1,13 +1,11 @@
 package com.moon.catchup.controller.ai;
 
 import java.io.IOException;
-import java.util.Collections;
-import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
+import com.moon.catchup.common.security.LocalRequestPolicy;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -49,9 +47,6 @@ public class AiConnectionRequestGuard extends OncePerRequestFilter {
     private static final PathPattern JOB_EVENTS = PathPatternParser.defaultInstance.parse("/api/generation-jobs/events");
     private static final PathPattern GENERATION_STATUS =
             PathPatternParser.defaultInstance.parse("/api/generation-jobs/{jobId}");
-    private static final String REQUEST_HEADER = "X-Catchup-Request";
-    private static final Set<String> LOOPBACK_ADDRESSES = Set.of("127.0.0.1", "::1", "0:0:0:0:0:0:0:1");
-
     private final int frontendPort;
     private final HandlerExceptionResolver handlerExceptionResolver;
 
@@ -89,7 +84,8 @@ public class AiConnectionRequestGuard extends OncePerRequestFilter {
         };
         if (generation || bodylessRequest) {
             try {
-                validateOrigin(request, response, "POST".equals(method) || "DELETE".equals(method));
+                LocalRequestPolicy.validate(request, response, this.frontendPort);
+                request.setAttribute(LocalRequestPolicy.class.getName(), Boolean.TRUE);
                 if (request.getQueryString() != null) {
                     Set<String> allowed = JOB_LIST.matches(path) ? Set.of("page_number", "page_size")
                             : JOB_EVENTS.matches(path) ? Set.of("after") : Set.of();
@@ -103,46 +99,12 @@ public class AiConnectionRequestGuard extends OncePerRequestFilter {
                     throw new ApiException(ErrorCode.INVALID_REQUEST);
                 }
             } catch (ApiException exception) {
-                this.handlerExceptionResolver.resolveException(request, response, null, exception);
+                ApiException failure = exception.getCode() == ErrorCode.ACCESS_DENIED
+                        ? new ApiException(ErrorCode.AI_CONNECTION_FORBIDDEN) : exception;
+                this.handlerExceptionResolver.resolveException(request, response, null, failure);
                 return;
             }
         }
         filterChain.doFilter(request, response);
-    }
-
-    private void validateOrigin(HttpServletRequest request, HttpServletResponse response, boolean mutation) {
-        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-        String host = getSingleHeader(request, HttpHeaders.HOST);
-        if (host == null || !LOOPBACK_ADDRESSES.contains(request.getRemoteAddr())) {
-            throw forbidden();
-        }
-        host = host.toLowerCase(Locale.ROOT);
-        if (!isAllowedHost(host, request.getLocalPort()) && !isAllowedHost(host, this.frontendPort)) {
-            throw forbidden();
-        }
-        String origin = getSingleHeader(request, HttpHeaders.ORIGIN);
-        String fetchSite = getSingleHeader(request, "Sec-Fetch-Site");
-        if ((origin != null && !(request.getScheme() + "://" + host).equals(origin))
-                || (fetchSite != null && !"same-origin".equals(fetchSite) && !"none".equals(fetchSite))
-                || (mutation && (origin == null || !"1".equals(getSingleHeader(request, REQUEST_HEADER))))) {
-            throw forbidden();
-        }
-    }
-
-    private static String getSingleHeader(HttpServletRequest request, String name) {
-        List<String> valueList = Collections.list(request.getHeaders(name));
-        if (valueList.size() > 1) {
-            throw forbidden();
-        }
-        return valueList.isEmpty() ? null : valueList.getFirst();
-    }
-
-    private static boolean isAllowedHost(String host, int port) {
-        return host.equals("localhost:" + port) || host.equals("127.0.0.1:" + port) || host.equals("[::1]:" + port)
-                || (port == 80 && Set.of("localhost", "127.0.0.1", "[::1]").contains(host));
-    }
-
-    private static ApiException forbidden() {
-        return new ApiException(ErrorCode.AI_CONNECTION_FORBIDDEN);
     }
 }

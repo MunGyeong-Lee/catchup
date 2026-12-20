@@ -1,3 +1,4 @@
+const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { readFile, writeFile } = require('node:fs/promises')
@@ -13,6 +14,7 @@ test('edits, exports and restores the actual two-page AI portfolio from the #168
   const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
   const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
   const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1440, height: 1000 } })
+  await loginFixture(page, { connected: process.env.CATCHUP_REGENERATE_LIVE === '1' })
   const button = name => page.getByRole('button', { name, exact: true })
   const title = '포트폴리오 연동 ' + randomUUID().slice(0, 8)
   page.setDefaultTimeout(8000)
@@ -22,7 +24,7 @@ test('edits, exports and restores the actual two-page AI portfolio from the #168
   let templatePath
   let path
   async function request(method, url, data) {
-    const response = await page.request.fetch(url, { method, data })
+    const response = await testApi(page).fetch(url, { method, data })
     const result = await response.json()
     assert.ok(response.ok(), JSON.stringify(result))
     return result.response

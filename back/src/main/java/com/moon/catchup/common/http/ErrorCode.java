@@ -10,6 +10,10 @@ import org.springframework.http.HttpStatus;
 public enum ErrorCode {
 
     // 4xx 요청 오류
+    UNAUTHENTICATED(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다."),
+    INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "이메일 또는 비밀번호를 확인해 주세요."),
+    EMAIL_ALREADY_REGISTERED(HttpStatus.CONFLICT, "이미 가입한 이메일입니다."),
+    ACCESS_DENIED(HttpStatus.FORBIDDEN, "허용되지 않은 요청입니다."),
     INVALID_REQUEST(HttpStatus.BAD_REQUEST, "요청 형식을 확인해 주세요."),
     VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "입력한 내용을 확인해 주세요."),
     SOURCE_NOT_FOUND(HttpStatus.NOT_FOUND, "소스를 찾을 수 없어요."),

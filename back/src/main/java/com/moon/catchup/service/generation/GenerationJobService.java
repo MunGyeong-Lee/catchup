@@ -5,7 +5,7 @@ import java.util.UUID;
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.controller.generation.dto.GenerationJobRequest;
 
-/** 현재 설치 사용자의 가이드 생성 요청을 접수한다. */
+/** 현재 로그인 사용자의 가이드 생성 요청을 접수한다. */
 public interface GenerationJobService {
     /**
      * 현재 연결 권한을 확인하고 저장된 가이드 입력을 복사한 뒤 작업을 접수한다.

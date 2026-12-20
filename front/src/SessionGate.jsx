@@ -1,0 +1,161 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { observeSession, requestAccount, resetSessionRevision } from './apiFetch.js'
+import { SessionContext } from './sessionContext.js'
+import catchupBottle from './assets/catchup-bottle.png'
+import './SessionGate.css'
+
+const expiredMessage = '로그인 시간이 만료됐어요. 다시 로그인해 주세요.'
+const accountErrors = {
+  EMAIL_ALREADY_REGISTERED: '이미 가입한 이메일이에요. 로그인해 주세요.',
+  INVALID_CREDENTIALS: '이메일 또는 비밀번호가 올바르지 않아요.',
+  INVALID_REQUEST: '이메일과 비밀번호를 확인해 주세요.',
+}
+
+function AccountForm({ onLogin, message }) {
+  const [signup, setSignup] = useState(false)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState(message)
+
+  async function submit(event) {
+    event.preventDefault()
+    if (busy) return
+    setError('')
+    setNotice('')
+    if (!password.trim() || password.length < 10 || password.length > 128) {
+      setError('비밀번호는 공백만 사용할 수 없고 10~128자여야 해요.')
+      return
+    }
+    setBusy(true)
+    try {
+      const account = await requestAccount(signup ? 'signup' : 'login', { email: email.trim(), password })
+      if (signup) {
+        setNotice('가입이 완료됐어요. 새 계정으로 로그인해 주세요.')
+        setSignup(false)
+        setPassword('')
+      } else {
+        onLogin(account)
+      }
+    } catch (failure) {
+      setError(accountErrors[failure.code] ?? '요청을 처리할 수 없어요. 잠시 후 다시 시도해 주세요.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <form onSubmit={submit} className="session-form">
+    <h1>{signup ? '회원가입' : '로그인'}</h1>
+    <p>Catchup 계정으로 나만의 자료와 문서를 관리하세요. ChatGPT는 로그인 후 AI 설정에서 연결할 수 있어요.</p>
+    <label>이메일<input type="email" name="email" autoComplete="username" required maxLength={254}
+      value={email} onChange={event => setEmail(event.target.value)} disabled={busy} /></label>
+    <label>비밀번호<input type="password" name="password" autoComplete={signup ? 'new-password' : 'current-password'}
+      required maxLength={128} value={password} onChange={event => setPassword(event.target.value)} disabled={busy} /></label>
+    {signup && <small>10~128자, 공백만 입력할 수 없어요.</small>}
+    {error && <p role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    <button type="submit" className="button-large button-primary" disabled={busy}>
+      {busy ? '처리 중…' : signup ? '회원가입' : '로그인'}
+    </button>
+    <button type="button" className="button-muted" disabled={busy} onClick={() => {
+      setSignup(!signup)
+      setError('')
+      setNotice('')
+      setPassword('')
+    }}>{signup ? '로그인으로 돌아가기' : '회원가입'}</button>
+  </form>
+}
+
+export default function SessionGate({ children }) {
+  const [session, setSession] = useState(null)
+  const [loggingOut, setLoggingOut] = useState(false)
+  const [logoutFailed, setLogoutFailed] = useState(false)
+  const check = useRef(null)
+  const channel = useRef(null)
+
+  const replaceSession = useCallback(next => {
+    check.current?.abort()
+    resetSessionRevision()
+    setSession(next)
+    setLogoutFailed(false)
+  }, [])
+
+  const user = session?.user
+  const verify = useCallback(async () => {
+    check.current?.abort()
+    const controller = new AbortController()
+    check.current = controller
+    try {
+      const current = await requestAccount('me', null, controller.signal)
+      if (controller.signal.aborted) return
+      if (user && current?.user_id === user.user_id && current.expires_at === user.expires_at) return
+      replaceSession(current ? { user: current } : { message: user ? expiredMessage : '' })
+    } catch {
+      if (!controller.signal.aborted && !user) setSession({ error: true })
+    }
+  }, [replaceSession, user])
+
+  useEffect(() => {
+    const broadcast = new BroadcastChannel('catchup-session')
+    channel.current = broadcast
+    broadcast.onmessage = () => replaceSession(null)
+    return () => broadcast.close()
+  }, [replaceSession])
+
+  useEffect(() => {
+    const startup = session === null ? setTimeout(verify, 0) : null
+    return () => {
+      clearTimeout(startup)
+      check.current?.abort()
+    }
+  }, [session, verify])
+
+  useEffect(() => {
+    if (!user) return
+    const expire = () => replaceSession({ message: expiredMessage })
+    const unsubscribe = observeSession(expire, verify)
+    const timer = setTimeout(expire, Math.max(0, Date.parse(user.expires_at) - Date.now()))
+    const restore = event => { if (event.persisted) replaceSession(null) }
+    window.addEventListener('pageshow', restore)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('pageshow', restore)
+      unsubscribe()
+    }
+  }, [user, replaceSession, verify])
+
+  async function logout() {
+    if (loggingOut) return
+    setLoggingOut(true)
+    setLogoutFailed(false)
+    try {
+      await requestAccount('logout')
+      replaceSession({ message: '로그아웃했어요.' })
+      channel.current.postMessage('changed')
+    } catch {
+      setLogoutFailed(true)
+    } finally {
+      setLoggingOut(false)
+    }
+  }
+
+  if (user) {
+    return <SessionContext.Provider key={user.user_id} value={{ user, logout, loggingOut, logoutFailed }}>
+      {children}
+    </SessionContext.Provider>
+  }
+  return <main className="session-page">
+    <section className="session-panel">
+      <div className="career-brand"><img src={catchupBottle} alt="" /><strong>Catchup</strong></div>
+      {!session ? <p role="status">로그인 상태를 확인하고 있어요.</p>
+        : session.error ? <>
+          <p role="alert">로그인 상태를 확인할 수 없어요.</p>
+          <button type="button" onClick={() => setSession(null)}>다시 시도</button>
+        </> : <AccountForm message={session.message} onLogin={account => {
+          replaceSession({ user: account })
+          channel.current.postMessage('changed')
+        }} />}
+    </section>
+  </main>
+}

@@ -1,3 +1,4 @@
+import { apiFetch, requestSessionCheck } from './apiFetch.js'
 const pendingStatuses = new Set(['QUEUED', 'RUNNING'])
 const terminalStatuses = new Set(['SUCCEEDED', 'FAILED'])
 const lookupFailureMessage = '생성 작업 상태를 조회하지 못했어요. 다시 시도해 주세요.'
@@ -5,7 +6,7 @@ const lookupFailureMessage = '생성 작업 상태를 조회하지 못했어요.
 export async function fetchGenerationJobStatus(jobId, signal) {
   let response
   try {
-    response = await fetch(`/api/generation-jobs/${encodeURIComponent(jobId)}`, {
+    response = await apiFetch(`/api/generation-jobs/${encodeURIComponent(jobId)}`, {
       signal, cache: 'no-store',
     })
   } catch (cause) {
@@ -53,7 +54,7 @@ function validJob(job) {
 
 export async function fetchGenerationJobs(pageNumber, signal, pageSize = 20) {
   const query = new URLSearchParams({ page_number: pageNumber, page_size: pageSize })
-  const response = await fetch(collection + '?' + query, { signal, cache: 'no-store' })
+  const response = await apiFetch(collection + '?' + query, { signal, cache: 'no-store' })
   const payload = await response.json()
   const page = payload?.response
   if (!response.ok || payload.error !== null || page?.pageNumber !== pageNumber || !Array.isArray(page.items)
@@ -177,6 +178,7 @@ export function createGenerationFeed(notify) {
         setConnected(false)
         // EventSource handles network interruptions with Last-Event-ID. An HTTP error can stop it entirely.
         if (source.readyState !== EventSource.CLOSED) return
+        requestSessionCheck()
         stream = null
         retryTimer = setTimeout(openStream, retryDelay)
         retryDelay = Math.min(retryDelay * 2, 30000)

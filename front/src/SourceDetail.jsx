@@ -1,3 +1,4 @@
+import { apiFetch } from './apiFetch.js'
 import { useEffect, useRef, useState } from 'react'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import { PageState } from './UiFeedback.jsx'
@@ -31,7 +32,7 @@ export default function SourceDetail({ sourceId, sourceTypes, onList, embedded =
 
   useEffect(() => {
     const controller = new AbortController()
-    fetch(`/api/sources/${sourceId}`, { signal: controller.signal, cache: 'no-store' })
+    apiFetch(`/api/sources/${sourceId}`, { signal: controller.signal, cache: 'no-store' })
       .then(async response => {
         if (controller.signal.aborted) return
         if (response.status === 404) {

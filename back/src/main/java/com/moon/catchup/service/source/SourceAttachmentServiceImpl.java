@@ -8,6 +8,7 @@ import java.util.UUID;
 import com.moon.catchup.domain.source.SourceAttachmentSummaryVo;
 import com.moon.catchup.domain.source.StoredAttachmentVo;
 import com.moon.catchup.repository.source.SourceAttachmentRepository;
+import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.storage.source.SourceAttachmentStorage;
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
@@ -21,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class SourceAttachmentServiceImpl implements SourceAttachmentService {
+    private final SourceRepository sourceRepository;
     private final SourceAttachmentRepository sourceAttachmentRepository;
     private final SourceAttachmentStorage sourceAttachmentStorage;
 
@@ -29,10 +31,14 @@ public class SourceAttachmentServiceImpl implements SourceAttachmentService {
      *
      * @param sourceId 소스 식별자
      * @return 등록 순서로 정렬한 첨부파일 요약 목록
+     * @throws ApiException 현재 사용자의 소스가 없을 때
      */
     @Override
     @Transactional(readOnly = true)
     public List<SourceAttachmentSummaryVo> list(long sourceId) {
+        if (!this.sourceRepository.existsById(sourceId)) {
+            throw new ApiException(ErrorCode.SOURCE_NOT_FOUND);
+        }
         return this.sourceAttachmentRepository.list(sourceId);
     }
 

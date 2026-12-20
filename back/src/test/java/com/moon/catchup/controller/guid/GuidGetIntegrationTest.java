@@ -202,7 +202,7 @@ public class GuidGetIntegrationTest {
         assertThat(parameter.path("required").asBoolean()).isTrue();
         assertThat(parameter.path("schema").path("format").asString()).isEqualTo("int64");
         JsonNode responses = operation.path("responses");
-        assertThat(responses.propertyNames()).containsExactlyInAnyOrder("200", "400", "404");
+        assertThat(responses.propertyNames()).containsExactlyInAnyOrder("200", "400", "401", "403", "404");
         assertThat(responses.path("200").path("content").path(JSON).path("schema").path("$ref").asString())
                 .endsWith("/GuidDetailsEnvelope");
 

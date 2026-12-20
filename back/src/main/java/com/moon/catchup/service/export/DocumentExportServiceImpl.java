@@ -23,10 +23,11 @@ import com.moon.catchup.domain.export.DocumentOverflowVo;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.concurrent.DelegatingSecurityContextRunnable;
 import org.springframework.stereotype.Service;
 
 /**
- * 요청당 가상 스레드에서 저장 자료 조회와 변환을 수행한다.
+ * 요청자의 인증 컨텍스트를 가상 스레드에 전달해 소유한 문서만 조회하고 변환한다.
  *
  * <p>기본값은 인스턴스당 두 건이다. 한도까지 즉시 시작하고 대기 없이 초과 요청을 거절한다.
  * 전송 시간은 제한에서 제외하고, 중단을 무시한 변환도 실제 종료까지 동시 처리 수에 포함한다.
@@ -89,7 +90,7 @@ public class DocumentExportServiceImpl implements DocumentExportService {
      */
     private DocumentExportResult convert(long documentId, DocumentExportFormat format, DocumentExportOptionsVo options) {
         CompletableFuture<DocumentExportResult> result = new CompletableFuture<>();
-        Thread worker = Thread.ofVirtual().unstarted(() -> {
+        Thread worker = Thread.ofVirtual().unstarted(new DelegatingSecurityContextRunnable(() -> {
             try {
                 DocumentExportInputVo input = options == null ? this.inputReader.getInput(documentId)
                         : this.inputReader.getInput(documentId, options);
@@ -114,7 +115,7 @@ public class DocumentExportServiceImpl implements DocumentExportService {
             } finally {
                 this.slots.release();
             }
-        });
+        }));
         if (!this.slots.tryAcquire()) throw new ApiException(ErrorCode.DOCUMENT_EXPORT_BUSY);
         try {
             worker.start();

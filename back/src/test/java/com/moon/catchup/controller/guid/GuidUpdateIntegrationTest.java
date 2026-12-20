@@ -113,7 +113,7 @@ public class GuidUpdateIntegrationTest {
         JsonNode examples = body.path("content").path(JSON).path("examples");
         assertThat(examples.propertyNames()).containsExactlyInAnyOrder("GRID", "COVER_LETTER");
         JsonNode responses = operation.path("responses");
-        assertThat(responses.propertyNames()).containsExactlyInAnyOrder("200", "400", "404", "500");
+        assertThat(responses.propertyNames()).containsExactlyInAnyOrder("200", "400", "401", "403", "404", "500");
         JsonNode updateNotFoundResponse = responses.path("404");
         assertThat(updateNotFoundResponse.path("description").asString())
                 .contains("GUID_NOT_FOUND", "SOURCE_NOT_FOUND")
@@ -183,7 +183,7 @@ public class GuidUpdateIntegrationTest {
     public void savesBodyUsingOpenApiExample(String exampleName) throws Exception {
         JsonNode openApi = this.read(this.request("/v3/api-docs").GET().build(), 200);
         JsonNode operation = openApi.at("/paths/~1api~1documents~1{documentId}~1bodies/put");
-        assertThat(operation.path("responses").propertyNames()).containsExactlyInAnyOrder("200", "400", "404", "409");
+        assertThat(operation.path("responses").propertyNames()).containsExactlyInAnyOrder("200", "400", "401", "403", "404", "409");
         assertThat(operation.at("/requestBody/required").asBoolean()).isTrue();
         JsonNode schema = openApi.at("/components/schemas/GuidBodyUpdateRequest");
         assertThat(schema.path("required").valueStream().map(JsonNode::asString))
@@ -264,7 +264,7 @@ public class GuidUpdateIntegrationTest {
                   """;
         JsonNode openApi = this.read(this.request("/v3/api-docs").GET().build(), 200);
         JsonNode operation = openApi.at("/paths/~1api~1documents~1{documentId}~1bodies/patch");
-        assertThat(operation.path("responses").propertyNames()).containsExactlyInAnyOrder("200", "400", "404", "409");
+        assertThat(operation.path("responses").propertyNames()).containsExactlyInAnyOrder("200", "400", "401", "403", "404", "409");
         assertThat(operation.at("/requestBody/required").asBoolean()).isTrue();
         JsonNode schemas = openApi.at("/components/schemas");
         JsonNode schema = schemas.path("GuidBodiesUpdateRequest");

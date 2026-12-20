@@ -991,7 +991,11 @@ public class AiAccountConnectionServiceTest {
 
     /** 실제 서블릿과 연결 관리를 제공자 대역 및 임시 로컬 저장 경로에 연결한다. */
     @TestConfiguration
-    @EnableAutoConfiguration(excludeName = "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration")
+    @EnableAutoConfiguration(excludeName = {
+            "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration",
+            "org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration",
+            "org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration"
+    })
     @Import({AiConnectionController.class, AiConnectionRequestGuard.class, AiConnectionManagementServiceImpl.class,
             AiAccountConnectionService.class, ApiExceptionHandler.class})
     public static class ManagementHttpConfiguration {

@@ -19,6 +19,7 @@ import java.util.UUID;
         content = @Content(schema = @Schema(implementation = ResponseVo.class)))
 @ApiResponse(responseCode = "503", description = "보호 저장소 또는 연결 관리 작업을 사용할 수 없음",
         content = @Content(schema = @Schema(implementation = ResponseVo.class)))
+@ApiResponse(responseCode = "401", description = "Catchup 로그인 세션 누락, 만료 또는 로그아웃")
 public interface AiConnectionDocs {
     /** 상태 변경 요청에 필요한 브라우저 출처 및 CSRF 검증 계약이다. */
     public static final String MUTATION_DESCRIPTION = "루프백 Catchup 화면과 일치하는 Origin과 "
@@ -30,6 +31,8 @@ public interface AiConnectionDocs {
      * @return 현재 연결과 로그인 진행 상태
      */
     @Operation(summary = "ChatGPT 연결 시작", description = MUTATION_DESCRIPTION
+            + "로그인한 Catchup 계정에서 직접 연결해야 하며 이전 설치와 다른 사용자의 자격을 승계하지 않습니다. "
+            + "로그아웃하거나 세션이 만료되면 대기 중인 인증을 취소합니다. "
             + "연결 해제 후에는 원격 폐기 확인 여부와 관계없이 기존 Client ID로 동일 계정에 다시 로그인합니다. "
             + "재연결 실패 시 새 등록을 만들지 않습니다. 그 외에는 새 등록을 시작하고 검증 후 현재 연결을 바꿉니다. "
             + "취소 또는 실패하면 기존 연결을 유지하며 상태 조회에서 결과를 확인할 수 있습니다.")
@@ -102,12 +105,12 @@ public interface AiConnectionDocs {
     public ResponseVo disconnect();
 
     /**
-     * 로컬 설치의 현재 ChatGPT 등록 초기화를 문서화한다.
+     * 로그인 사용자의 ChatGPT 등록 초기화를 문서화한다.
      * @return 초기화 후 미등록 상태
      */
     @Operation(summary = "ChatGPT 연결 정보 초기화", description = MUTATION_DESCRIPTION
             + "현재 연결의 토큰을 폐기하고 원격 폐기 확인 여부와 관계없이 로컬 Client ID를 제거합니다. "
-            + "설치 사용자와 문서·생성 이력은 유지합니다. 다음 연결은 신규 등록입니다. "
+            + "로그인 사용자와 문서·생성 이력은 유지합니다. 다음 연결은 신규 등록입니다. "
             + "ChatGPT의 외부 앱 목록 삭제는 보장하지 않습니다. 이미 미등록이면 그대로 반환합니다.")
     @Parameter(in = ParameterIn.HEADER, name = "X-Catchup-Request", required = true,
             description = "교차 출처 요청 방지", schema = @Schema(allowableValues = "1"))

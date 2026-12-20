@@ -1,3 +1,4 @@
+const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { test } = require('node:test')
@@ -16,6 +17,7 @@ test('edits the three extended source types and preserves a failed multipart dra
   const { chromium } = require(playwrightModule)
   const browser = await chromium.launch({ executablePath: chromiumPath })
   const page = await browser.newPage()
+  await loginFixture(page)
   page.setDefaultTimeout(10000)
   const fixtureIds = []
   const fixtureName = 'Edit regression ' + randomUUID().slice(0, 8)
@@ -34,7 +36,7 @@ test('edits the three extended source types and preserves a failed multipart dra
     for (const filename of ['remove.pdf', 'retain.pdf']) {
       multipart.append('files', new Blob([pdf], { type: 'application/pdf' }), filename)
     }
-    const seed = await page.request.post(sources, { multipart })
+    const seed = await testApi(page).post(sources, { multipart })
     assert.equal(seed.status(), 201, await seed.text())
     const sourceId = (await seed.json()).response.sourceId
     fixtureIds.push(sourceId)
@@ -176,7 +178,7 @@ test('edits the three extended source types and preserves a failed multipart dra
     assert.deepEqual(finalDetail.attachments, [])
   } finally {
     try {
-      for (const sourceId of fixtureIds) await page.request.delete(sources + '/' + sourceId)
+      for (const sourceId of fixtureIds) await testApi(page).delete(sources + '/' + sourceId)
     } finally {
       await browser.close()
     }
@@ -189,6 +191,7 @@ test('registers source fields in snake_case in both JSON and multipart requests'
   const { chromium } = require(playwrightModule)
   const browser = await chromium.launch({ executablePath: chromiumPath })
   const page = await browser.newPage()
+  await loginFixture(page)
   page.setDefaultTimeout(10000)
   const sourceIds = []
   const sources = new URL('/api/sources', browserUrl).href
@@ -258,7 +261,7 @@ test('registers source fields in snake_case in both JSON and multipart requests'
     assert.equal(detail.attachments[0].name, 'registration.pdf')
   } finally {
     try {
-      for (const sourceId of sourceIds) await page.request.delete(sources + '/' + sourceId)
+      for (const sourceId of sourceIds) await testApi(page).delete(sources + '/' + sourceId)
     } finally {
       await browser.close()
     }

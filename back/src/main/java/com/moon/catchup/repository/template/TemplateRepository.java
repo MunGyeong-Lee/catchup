@@ -1,12 +1,12 @@
 package com.moon.catchup.repository.template;
 
 import com.moon.catchup.domain.template.TemplateEntity;
-import org.springframework.data.jpa.repository.JpaRepository;
+import com.moon.catchup.repository.OwnedRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 /** 템플릿의 저장, 식별자 조회와 삭제를 처리한다. */
-public interface TemplateRepository extends JpaRepository<TemplateEntity, Long> {
+public interface TemplateRepository extends OwnedRepository<TemplateEntity> {
     /**
      * 식별자에 해당하는 템플릿을 한 DELETE 문으로 삭제한다.
      *
@@ -17,6 +17,6 @@ public interface TemplateRepository extends JpaRepository<TemplateEntity, Long> 
      * @return 삭제한 행 수. 대상이 없으면 0
      */
     @Modifying
-    @Query("DELETE FROM TemplateEntity template WHERE template.id = :templateId")
+    @Query("DELETE FROM TemplateEntity item WHERE item.id = :templateId AND " + OWNER_CONDITION)
     public int deleteTemplate(long templateId);
 }

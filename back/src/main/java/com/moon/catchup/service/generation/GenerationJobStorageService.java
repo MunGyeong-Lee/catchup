@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
+import com.moon.catchup.common.security.CurrentUser;
 import com.moon.catchup.domain.ai.AiGeneratedParagraphVo;
 import com.moon.catchup.domain.generation.GenerationInputVo;
 import com.moon.catchup.domain.generation.GenerationJobApplicationStatus;
@@ -59,6 +60,9 @@ public class GenerationJobStorageService {
      */
     @Transactional
     public UUID create(UUID requesterId, UUID connectionId, GenerationInputVo input) {
+        if (CurrentUser.id() != null && !requesterId.equals(CurrentUser.id())) {
+            throw new ApiException(ErrorCode.GUID_NOT_FOUND);
+        }
         this.guidRepository.findForShareByGuidId(input.getDocumentId())
                 .orElseThrow(() -> new ApiException(ErrorCode.GUID_NOT_FOUND));
         GenerationJobEntity job = this.generationJobRepository.saveAndFlush(
@@ -95,7 +99,7 @@ public class GenerationJobStorageService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void applyDraft(GenerationJobExecutor.DraftGenerated event) {
-        GenerationJobEntity job = this.generationJobRepository.findById(event.jobId()).orElse(null);
+        GenerationJobEntity job = this.findOwnedJob(event.jobId()).orElse(null);
         if (job == null || job.getStatus() != GenerationJobStatus.RUNNING) {
             return;
         }
@@ -134,7 +138,7 @@ public class GenerationJobStorageService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void applyPortfolio(UUID jobId, GuidDesignVo design, List<GuidBodyVo> bodyList) {
-        GenerationJobEntity job = this.generationJobRepository.findById(jobId).orElse(null);
+        GenerationJobEntity job = this.findOwnedJob(jobId).orElse(null);
         if (job == null || job.getStatus() != GenerationJobStatus.RUNNING) return;
         GenerationInputVo input = job.getInput();
         if (input.getPortfolio() == null || input.getTargetList().size() != bodyList.size()) {
@@ -168,9 +172,20 @@ public class GenerationJobStorageService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markFailed(UUID jobId, GenerationJobFailureReason failureReason) {
-        GenerationJobEntity job = this.generationJobRepository.findById(jobId).orElseThrow();
+        GenerationJobEntity job = this.findOwnedJob(jobId).orElseThrow();
         job.markFailed(failureReason);
         this.publishChange(job);
+    }
+
+    /**
+     * 실행·완료 시 현재 요청자의 작업만 처리하며 시스템에서 처리하는 기존 작업은 ID로 읽는다.
+     * @param jobId 작업 식별자
+     * @return 해당 요청자의 작업
+     */
+    private Optional<GenerationJobEntity> findOwnedJob(UUID jobId) {
+        UUID requesterId = CurrentUser.id();
+        return requesterId == null ? this.generationJobRepository.findById(jobId)
+                : this.generationJobRepository.findByJobIdAndRequesterId(jobId, requesterId);
     }
 
     /**

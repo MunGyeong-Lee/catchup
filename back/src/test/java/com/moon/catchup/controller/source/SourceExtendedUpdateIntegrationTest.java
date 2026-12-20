@@ -245,7 +245,7 @@ public class SourceExtendedUpdateIntegrationTest {
         assertEquals(jsonSchema, formFields.path("source").path("$ref").asText());
         assertEquals("uuid", formFields.path("requestId").path("format").asText());
         assertEquals("binary", formFields.path("files").path("items").path("format").asText());
-        assertEquals(List.of("sourceId"),
+        assertEquals(List.of("sourceId", "X-Catchup-Request"),
                 operation.path("parameters").valueStream().map(parameter -> parameter.path("name").asText()).toList());
     }
 

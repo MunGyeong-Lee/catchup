@@ -6,6 +6,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import lombok.Getter;
 
 /**
@@ -21,6 +22,9 @@ public final class AiSignInAttempt {
     private final long expiresAt;
     @Getter
     private final CompletableFuture<Map<String, String>> callback = new CompletableFuture<>();
+    @Getter
+    private final UUID sessionId;
+    private final BooleanSupplier sessionActive;
     private final CountDownLatch released = new CountDownLatch(1);
 
     /**
@@ -28,7 +32,27 @@ public final class AiSignInAttempt {
      * @param timeout 브라우저 응답 대기 한도
      */
     public AiSignInAttempt(Duration timeout) {
+        this(timeout, null, () -> true);
+    }
+
+    /**
+     * 로그인 작업을 시작한 세션의 수명 안에서만 자격을 교체한다.
+     * @param timeout 콜백 대기 시간과 계정 세션의 잔여 시간 중 짧은 값
+     * @param sessionId 작업을 시작한 세션 식별자
+     * @param sessionActive 로그아웃 또는 세션 만료 여부를 확인하는 함수
+     */
+    public AiSignInAttempt(Duration timeout, UUID sessionId, BooleanSupplier sessionActive) {
         this.expiresAt = System.currentTimeMillis() + timeout.toMillis();
+        this.sessionId = sessionId;
+        this.sessionActive = sessionActive;
+    }
+
+    /**
+     * 로그아웃 후 늦게 도착한 인증 결과는 저장하지 않는다.
+     * @throws AiSignInCanceledException 작업을 시작한 세션이 유효하지 않은 경우
+     */
+    public void checkSession() {
+        if (!this.sessionActive.getAsBoolean()) throw new AiSignInCanceledException();
     }
 
     /**

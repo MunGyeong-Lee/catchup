@@ -1,3 +1,4 @@
+import { apiFetch } from './apiFetch.js'
 import { useEffect, useState } from 'react'
 import { NumberField } from './FreeformSettings.jsx'
 import { capacityRequest, capacityStatus, currentCharacterCount, updateArea, writingAreas } from './writingAreas.js'
@@ -10,7 +11,7 @@ function useCapacity(block, commonStyle) {
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        const response = await fetch('/api/templates/block-capacity', {
+        const response = await apiFetch('/api/templates/block-capacity', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: request, signal: controller.signal,
         })
         const data = await response.json()

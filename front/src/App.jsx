@@ -1,3 +1,4 @@
+import { apiFetch } from './apiFetch.js'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import SourceAttachments from './SourceAttachments.jsx'
 import SourceDetail from './SourceDetail.jsx'
@@ -287,7 +288,7 @@ function SourceForm({ edit, onList, onSaved, notify }) {
     setSubmitting(true)
     setFieldErrors({})
     try {
-      const response = await fetch(edit ? `/api/sources/${edit.sourceId}` : '/api/sources', {
+      const response = await apiFetch(edit ? `/api/sources/${edit.sourceId}` : '/api/sources', {
         method: edit ? 'PUT' : 'POST',
         headers: files.length ? undefined : { 'Content-Type': 'application/json' },
         body,
@@ -438,7 +439,7 @@ function SourceEditor({ sourceId, onList, onSaved, notify }) {
 
   useEffect(() => {
     const controller = new AbortController()
-    fetch(`/api/sources/${sourceId}`, { signal: controller.signal, cache: 'no-store' })
+    apiFetch(`/api/sources/${sourceId}`, { signal: controller.signal, cache: 'no-store' })
       .then(async response => {
         if (controller.signal.aborted) return
         if (response.status === 404) {
@@ -582,7 +583,7 @@ export default function App() {
     setDeletingTemplate(true)
     setTemplateDeleteError('')
     try {
-      const response = await fetch(`/api/templates/${templateToDelete.id}`, { method: 'DELETE' })
+      const response = await apiFetch(`/api/templates/${templateToDelete.id}`, { method: 'DELETE' })
       const body = await response.json()
       if (response.status !== 200 || body?.error !== null || body.response !== null) {
         setTemplateDeleteError(body?.error_message || fallbackMessage)

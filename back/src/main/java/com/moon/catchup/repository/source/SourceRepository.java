@@ -5,15 +5,16 @@ import java.util.Optional;
 import com.moon.catchup.domain.source.SourceDetailsVo;
 import com.moon.catchup.domain.source.SourceEntity;
 import com.moon.catchup.domain.source.SourceType;
+import com.moon.catchup.repository.OwnedRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.NativeQuery;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 /** 소스의 저장, 조회, 행 잠금과 목록 표시 정보 조회를 담당한다. */
-public interface SourceRepository extends JpaRepository<SourceEntity, Long> {
+public interface SourceRepository extends OwnedRepository<SourceEntity> {
     /**
      * 지정한 소스 유형으로 필터링한 후 페이지의 정렬과 범위를 적용한다.
      *
@@ -21,6 +22,7 @@ public interface SourceRepository extends JpaRepository<SourceEntity, Long> {
      * @param pageable 적용할 페이지와 정렬 조건
      * @return 해당 유형의 페이지와 전체 건수
      */
+    @Query("SELECT item FROM SourceEntity item WHERE item.type = :sourceType AND " + OWNER_CONDITION)
     public Page<SourceEntity> findByType(SourceType sourceType, Pageable pageable);
 
     /**
@@ -29,6 +31,7 @@ public interface SourceRepository extends JpaRepository<SourceEntity, Long> {
      * @param sourceType 집계할 소스 유형
      * @return 해당 유형의 소스 건수
      */
+    @Query("SELECT count(item) FROM SourceEntity item WHERE item.type = :sourceType AND " + OWNER_CONDITION)
     public long countByType(SourceType sourceType);
 
     /**
@@ -61,7 +64,8 @@ public interface SourceRepository extends JpaRepository<SourceEntity, Long> {
      * @param id 소스 식별자
      * @return 조회한 소스 엔티티 또는 일치하는 행이 없으면 빈 값
      */
-    @NativeQuery("SELECT * FROM sources WHERE source_id = :id FOR UPDATE")
+    @NativeQuery("SELECT * FROM sources WHERE source_id = :id "
+            + "AND owner_id IS NOT DISTINCT FROM " + CURRENT_OWNER + " FOR UPDATE")
     public Optional<SourceEntity> findForUpdate(@Param("id") long id);
 
     /**
@@ -89,7 +93,8 @@ public interface SourceRepository extends JpaRepository<SourceEntity, Long> {
      * @param id 현재 트랜잭션이 잠근 소스 식별자
      */
     @Modifying
-    @NativeQuery("UPDATE sources SET updated_at = clock_timestamp() WHERE source_id = :id")
+    @NativeQuery("UPDATE sources SET updated_at = clock_timestamp() WHERE source_id = :id "
+            + "AND owner_id IS NOT DISTINCT FROM " + CURRENT_OWNER)
     public void updateTimestamp(@Param("id") long id);
 
     /**
@@ -98,6 +103,7 @@ public interface SourceRepository extends JpaRepository<SourceEntity, Long> {
      * @param id 소스 식별자
      */
     @Modifying
-    @NativeQuery("DELETE FROM sources WHERE source_id = :id")
+    @NativeQuery("DELETE FROM sources WHERE source_id = :id "
+            + "AND owner_id IS NOT DISTINCT FROM " + CURRENT_OWNER)
     public void delete(@Param("id") long id);
 }

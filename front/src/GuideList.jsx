@@ -1,3 +1,4 @@
+import { apiFetch } from './apiFetch.js'
 import { useEffect, useRef, useState } from 'react'
 import ListPagination from './ListPagination.jsx'
 import { PageState } from './UiFeedback.jsx'
@@ -9,7 +10,7 @@ const GUIDE_PAGE_SIZE = 20
 
 async function fetchGuidePage(pageNumber, signal) {
   const query = new URLSearchParams({ page_number: pageNumber, page_size: GUIDE_PAGE_SIZE })
-  const response = await fetch(`/api/documents?${query}`, { signal, cache: 'no-store' })
+  const response = await apiFetch(`/api/documents?${query}`, { signal, cache: 'no-store' })
   if (!response.ok) throw new Error('Guide list request failed')
 
   const payload = await response.json()

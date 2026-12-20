@@ -1,3 +1,4 @@
+import { loginFixture, testApi } from './account.cjs'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
@@ -6,7 +7,7 @@ import { deleteGuide } from '../src/careerRequests.js'
 test('deletes the specified guide and requires the empty success envelope', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ error: null, response: null }))
   await deleteGuide(12)
-  assert.deepEqual(fetch.mock.calls[0].arguments, ['/api/documents/12', { method: 'DELETE' }])
+  assert.deepEqual(fetch.mock.calls[0].arguments, ['/api/documents/12', { method: 'DELETE', headers: { 'X-Catchup-Request': '1' } }])
   fetch.mock.mockImplementation(async () => Response.json({ error: null, response: {} }))
   await assert.rejects(deleteGuide(12), /삭제하지 못했어요/)
   fetch.mock.mockImplementation(async () => Response.json({ error: 'GUID_NOT_FOUND', error_message: '대상 없음' },
@@ -23,9 +24,10 @@ test('cancels list deletion and retries editor deletion without losing input', {
   const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
   try {
     const page = await browser.newPage({ baseURL: browserUrl })
+    await loginFixture(page)
     page.setDefaultTimeout(10000)
     const create = async (path, data) => {
-      const response = await page.request.post(path, { data })
+      const response = await testApi(page).post(path, { data })
       assert.equal(response.status(), 201, await response.text())
       return (await response.json()).response
     }
@@ -73,7 +75,7 @@ test('cancels list deletion and retries editor deletion without losing input', {
     assert.equal((await page.request.get(keptPath)).status(), 200)
 
     await button(keptTitle + ' 삭제').click()
-    assert.equal((await page.request.delete(keptPath)).status(), 200)
+    assert.equal((await testApi(page).delete(keptPath)).status(), 200)
     const missing = page.waitForResponse(response => new URL(response.url()).pathname === keptPath
       && response.request().method() === 'DELETE')
     await dialog.getByRole('button', { name: '삭제', exact: true }).click()

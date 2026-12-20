@@ -1,3 +1,4 @@
+import { loginFixture, testApi } from './account.cjs'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
@@ -13,11 +14,12 @@ test('confirms template deletion from list and detail and keeps the correct list
   const browser = await chromium.launch({ executablePath: chromiumPath })
   try {
     const page = await browser.newPage()
+    await loginFixture(page)
     page.setDefaultTimeout(10000)
     const templatesUrl = new URL('/api/templates', browserUrl)
     const detailsUrl = templateId => new URL(`/api/templates/${templateId}`, browserUrl).href
     const createTemplate = async title => {
-      const response = await page.request.post(templatesUrl.href, { data: {
+      const response = await testApi(page).post(templatesUrl.href, { data: {
         document_type: 'COVER_LETTER',
         title,
         structure: { pages: [{ heading_id: 1, paragraph_ids: [1] }] },

@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 설치 사용자가 요청한 생성 작업의 상태와 결과를 반환한다. */
+/** 로그인 사용자가 요청한 생성 작업의 상태와 결과를 반환한다. */
 @RestController
 @RequiredArgsConstructor
 public class GenerationJobStatusController implements GenerationJobStatusDocs {

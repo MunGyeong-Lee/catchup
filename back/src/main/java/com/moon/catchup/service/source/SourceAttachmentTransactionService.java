@@ -92,7 +92,7 @@ public class SourceAttachmentTransactionService {
     private long storeFiles(UUID requestId, Long target, SourceDetailsVo details, List<UUID> attachmentIdList,
                             List<SourceAttachmentValidator.File> files) {
         UploadAttemptVo attempt = this.sourceAttachmentRepository.lockAttempt(requestId, false)
-                .orElseThrow(() -> new IllegalStateException("Upload attempt was cleared"));
+                .orElseThrow(() -> new ApiException(ErrorCode.ATTACHMENT_NOT_FOUND));
         requireTarget(attempt, target);
         if (attempt.isCompleted()) return requireCompletedItem(attempt);
 

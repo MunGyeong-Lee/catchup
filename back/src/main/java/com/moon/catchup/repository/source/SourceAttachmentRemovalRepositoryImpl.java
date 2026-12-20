@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.moon.catchup.common.security.CurrentUser;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.Session;
@@ -29,9 +30,11 @@ public class SourceAttachmentRemovalRepositoryImpl implements SourceAttachmentRe
     public Optional<String> remove(long sourceId, UUID attachmentId) {
         return this.entityManager.unwrap(Session.class).createNativeQuery("""
                 DELETE FROM attachments WHERE source_id = :sourceId AND attachment_id = :attachmentId
+                AND source_id IN (SELECT source_id FROM sources WHERE owner_id IS NOT DISTINCT FROM :ownerId)
                 RETURNING object_key
                 """, String.class)
                 .setParameter("sourceId", sourceId)
+                .setParameter("ownerId", CurrentUser.id(), UUID.class)
                 .setParameter("attachmentId", attachmentId)
                 .getResultList().stream().findFirst();
     }
@@ -45,9 +48,12 @@ public class SourceAttachmentRemovalRepositoryImpl implements SourceAttachmentRe
     @Override
     public List<String> removeAll(long sourceId) {
         return this.entityManager.unwrap(Session.class).createNativeQuery("""
-                DELETE FROM attachments WHERE source_id = :sourceId RETURNING object_key
+                DELETE FROM attachments WHERE source_id = :sourceId
+                AND source_id IN (SELECT source_id FROM sources WHERE owner_id IS NOT DISTINCT FROM :ownerId)
+                RETURNING object_key
                 """, String.class)
                 .setParameter("sourceId", sourceId)
+                .setParameter("ownerId", CurrentUser.id(), UUID.class)
                 .getResultList();
     }
 }

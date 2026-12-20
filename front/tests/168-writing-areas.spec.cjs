@@ -1,3 +1,4 @@
+const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { join } = require('node:path')
@@ -13,13 +14,14 @@ test('edits portfolio writing areas, checks live character limits and keeps the 
   const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
   const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
   const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1440, height: 1050 } })
+  await loginFixture(page)
   page.setDefaultTimeout(8000)
   const ids = []
   const failures = []
   page.on('pageerror', error => failures.push(error.message))
   t.after(async () => {
     try {
-      for (const id of ids) await page.request.delete('/api/templates/' + id)
+      for (const id of ids) await testApi(page).delete('/api/templates/' + id)
     } finally {
       await browser.close()
     }
@@ -33,7 +35,7 @@ test('edits portfolio writing areas, checks live character limits and keeps the 
   const block = page.locator('.freeform-block').first()
   const templatePath = '/api/templates'
   async function request(method, path, data) {
-    const response = await page.request.fetch(path, { method, data })
+    const response = await testApi(page).fetch(path, { method, data })
     assert.ok(response.ok(), await response.text())
     return (await response.json()).response
   }
@@ -141,7 +143,7 @@ test('edits portfolio writing areas, checks live character limits and keeps the 
       cautions: '주의사항 내용', example: '예시 내용' })
     assert.deepEqual((await request('GET', path)).structure, initial.structure)
   } finally {
-    await page.request.delete(guidePath)
+    await testApi(page).delete(guidePath)
   }
   assert.deepEqual(failures, [])
 })
