@@ -19,6 +19,7 @@ import org.apache.poi.xwpf.usermodel.XWPFTable;
 import org.apache.poi.xwpf.usermodel.XWPFTableCell;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.openxmlformats.schemas.drawingml.x2006.wordprocessingDrawing.CTAnchor;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTFramePr;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTPageMar;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTSectPr;
@@ -42,6 +43,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
 
 /** 실제 DOCX의 네이티브 요소, 페이지 구역과 편집 후 재저장을 검증한다. */
 public class DocxDocumentExportRendererTest {
@@ -206,6 +208,39 @@ public class DocxDocumentExportRendererTest {
             assertThat(run.getColor()).isEqualTo("123456");
             run.setText(EDITED_BODY, 0);
             assertThat(text.getText()).isEqualTo(EDITED_BODY);
+        }
+    }
+
+    /**
+     * 같은 위치에서 사진의 앞뒤로 장식이 겹치면 사진을 본문 프레임으로 올리지 않고
+     * 세 개의 그림으로 나누어 배치한다. 입력 순서와 무관하게 배경 순서와 대체 설명을 유지한다.
+     * @throws IOException 원본 그림이나 출력 문서를 읽지 못한 경우
+     */
+    @Test
+    public void ordersFreeformPhotosBetweenBackgroundsWithoutFlatteningThem() throws IOException {
+        byte[] png = Files.readAllBytes(FIXTURE_DIRECTORY.resolve("workflow.png"));
+        Map<String, Object> photo = Map.of("x", 2, "y", 4, "width", 48, "height", 24, "zIndex", 1,
+                "style", Map.of("background", Map.of("color", "#101010")));
+        Map<String, Object> label = Map.of("x", 33, "y", 10, "width", 120, "height", 40, "zIndex", 2,
+                "style", Map.of("background", Map.of("color", "#eaf3ff")));
+        PageVo page = PageVo.of(TemplatePageOrientation.PORTRAIT, List.of(
+                TextVo.of("겹치는 제목", null, 2), ImageVo.of(png, "작업 흐름", 240, 120, null, 1)),
+                1, 16, Map.of("blocks", Map.of("1", photo, "2", label)));
+        Path path = this.render(DocumentExportInputVo.of("겹치는 사진", List.of(page)), "layered.docx");
+        try (XWPFDocument document = new XWPFDocument(Files.newInputStream(path))) {
+            assertThat(document.getAllPictures()).hasSize(3);
+            assertThat(document.getAllPictures().get(1).getData()).isEqualTo(png);
+            List<CTAnchor> anchorList = document.getParagraphs().getFirst().getRuns().stream()
+                    .map(run -> run.getCTR().getDrawingArray(0).getAnchorArray(0)).toList();
+            assertThat(anchorList).hasSize(3).allMatch(CTAnchor::getBehindDoc);
+            CTAnchor picture = anchorList.get(1);
+            assertThat(picture.getDocPr().getDescr()).isEqualTo("작업 흐름");
+            assertThat(picture.getRelativeHeight()).isGreaterThan(anchorList.getFirst().getRelativeHeight())
+                    .isLessThan(anchorList.getLast().getRelativeHeight());
+            assertThat(picture.getPositionH().getPosOffset()).isCloseTo(17 * 36000, within(1));
+            assertThat(picture.getPositionV().getPosOffset()).isCloseTo(19 * 36000, within(1));
+            assertThat(anchorList.getLast().getPositionH().getPosOffset()).isCloseTo(48 * 36000, within(1));
+            assertThat(document.getParagraphs().getLast().getText()).isEqualTo("겹치는 제목");
         }
     }
 

@@ -60,13 +60,16 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
 
     private static final int PAGE_MARGIN_MM = DocumentRenderingSettings.PAGE_MARGIN_MILLIMETERS;
     private static final int TWIPS_PER_POINT = 20;
+    // Word가 기본으로 사용하는 상대 높이부터 시작한다. 일부 뷰어는 낮은 값의 표시 순서를 무시한다.
+    private static final int FIRST_DRAWING_HEIGHT = 251_658_240;
     private static final int CELL_PADDING = 3 * TWIPS_PER_POINT;
 
     /**
      * 편집 가능한 문단과 표, 내장 PNG를 페이지 배치와 함께 DOCX에 기록한다.
      *
-     * <p>페이지마다 새 A4 구역을 만들고 배치가 있는 문단과 그림은 Word 프레임,
-     * 표는 부동 표로 출력한다. 여백과 빈칸을 포함하는 PDF와 같은 좌표를 사용한다.
+     * <p>페이지마다 새 A4 구역을 만들고 배치가 있는 문단과 그리드 그림은 Word 프레임,
+     * 표는 부동 표로 출력한다. 자유 배치 사진은 블록 장식과 같은 문단에 표시 순서대로 고정한다.
+     * 여백과 빈칸을 포함하는 PDF와 같은 좌표를 사용한다.
      * 배치가 없는 자기소개서 문단은 기존처럼 읽기 순서로 흐르게 둔다.
      *
      * @param input 변환 서비스가 검증한 입력. 이미지 원본은 PNG
@@ -91,15 +94,25 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
                 PageVo page = pageList.get(pageIndex);
                 TemplatePageOrientation orientation = page.getOrientation() == null
                         ? TemplatePageOrientation.PORTRAIT : page.getOrientation();
-                DocumentDecoration decoration = DocumentDecoration.page(page, true);
+                List<ElementVo> elementList = DocumentBlockBoundsVo.drawingOrder(page);
+                boolean separateLayers = !page.getDesign().isEmpty()
+                        && elementList.stream().anyMatch(element -> element instanceof ImageVo);
+                DocumentDecoration decoration = DocumentDecoration.page(page, !separateLayers);
+                XWPFParagraph canvas = separateLayers || decoration != null ? document.createParagraph() : null;
                 if (decoration != null) {
-                    writeBackground(document.createParagraph(), decoration, orientation);
-                } else if (page.getElements().isEmpty()) {
+                    writeBackground(canvas, decoration, orientation.getWidth() * 36000, orientation.getHeight() * 36000);
+                } else if (elementList.isEmpty()) {
                     document.createParagraph();
                 }
-                for (ElementVo element : DocumentBlockBoundsVo.drawingOrder(page)) {
+                for (ElementVo element : elementList) {
                     DocumentBlockBoundsVo frame = DocumentBlockBoundsVo.of(page, element);
                     DocumentBlockBoundsVo bounds = frame == null ? null : frame.contentBounds(page, element);
+                    if (separateLayers && frame != null) {
+                        DocumentDecoration layer = DocumentDecoration.block(DocumentBlockBoundsVo.style(page, element), frame);
+                        if (layer != null) {
+                            writeBackground(canvas, layer, Units.toEMU(layer.getWidth()), Units.toEMU(layer.getHeight()));
+                        }
+                    }
                     DocumentTextStyleVo style = DocumentTextStyleVo.of(page, element);
                     switch (element) {
                         case TextVo text -> {
@@ -115,7 +128,10 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
                             writeText(paragraph, text.getText(), style);
                         }
                         case TableVo table -> writeTable(document, table, orientation, bounds, style);
-                        case ImageVo image -> writeImage(document.createParagraph(), image, orientation, bounds);
+                        case ImageVo image -> {
+                            boolean layered = separateLayers && bounds != null;
+                            writeImage(layered ? canvas : document.createParagraph(), image, orientation, bounds, layered);
+                        }
                     }
                 }
 
@@ -171,34 +187,47 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
      * 본문·표를 편집 가능한 상태로 유지하고 페이지 장식은 본문 뒤에 고정한다.
      * @param paragraph 장식을 연결할 문단
      * @param decoration 블록 표시 순서를 적용한 배경
-     * @param orientation 페이지 방향
+     * @param width 장식 너비(EMU)
+     * @param height 장식 높이(EMU)
      * @throws IOException PNG 기록 실패 시
      * @throws InvalidFormatException PNG를 Word에 삽입할 수 없는 경우
      */
     private static void writeBackground(XWPFParagraph paragraph, DocumentDecoration decoration,
-                                        TemplatePageOrientation orientation) throws IOException, InvalidFormatException {
+                                        int width, int height) throws IOException, InvalidFormatException {
         ByteArrayOutputStream png = new ByteArrayOutputStream();
         ImageIO.write(decoration.getImage(), "png", png);
         XWPFRun run = paragraph.createRun();
         try (ByteArrayInputStream source = new ByteArrayInputStream(png.toByteArray())) {
-            run.addPicture(source, PictureType.PNG, "background.png",
-                    orientation.getWidth() * 36000, orientation.getHeight() * 36000);
+            run.addPicture(source, PictureType.PNG, "background.png", width, height);
         }
-        CTDrawing drawing = run.getCTR().getDrawingArray(0);
+        anchorDrawing(paragraph, decoration.getLeft(), decoration.getTop());
+    }
+
+    /**
+     * 방금 추가한 그림을 본문 뒤의 동일한 문단에 연결한다.
+     * <p>사진을 문단 프레임에 두면 위쪽 블록의 배경보다 항상 앞에 보인다.
+     * 사진과 장식을 그리기 순서대로 별도 앵커에 배치하여 사진 원본과 대체 설명을 함께 유지한다.
+     * @param paragraph 페이지 장식과 사진을 연결하는 전용 문단
+     * @param left 페이지 왼쪽 기준 위치(포인트)
+     * @param top 페이지 위쪽 기준 위치(포인트)
+     */
+    private static void anchorDrawing(XWPFParagraph paragraph, float left, float top) {
+        List<XWPFRun> runList = paragraph.getRuns();
+        CTDrawing drawing = runList.getLast().getCTR().getDrawingArray(0);
         CTInline inline = drawing.getInlineArray(0);
         CTAnchor anchor = drawing.addNewAnchor();
         anchor.setSimplePos2(false);
         anchor.addNewSimplePos().setX(0);
         anchor.getSimplePos().setY(0);
         anchor.addNewPositionH().setRelativeFrom(STRelFromH.PAGE);
-        anchor.getPositionH().setPosOffset(0);
+        anchor.getPositionH().setPosOffset(Units.toEMU(left));
         anchor.addNewPositionV().setRelativeFrom(STRelFromV.PAGE);
-        anchor.getPositionV().setPosOffset(0);
+        anchor.getPositionV().setPosOffset(Units.toEMU(top));
         anchor.setExtent(inline.getExtent());
         anchor.addNewWrapNone();
         anchor.setDocPr(inline.getDocPr());
         anchor.setGraphic(inline.getGraphic());
-        anchor.setRelativeHeight(0);
+        anchor.setRelativeHeight(FIRST_DRAWING_HEIGHT + runList.size() - 1);
         anchor.setBehindDoc(true);
         anchor.setLocked(true);
         anchor.setLayoutInCell(false);
@@ -345,23 +374,29 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
      * @param image 이미지 원본과 크기
      * @param orientation 배치가 없는 이미지의 최대 크기를 계산할 용지 방향
      * @param bounds 페이지 기준 블록 범위 또는 흐름 배치 시 null
+     * @param layered 자유 배치의 배경과 같은 표시 순서를 적용할지 여부
      * @throws IOException 이미지 입력을 읽지 못한 경우
      * @throws InvalidFormatException 그림을 문서에 포함할 수 없는 경우
      */
     private static void writeImage(XWPFParagraph paragraph, ImageVo image, TemplatePageOrientation orientation,
-                                   DocumentBlockBoundsVo bounds)
+                                   DocumentBlockBoundsVo bounds, boolean layered)
             throws IOException, InvalidFormatException {
         double width = (double) image.getWidth() * Units.EMU_PER_PIXEL;
         double height = (double) image.getHeight() * Units.EMU_PER_PIXEL;
         double maxWidth = (orientation.getWidth() - 2 * PAGE_MARGIN_MM) * 36000.0;
         double maxHeight = (orientation.getHeight() - 2 * PAGE_MARGIN_MM) * 36000.0;
         double scale = Math.min(1, Math.min(maxWidth / width, maxHeight / height));
+        float left = 0;
+        float top = 0;
         if (bounds != null) {
             float pointScale = Math.min(bounds.getWidth() / image.getWidth(), bounds.getHeight() / image.getHeight());
             float targetWidth = image.getWidth() * pointScale;
             float targetHeight = image.getHeight() * pointScale;
-            positionParagraph(paragraph, bounds.getLeft() + (bounds.getWidth() - targetWidth) / 2,
-                    bounds.getTop() + (bounds.getHeight() - targetHeight) / 2, targetWidth, targetHeight);
+            left = bounds.getLeft() + (bounds.getWidth() - targetWidth) / 2;
+            top = bounds.getTop() + (bounds.getHeight() - targetHeight) / 2;
+            if (!layered) {
+                positionParagraph(paragraph, left, top, targetWidth, targetHeight);
+            }
             scale = pointScale * Units.EMU_PER_POINT / Units.EMU_PER_PIXEL;
         }
         XWPFRun run = paragraph.createRun();
@@ -371,6 +406,9 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
         }
         if (image.getAlt() != null) {
             run.getCTR().getDrawingArray(0).getInlineArray(0).getDocPr().setDescr(image.getAlt());
+        }
+        if (layered) {
+            anchorDrawing(paragraph, left, top);
         }
     }
 }
