@@ -42,6 +42,7 @@ public class GenerationJobExecutor {
     private final GenerationJobStorageService generationJobStorageService;
     private final AiParagraphGenerationProvider aiParagraphGenerationProvider;
     private final ApplicationEventPublisher applicationEventPublisher;
+    private final PortfolioGenerator portfolioGenerator;
 
     /**
      * 접수 커밋 또는 복구 스캔 때 대기 작업 선점·생성 루프를 제출한다.
@@ -118,7 +119,12 @@ public class GenerationJobExecutor {
     private void executeJob(GenerationJobEntity job) {
         List<AiGeneratedParagraphVo> paragraphList;
         try {
-            paragraphList = this.generateParagraphs(job);
+            GenerationInputVo input = job.getInput();
+            if (input.getPortfolio() != null) {
+                this.portfolioGenerator.generate(job, input);
+                return;
+            }
+            paragraphList = this.generateParagraphs(job, input);
         } catch (ApiException e) {
             GenerationJobFailureReason reason = switch (e.getCode()) {
                 case AI_CONNECTION_UNAVAILABLE, AI_CONNECTION_NOT_REGISTERED, AI_GENERATION_PLAN_ACCESS_REQUIRED ->
@@ -165,11 +171,11 @@ public class GenerationJobExecutor {
      * 접수 시 저장된 입력과 연결을 사용해 자기소개서는 문항별로, 그리드는 블록별로 생성한다.
      *
      * @param job 선점을 커밋한 실행 작업
+     * @param input 저장된 입력 스냅샷
      * @return 제공자가 반환한 대상별 초안
      * @throws ApiException 고정 연결의 자격 또는 제공자 호출에 문제가 생긴 경우
      */
-    private List<AiGeneratedParagraphVo> generateParagraphs(GenerationJobEntity job) {
-        GenerationInputVo input = job.getInput();
+    private List<AiGeneratedParagraphVo> generateParagraphs(GenerationJobEntity job, GenerationInputVo input) {
         if (input.getGuidType() == GuidType.COVER_LETTER) {
             return new CoverLetterGenerator(this.aiParagraphGenerationProvider).generate(job, input);
         }

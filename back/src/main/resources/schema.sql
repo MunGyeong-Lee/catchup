@@ -55,6 +55,19 @@ CREATE TABLE IF NOT EXISTS guids (
     updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- 원본을 교체할 때 새 UUID를 발급해 생성 접수 시점의 첨부 목록과 비교한다.
+CREATE TABLE IF NOT EXISTS portfolio_references (
+    reference_id uuid PRIMARY KEY,
+    guid_id bigint NOT NULL REFERENCES guids(guid_id) ON DELETE CASCADE,
+    file_name text NOT NULL,
+    content_type text NOT NULL CHECK (content_type IN ('application/pdf','image/jpeg','image/png','image/webp')),
+    byte_size integer NOT NULL CHECK (byte_size BETWEEN 1 AND 20971520),
+    original bytea NOT NULL CHECK (octet_length(original) = byte_size),
+    analysis_images text[] NOT NULL CHECK (cardinality(analysis_images) BETWEEN 1 AND 10),
+    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS portfolio_references_guid_idx ON portfolio_references(guid_id, created_at, reference_id);
+
 -- 기존 가이드의 JSONB와 공통 정보를 보존하면서 사용하지 않는 구조 버전 컬럼을 제거한다.
 ALTER TABLE guids DROP COLUMN IF EXISTS structure_version;
 

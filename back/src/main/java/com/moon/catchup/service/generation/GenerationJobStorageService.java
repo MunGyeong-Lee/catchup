@@ -14,6 +14,7 @@ import com.moon.catchup.domain.generation.GenerationJobStatus;
 import com.moon.catchup.domain.generation.GenerationTargetInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetVo;
 import com.moon.catchup.domain.guid.GuidBodyVo;
+import com.moon.catchup.domain.guid.GuidDesignVo;
 import com.moon.catchup.repository.generation.GenerationJobRepository;
 import com.moon.catchup.service.guid.GuidService;
 import lombok.RequiredArgsConstructor;
@@ -102,6 +103,34 @@ public class GenerationJobStorageService {
                 job.getRequestedDocumentUpdatedAt(), bodyList);
         job.markSucceeded(applied ? GenerationJobApplicationStatus.APPLIED
                 : GenerationJobApplicationStatus.EDIT_CONFLICT, draftList);
+    }
+
+    /**
+     * 모든 블록의 생성이 끝난 포트폴리오만 본문·디자인·작업 상태를 한 번에 저장한다.
+     * @param jobId 실행 작업
+     * @param design 검증을 거친 페이지 변경 사항
+     * @param bodyList 입력 순서로 정렬한 블록별 본문
+     * @throws IllegalArgumentException 결과와 접수 대상이 일치하지 않는 경우
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void applyPortfolio(UUID jobId, GuidDesignVo design, List<GuidBodyVo> bodyList) {
+        GenerationJobEntity job = this.generationJobRepository.findById(jobId).orElse(null);
+        if (job == null || job.getStatus() != GenerationJobStatus.RUNNING) return;
+        GenerationInputVo input = job.getInput();
+        if (input.getPortfolio() == null || input.getTargetList().size() != bodyList.size()) {
+            throw new IllegalArgumentException("Unexpected portfolio draft size");
+        }
+        for (int index = 0; index < bodyList.size(); index++) {
+            GenerationTargetVo position = input.getTargetList().get(index).getCurrent().getPosition();
+            GuidBodyVo body = bodyList.get(index);
+            if (body.getPageNumber() != position.getPageNumber() || body.getTargetId() != position.getBlockId()) {
+                throw new IllegalArgumentException("Unexpected portfolio target");
+            }
+        }
+        boolean applied = this.guidService.updateGeneratedPortfolio(job.getDocumentId(),
+                job.getRequestedDocumentUpdatedAt(), input.getPortfolio().getReferenceIdList(), design, bodyList);
+        job.markSucceeded(applied ? GenerationJobApplicationStatus.APPLIED
+                : GenerationJobApplicationStatus.EDIT_CONFLICT, bodyList.stream().map(GuidBodyVo::getText).toList());
     }
 
     /**

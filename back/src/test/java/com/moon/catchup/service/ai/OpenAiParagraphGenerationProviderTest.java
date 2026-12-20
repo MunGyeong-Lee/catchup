@@ -152,6 +152,31 @@ public class OpenAiParagraphGenerationProviderTest {
         assertFalse(body.contains("rotated-refresh-token"));
     }
 
+    /**
+     * 공통 설계에는 축소 이미지를 포함하고 블록별 요청에는 원본 재전송을 거부한다.
+     * @throws Exception 대역 서버 또는 연결 준비 실패
+     */
+    @Test
+    public void includesVisualReferencesOnlyInPortfolioPlan() throws Exception {
+        AiInstallationConnectionVo account = this.connectReady();
+        String image = "data:image/jpeg;base64,dGVzdA==";
+        String answer = "{\"designAnalysis\":\"흰 배경\"}";
+        JsonMapper mapper = JsonMapper.shared();
+        this.responseBody = event(COMPLETED.replace(mapper.writeValueAsString(PARAGRAPH),
+                mapper.writeValueAsString(answer)));
+        assertEquals(answer, this.provider.generatePortfolio(account.getLocalUserId(), account.getConnectionId(),
+                "문서 공통 서식", List.of(image), true));
+        JsonNode input = mapper.readTree(this.requestBody.get()).at("/input/0/content");
+        assertEquals("input_text", input.get(0).path("type").asString());
+        assertEquals("input_image", input.get(1).path("type").asString());
+        assertEquals(image, input.get(1).path("image_url").asString());
+        assertThrows(ApiException.class, () -> this.provider.generatePortfolio(account.getLocalUserId(),
+                account.getConnectionId(), "블록", List.of(image), false));
+        this.provider.generatePortfolio(account.getLocalUserId(), account.getConnectionId(), "블록", List.of(), false);
+        assertFalse(this.requestBody.get().contains(image));
+        assertEquals(2, this.generationRequests.get());
+    }
+
     @Test
     public void sendsOneStructuredQuestionWithSeparateInstructionsAndReturnsTheCompletedJson() throws Exception {
         AiInstallationConnectionVo account = this.connectReady();

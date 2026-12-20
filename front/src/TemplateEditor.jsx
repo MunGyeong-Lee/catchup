@@ -486,7 +486,7 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
                         {!page.blocks.length && <button type="button" onClick={() => replacePage({
                           id: page.id, orientation: page.orientation, blocks: [],
                         })}>격자 편집</button>}
-                        <FreeformEditor page={page} createId={createId} updatePage={replacePage}
+                        <FreeformEditor page={page} portfolio={documentType === 'PORTFOLIO'} createId={createId} updatePage={replacePage}
                           clipboard={clipboard} onCopy={setClipboard} applyToAll={applyToAll} />
                       </>
                     ) : (

@@ -18,6 +18,7 @@ import com.moon.catchup.controller.template.dto.ParagraphTemplateStructureUpdate
 import com.moon.catchup.controller.template.dto.ParagraphTemplateUpdateRequest;
 import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
 import com.moon.catchup.controller.template.dto.TemplateUpdateRequest;
+import com.moon.catchup.domain.export.BlockCapacityVo;
 import com.moon.catchup.domain.template.GridTemplateBlockPlacementUpdateVo;
 import com.moon.catchup.domain.template.GridTemplateBlockPlacementVo;
 import com.moon.catchup.domain.template.GridTemplateBlockUpdateVo;
@@ -39,6 +40,7 @@ import com.moon.catchup.domain.template.TemplateSummaryVo;
 import com.moon.catchup.domain.template.TemplateUpdateVo;
 import com.moon.catchup.domain.template.TemplateVo;
 import com.moon.catchup.repository.template.TemplateRepository;
+import com.moon.catchup.service.export.BlockCapacityService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
@@ -55,6 +57,12 @@ public class TemplateServiceImpl implements TemplateService {
     private static final int GRID_COLUMN_COUNT = 12;
 
     private final TemplateRepository templateRepository;
+
+    /** {@inheritDoc} */
+    @Override
+    public BlockCapacityVo getBlockCapacity(Map<String, Object> block, Map<String, Object> commonStyle) {
+        return BlockCapacityService.measure(block, commonStyle);
+    }
 
     /**
      * {@inheritDoc}

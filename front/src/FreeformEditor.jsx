@@ -1,6 +1,8 @@
 import { lazy, Suspense, useRef, useState } from 'react'
 import { ImageContent, ImageEditor } from './ImageEditor.jsx'
 import { RichContent } from './RichContent.jsx'
+import WritingSettings from './WritingSettings.jsx'
+import { reconcileAreas } from './writingAreas.js'
 import { plainText } from './richText.js'
 import { FreeformPage } from './FreeformPage.jsx'
 import { Background, BlockStyleSettings, CommonStyleSettings, Insets, NumberField } from './FreeformSettings.jsx'
@@ -71,20 +73,22 @@ function point(event, layout) {
 }
 
 export default function FreeformEditor({ page, updatePage, applyToAll, createId, clipboard = [], onCopy,
-  fixedBlocks = false, onSelect, getBody, getImage, renderTable }) {
+  fixedBlocks = false, portfolio = false, selectedBlockId, onSelect, getBody, getImage, renderTable }) {
   const surface = useRef(null)
   const drag = useRef(null)
   const [draft, setDraft] = useState(null)
   const [editing, setEditing] = useState(null)
   const [selection, setSelection] = useState([])
   const [grid, setGrid] = useState(false)
-  const ids = selection.filter(id => page.design.blocks[id])
+  const selected = selectedBlockId === undefined || selectedBlockId === selection[0] ? selection : [selectedBlockId]
+  const ids = selected.filter(id => page.design.blocks[id])
   const active = page.blocks.find(block => block.id === ids[0])
   const current = draft?.page ?? page
   const design = active && page.design.blocks[active.id]
   const bounds = active && selectedBounds(current, ids)
   const layout = getPageLayout(page)
   const multiple = ids.length > 1
+  const onlyText = ids.every(id => page.blocks.find(item => item.id === id)?.type === 'TEXT')
   const patch = changes => updatePage(updateBlocks(page, ids, changes))
   const copy = () => copyBlocks(page, ids)
 
@@ -93,15 +97,25 @@ export default function FreeformEditor({ page, updatePage, applyToAll, createId,
     onSelect?.(next[0] ?? null)
   }
 
+  function visibleContent(id) {
+    const content = page.design.blocks[id].content ?? []
+    const text = getBody?.(id)
+    if (text == null || plainText(content) === text || content.some(item => item.type === 'AREA')) return content
+    return [{ id: content[0]?.id ?? 'body', type: 'TEXT', text }]
+  }
+
+  function measuredBlock() {
+    const content = editing?.draft ?? visibleContent(active.id)
+    return { ...design, ...reconcileAreas(design, content) }
+  }
+
   function beginEditing(block, event) {
     if (!block || block.type === 'TABLE' || editing || surface.current?.closest('fieldset:disabled')) return
-    const content = page.design.blocks[block.id].content ?? []
-    const text = getBody?.(block.id)
     select([block.id])
     setEditing({
       id: block.id,
       point: event && { x: event.clientX, y: event.clientY },
-      content: text == null || plainText(content) === text ? content : [{ id: crypto.randomUUID(), type: 'TEXT', text }],
+      content: visibleContent(block.id),
     })
   }
 
@@ -124,14 +138,14 @@ export default function FreeformEditor({ page, updatePage, applyToAll, createId,
         <Suspense fallback={<span>편집기 준비 중…</span>}>
           <RichTextEditor content={editing.content} initialPoint={editing.point} onClose={close}
             style={item.style} commonStyle={page.design.commonStyle}
-            onChange={content => updatePage(updateBlocks(page, [block.id], { content }), block.id)} />
+            allowAreas={portfolio && !fixedBlocks && item.mode === 'AI'}
+            onDraft={portfolio ? content => setEditing(previous => previous && { ...previous, draft: content }) : undefined}
+            onChange={content => updatePage(updateBlocks(page, [block.id], reconcileAreas(item, content)), block.id)} />
         </Suspense>
       )
     }
-    const text = getBody?.(block.id)
-    if (text != null && text !== plainText(item.content ?? [])) return text
-    return item.content?.length ? <RichContent content={item.content} commonStyle={page.design.commonStyle}
-      style={item.style} /> : text
+    const content = visibleContent(block.id)
+    return content.length ? <RichContent content={content} areas={item.areas} /> : null
   }
 
   function chooseBlock(id, event) {
@@ -285,6 +299,7 @@ export default function FreeformEditor({ page, updatePage, applyToAll, createId,
         <div className="freeform-layer-list">
           {page.blocks.map((block, index) => (
             <button type="button" key={block.id} aria-pressed={ids.includes(block.id)}
+              data-writing-mode={portfolio && block.type === 'TEXT' ? page.design.blocks[block.id].mode : undefined}
               onClick={event => select(chooseBlock(block.id, event))}>{index + 1}. {block.title || typeNames[block.type]}</button>
           ))}
         </div>
@@ -313,7 +328,8 @@ export default function FreeformEditor({ page, updatePage, applyToAll, createId,
                 if (hasContent(design) && !window.confirm('블록 유형을 바꾸면 현재 콘텐츠가 지워져요. 변경할까요?')) return
                 const blocks = page.blocks.map(item => item.id === active.id ? { ...item, type } : item)
                 updatePage(updateBlocks({ ...page, blocks }, ids, {
-                  content: [], photo: undefined, style: { ...design.style, padding: allSides(type === 'TEXT' ? 2 : 0) },
+                  content: [], photo: undefined, areas: undefined, designRequest: undefined, mode: 'MANUAL',
+                  style: { ...design.style, padding: allSides(type === 'TEXT' ? 2 : 0) },
                 }))
               }}>
                 {Object.entries(typeNames).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
@@ -327,11 +343,14 @@ export default function FreeformEditor({ page, updatePage, applyToAll, createId,
               }} />
             ))}
           </div>
-          <label className="field">최초 작성 방식
-            <select value={design.mode ?? 'MANUAL'} onChange={event => patch({ mode: event.target.value })}>
+          {(!portfolio || onlyText) && <label className="field">최초 작성 방식
+            <select aria-label="최초 작성 방식" value={design.mode ?? 'MANUAL'} onChange={event => patch({ mode: event.target.value })}>
               <option value="MANUAL">직접 작성</option><option value="AI">AI 자동 생성</option>
             </select>
-          </label>
+          </label>}
+          {portfolio && !multiple && active.type === 'TEXT' &&
+            <WritingSettings key={active.id} block={measuredBlock()} commonStyle={page.design.commonStyle}
+              guide={fixedBlocks} patch={patch} />}
           {!fixedBlocks && !multiple && active.type === 'TEXT' && (!design.content?.length ||
             (design.content.length === 1 && design.content[0].type === 'TEXT' && !design.content[0].runs?.length)) && (
             <label className="field">기본 본문

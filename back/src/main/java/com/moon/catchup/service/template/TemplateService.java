@@ -1,9 +1,12 @@
 package com.moon.catchup.service.template;
 
+import java.util.Map;
+
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
 import com.moon.catchup.controller.template.dto.TemplateUpdateRequest;
+import com.moon.catchup.domain.export.BlockCapacityVo;
 import com.moon.catchup.domain.template.GridTemplateStructureVo;
 import com.moon.catchup.domain.template.ParagraphTemplateStructureVo;
 import com.moon.catchup.domain.template.TemplateDocumentType;
@@ -14,6 +17,15 @@ import org.springframework.data.domain.Page;
 
 /** 문서 유형에 맞는 템플릿의 등록, 조회, 수정과 삭제를 제공한다. */
 public interface TemplateService {
+
+    /**
+     * 저장하지 않고 작성 영역별 권장량과 실제 초과 줄 수를 계산한다.
+     * @param block 현재 배치와 콘텐츠
+     * @param commonStyle 공통 서식
+     * @return 분량 측정 결과
+     * @throws ApiException 잘못된 서식이나 영역 설정
+     */
+    public BlockCapacityVo getBlockCapacity(Map<String, Object> block, Map<String, Object> commonStyle);
 
     /**
      * 템플릿 목록을 등록 시각과 식별자 내림차순으로 조회한다.

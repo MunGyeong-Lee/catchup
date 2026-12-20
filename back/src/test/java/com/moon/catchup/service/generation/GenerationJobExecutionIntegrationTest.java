@@ -1,6 +1,7 @@
 package com.moon.catchup.service.generation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -206,6 +207,159 @@ public class GenerationJobExecutionIntegrationTest {
                         .doesNotContain(SENSITIVE_MESSAGE, this.requesterId.toString(), this.connectionId.toString()));
         assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getStatus())
                 .isEqualTo(GenerationJobStatus.RUNNING);
+    }
+
+    /** 문서 한 번과 AI 대상 두 번을 호출하고 첫 결과와 수동 블록을 다음 요청의 문맥에 포함한다. */
+    @Test
+    public void appliesWholePortfolioAtomically() {
+        this.insertPortfolio("네이비 스타일");
+        GenerationInputVo input = this.generationInputService.createForAll(this.guidId);
+        assertThat(input.getTargetList()).hasSize(2);
+        assertThat(input.getContextList()).hasSize(1);
+        when(this.aiParagraphGenerationProvider.generatePortfolio(eq(this.requesterId), eq(this.connectionId),
+                anyString(), eq(List.of()), eq(true))).thenReturn(PortfolioComponentsTest.PLAN);
+        when(this.aiParagraphGenerationProvider.generatePortfolio(eq(this.requesterId), eq(this.connectionId),
+                anyString(), eq(List.of()), eq(false))).thenReturn(PortfolioComponentsTest.BODY,
+                        PortfolioComponentsTest.BODY.replace("새 본문", "처리량 증가"));
+        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId, input);
+        Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+            GenerationJobEntity job = this.generationJobRepository.findById(jobId).orElseThrow();
+            assertThat(job.getApplicationStatus()).isEqualTo(GenerationJobApplicationStatus.APPLIED);
+            assertThat(job.getDraftContentList()).containsExactly("고정 문구\n새 본문", "처리량 증가");
+        });
+        verify(this.aiParagraphGenerationProvider).generatePortfolio(any(), any(), contains("네이비 스타일"),
+                eq(List.of()), eq(true));
+        ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+        verify(this.aiParagraphGenerationProvider, times(2)).generatePortfolio(any(), any(), prompt.capture(),
+                eq(List.of()), eq(false));
+        assertThat(prompt.getAllValues().getFirst()).contains("성과", "개요", "수동 내용", "성능 최적화", "recommended",
+                "프로젝트 B 처리량", "간단한 문장", "성과를 마지막에");
+        assertThat(prompt.getAllValues().getLast()).contains("새 본문");
+        assertThat(this.portfolioDesign()).contains("간결한 네이비", "고정 문구", "새 본문", "처리량 증가", "수동 내용");
+    }
+
+    /**
+     * 첨부 원본과 변환 이미지는 접수 기록과 블록별 본문 요청에 넣지 않는다.
+     * @param brief 문서 요청을 함께 사용하거나 파일만 제공하는 경우
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"", "파란색"})
+    public void sendsReferenceOnceForSelectedArea(String brief) {
+        this.insertPortfolio(brief);
+        String image = "data:image/jpeg;base64,ZmFrZQ==";
+        this.insertReference(image);
+        GenerationInputVo input = this.generationInputService.createForSelected(this.guidId,
+                List.of(GenerationTargetVo.ofBlock(1, 1, List.of("body"))));
+        assertThat(JsonMapper.shared().writeValueAsString(input)).doesNotContain(image, "private.jpg");
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of(image)), eq(true)))
+                .thenReturn(PortfolioComponentsTest.PLAN);
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
+                .thenReturn(PortfolioComponentsTest.BODY);
+        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId, input);
+        Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getApplicationStatus())
+                        .isEqualTo(GenerationJobApplicationStatus.APPLIED));
+        verify(this.aiParagraphGenerationProvider).generatePortfolio(any(), any(), anyString(), eq(List.of(image)), eq(true));
+        ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+        verify(this.aiParagraphGenerationProvider).generatePortfolio(any(), any(), prompt.capture(), eq(List.of()), eq(false));
+        assertThat(prompt.getValue()).contains("수동 내용").doesNotContain(image, "private.jpg", "간결한 네이비");
+        assertThat(this.guidService.getBodyList(this.guidId)).hasSize(1);
+    }
+
+    /** 공통 설계 직후 참조 파일이 바뀌면 기존 문서에 결과를 덮어쓰지 않는다. */
+    @Test
+    public void preservesPortfolioWhenAttachmentChangesDuringGeneration() {
+        this.insertPortfolio("네이비");
+        String before = this.portfolioDesign();
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(true)))
+                .thenAnswer(invocation -> {
+                    this.insertReference("data:image/jpeg;base64,YQ==");
+                    return PortfolioComponentsTest.PLAN;
+                });
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
+                .thenReturn(PortfolioComponentsTest.BODY);
+        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId,
+                this.generationInputService.createForAll(this.guidId));
+        Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getApplicationStatus())
+                        .isEqualTo(GenerationJobApplicationStatus.EDIT_CONFLICT));
+        assertThat(this.portfolioDesign()).isEqualTo(before);
+        assertThat(this.guidService.getBodyList(this.guidId)).isEmpty();
+    }
+
+    /**
+     * 저장을 마친 참조 파일 한 개를 생성한다.
+     * @param image 분석용 이미지 데이터
+     */
+    private void insertReference(String image) {
+        this.jdbcTemplate.update("""
+                INSERT INTO portfolio_references (reference_id, guid_id, file_name, content_type, byte_size,
+                        original, analysis_images) VALUES (?, ?, 'private.jpg', 'image/jpeg', 1, ?, ARRAY[?])
+                """, UUID.randomUUID(), this.guidId, new byte[]{1}, image);
+    }
+
+    /** 후속 블록의 영역이 다르면 첫 블록 결과와 공통 설계 모두 반영하지 않는다. */
+    @Test
+    public void leavesPortfolioUnchangedOnUnexpectedArea() {
+        this.insertPortfolio("간결한 구성");
+        String before = this.portfolioDesign();
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(true)))
+                .thenReturn(PortfolioComponentsTest.PLAN);
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
+                .thenReturn(PortfolioComponentsTest.BODY, PortfolioComponentsTest.BODY.replace("body", "other"));
+        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId,
+                this.generationInputService.createForAll(this.guidId));
+        Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getStatus())
+                        .isEqualTo(GenerationJobStatus.FAILED));
+        assertThat(this.portfolioDesign()).isEqualTo(before);
+        assertThat(this.guidService.getBodyList(this.guidId)).isEmpty();
+    }
+
+    /** 블록 지시가 있어도 문서 요청·파일이 없거나 수동 블록을 선택하면 생성하지 않는다. */
+    @Test
+    public void rejectsInvalidPortfolioRequest() {
+        this.insertPortfolio("   ");
+        assertThatThrownBy(() -> this.generationInputService.createForAll(this.guidId))
+                .isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> this.generationInputService.createForSelected(this.guidId,
+                List.of(GenerationTargetVo.ofBlock(1, 2)))).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> this.generationInputService.createForSelected(this.guidId,
+                List.of(GenerationTargetVo.ofBlock(1, 1, List.of("other"))))).isInstanceOf(ApiException.class);
+    }
+
+    /**
+     * AI 대상과 수동 블록을 담은 두 페이지를 만든다.
+     * @param brief 문서 디자인 요청
+     */
+    private void insertPortfolio(String brief) {
+        this.guidId = this.jdbcTemplate.queryForObject("""
+                INSERT INTO guids (guid_type, title, status, content)
+                VALUES ('PORTFOLIO', '포트폴리오', 'DRAFT', ?::jsonb)
+                RETURNING guid_id
+                """, Long.class, """
+                {"templateStructure":{"pages":[{"orientation":"PORTRAIT","blocks":[
+                {"id":1,"type":"TEXT","title":"개요","placement":{"row":1,"column":1,"columnSpan":12,"rowSpan":1}},
+                {"id":2,"type":"TEXT","title":"소개","placement":{"row":2,"column":1,"columnSpan":12,"rowSpan":1}}],
+                "design":{"designBrief":"%s","blocks":{
+                  "1":{"x":0,"y":0,"width":110,"height":60,"zIndex":1,"mode":"AI","designRequest":"제목 강조",
+                       "areas":[{"id":"body","name":"본문","material":"성능 최적화"}],
+                       "content":[{"id":"f","type":"TEXT","text":"고정 문구"},{"id":"a","areaId":"body","type":"AREA"}]},
+                  "2":{"x":0,"y":65,"width":110,"height":60,"zIndex":2,"mode":"MANUAL",
+                       "content":[{"id":"m","type":"TEXT","text":"수동 내용"}]}}}},
+                {"orientation":"PORTRAIT","blocks":[
+                {"id":1,"type":"TEXT","title":"성과","placement":{"row":1,"column":1,"columnSpan":12,"rowSpan":1}}],
+                "design":{"blocks":{"1":{"x":0,"y":0,"width":110,"height":60,"zIndex":1,"mode":"AI"}}}}]},
+                "pages":[{"pageNumber":1,"blocks":[{"blockId":1},{"blockId":2}]},{"pageNumber":2,"blocks":[
+                {"blockId":1,"materials":{"directInput":"프로젝트 B 처리량"},"writingStyle":{"directInput":"간단한 문장"},
+                "example":"성과를 마지막에"}]}]}
+                """.formatted(brief));
+    }
+
+    /** @return 저장된 포트폴리오의 템플릿 복사본 */
+    private String portfolioDesign() {
+        return this.jdbcTemplate.queryForObject("SELECT (content -> 'templateStructure')::text FROM guids WHERE guid_id = ?",
+                String.class, this.guidId);
     }
 
     /** 실제 실행기가 생성한 블록과 작업을 함께 저장하고 다른 블록의 본문을 보존한다. */

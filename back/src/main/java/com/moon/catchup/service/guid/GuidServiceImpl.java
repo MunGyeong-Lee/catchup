@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 
@@ -54,6 +55,7 @@ import com.moon.catchup.domain.template.TemplateBlockType;
 import com.moon.catchup.domain.template.TemplateEntity;
 import com.moon.catchup.domain.template.TemplateLayoutType;
 import com.moon.catchup.repository.guid.GuidRepository;
+import com.moon.catchup.repository.guid.PortfolioReferenceRepository;
 import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.repository.template.TemplateRepository;
 import com.moon.catchup.service.source.SourceAttachmentCleanup;
@@ -76,6 +78,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class GuidServiceImpl implements GuidService {
     private final GuidRepository guidRepository;
+    private final PortfolioReferenceRepository portfolioReferenceRepository;
     private final TemplateRepository templateRepository;
     private final SourceRepository sourceRepository;
     private final ApplicationEventPublisher applicationEventPublisher;
@@ -129,7 +132,8 @@ public class GuidServiceImpl implements GuidService {
 
         GuidContentVo content = switch (req) {
             case GridGuidCreateRequest gridRequest -> this.createGridContent(
-                    gridRequest.getPageList(), GridTemplateStructureVo.from(template.getStructure()));
+                    gridRequest.getPageList(), GuidDesignVo.of(gridRequest.getDesigns())
+                            .apply(GridTemplateStructureVo.from(template.getStructure())));
             case CoverLetterGuidCreateRequest coverLetterRequest -> this.createCoverLetterContent(
                     coverLetterRequest.getPageList(), ParagraphTemplateStructureVo.from(template.getStructure()));
         };
@@ -200,11 +204,7 @@ public class GuidServiceImpl implements GuidService {
                 .orElseThrow(() -> new ApiException(ErrorCode.GUID_NOT_FOUND));
         if (guid.getGuidType() == GuidType.COVER_LETTER) throw new ApiException(ErrorCode.INVALID_REQUEST);
         if (!guid.getUpdatedAt().equals(expectedUpdatedAt)) throw new ApiException(ErrorCode.GUID_BODY_CONFLICT);
-        Map<String, Object> content = new HashMap<>(guid.getContent());
-        GridTemplateStructureVo structure = GridTemplateStructureVo.from((Map<?, ?>) content.get("templateStructure"));
-        content.put("templateStructure", design.apply(structure).toStoredFields());
-        guid.update(guid.getTitle(), content);
-        if (!bodyList.isEmpty()) validateAndApplyBodies(guid, bodyList);
+        applyDesign(guid, design, bodyList);
         this.guidRepository.flush();
         return this.guidRepository.getStoredUpdatedAt(guidId);
     }
@@ -253,6 +253,34 @@ public class GuidServiceImpl implements GuidService {
         }
         validateAndApplyBodies(guid, bodyList);
         return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public boolean updateGeneratedPortfolio(long guidId, Instant expectedUpdatedAt, List<UUID> referenceIdList,
+                                             GuidDesignVo design, List<GuidBodyVo> bodyList) {
+        GuidEntity guid = this.guidRepository.findForUpdateByGuidId(guidId).orElse(null);
+        if (guid == null || guid.getGuidType() != GuidType.PORTFOLIO || !guid.getUpdatedAt().equals(expectedUpdatedAt)
+                || !this.portfolioReferenceRepository.getReferenceIds(guidId).equals(referenceIdList)) {
+            return false;
+        }
+        applyDesign(guid, design, bodyList);
+        return true;
+    }
+
+    /**
+     * 잠근 가이드의 복사본만 변경하고 편집과 생성에 같은 디자인 검증을 적용한다.
+     * @param guid 변경할 가이드
+     * @param design 페이지별 변경 사항
+     * @param bodyList 변경할 본문
+     */
+    private static void applyDesign(GuidEntity guid, GuidDesignVo design, List<GuidBodyVo> bodyList) {
+        Map<String, Object> content = new HashMap<>(guid.getContent());
+        GridTemplateStructureVo structure = GridTemplateStructureVo.from((Map<?, ?>) content.get("templateStructure"));
+        content.put("templateStructure", design.apply(structure).toStoredFields());
+        guid.update(guid.getTitle(), content);
+        if (!bodyList.isEmpty()) validateAndApplyBodies(guid, bodyList);
     }
 
     /**

@@ -216,7 +216,8 @@ public class DocumentExportInputReader {
         if (!(block.get("content") instanceof List<?> contentList)) return "";
         List<String> lineList = new ArrayList<>();
         for (Object value : contentList) {
-            if (!(value instanceof Map<?, ?> item) || "DIVIDER".equals(item.get("type"))) continue;
+            if (!(value instanceof Map<?, ?> item) || "DIVIDER".equals(item.get("type"))
+                    || "AREA".equals(item.get("type"))) continue;
             if ("TEXT".equals(item.get("type"))) {
                 lineList.add(Objects.toString(item.get("text"), ""));
                 continue;

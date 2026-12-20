@@ -3,7 +3,7 @@ import { createPortal, flushSync } from 'react-dom'
 import { EditorState, TextSelection } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import { redo, undo } from 'prosemirror-history'
-import { addDivider, currentFormat, editingPlugins, formatParagraph, formatText } from './richCommands.js'
+import { addDivider, addWritingArea, currentFormat, editingPlugins, formatParagraph, formatText } from './richCommands.js'
 import { fromRichDocument, richSchema, toRichDocument } from './richSchema.js'
 import { safeLink } from './richText.js'
 import 'prosemirror-view/style/prosemirror.css'
@@ -40,7 +40,7 @@ function LinkField({ href, onChange }) {
   </label>
 }
 
-function RichToolbar({ state, run, body, dividerColor }) {
+function RichToolbar({ state, run, body, dividerColor, allowAreas }) {
   const { selection } = state
   const divider = selection.node?.type === richSchema.nodes.divider
   const parent = selection.$from.parent
@@ -49,6 +49,10 @@ function RichToolbar({ state, run, body, dividerColor }) {
   const format = currentFormat(state)
   const change = (key, value) => run(formatText(state, key, value))
   const patch = (key, value) => run(formatParagraph(state, { [key]: value }))
+  if (selection.node?.type === richSchema.nodes.area) return <>
+    <span>작성 영역 · {selection.node.attrs.source.name}</span>
+    {allowAreas && <button type="button" onClick={() => run(state.tr.deleteSelection())}>작성 영역 삭제</button>}
+  </>
   if (divider) {
     const attrs = selection.node.attrs
     const update = values => run(state.tr.setNodeMarkup(selection.from, null, { ...attrs, ...values }))
@@ -88,16 +92,17 @@ function RichToolbar({ state, run, body, dividerColor }) {
         <option value="NONE">없음</option><option value="BULLET">글머리 기호</option><option value="NUMBER">번호 매기기</option>
       </select></label>
       <button type="button" onClick={() => run(addDivider(state, dividerColor))}>구분선 추가</button>
+      {allowAreas && <button type="button" onClick={() => run(addWritingArea(state))}>작성 영역 삽입</button>}
     </>}
   </>
 }
 
-export function RichTextEditor({ content, onChange, onClose, commonStyle, style, initialPoint }) {
+export function RichTextEditor({ content, onChange, onClose, commonStyle, style, initialPoint, allowAreas, onDraft }) {
   const root = useRef(null)
   const toolbar = useRef(null)
   const editor = useRef(null)
-  const [initial] = useState(() => ({ doc: toRichDocument(content), point: initialPoint }))
-  const [state, setState] = useState(() => EditorState.create({ doc: initial.doc, plugins: editingPlugins() }))
+  const [initial] = useState(() => ({ doc: toRichDocument(content), point: initialPoint, onDraft }))
+  const [state, setState] = useState(() => EditorState.create({ doc: initial.doc, plugins: editingPlugins(allowAreas) }))
   const [initialState] = useState(state)
 
   function finish(apply) {
@@ -114,6 +119,7 @@ export function RichTextEditor({ content, onChange, onClose, commonStyle, style,
       attributes: { role: 'textbox', 'aria-label': '블록 본문 편집', 'aria-multiline': 'true' },
       dispatchTransaction(transaction) {
         const next = this.state.apply(transaction)
+        if (this.state.doc !== next.doc) initial.onDraft?.(fromRichDocument(next.doc))
         this.updateState(next)
         setState(next)
       },
@@ -167,7 +173,7 @@ export function RichTextEditor({ content, onChange, onClose, commonStyle, style,
         event.stopPropagation()
         if (event.target.closest('button')) event.preventDefault()
       }}>
-      <RichToolbar state={state} run={run} body={{ ...commonStyle?.body, ...style?.body }} dividerColor={commonStyle?.dividerColor} />
+      <RichToolbar allowAreas={allowAreas} state={state} run={run} body={{ ...commonStyle?.body, ...style?.body }} dividerColor={commonStyle?.dividerColor} />
       <div className="rich-actions">
         <button type="button" onClick={() => undo(state, run)} disabled={!undo(state)}>본문 실행 취소</button>
         <button type="button" onClick={() => redo(state, run)} disabled={!redo(state)}>본문 다시 실행</button>

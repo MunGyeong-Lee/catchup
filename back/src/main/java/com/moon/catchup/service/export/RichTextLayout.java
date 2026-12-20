@@ -56,6 +56,9 @@ public final class RichTextLayout {
     private final Map<?, ?> common;
     private final float width;
     private float horizontalExcess;
+    private float totalHeight;
+    private float heightLimit;
+    private int overflowLines;
 
     /**
      * 블록별 공통 글꼴과 유효한 본문 너비를 설정한다.
@@ -98,14 +101,32 @@ public final class RichTextLayout {
      */
     public static float layout(PDType0Font font, PageVo page, TextVo element, DocumentBlockBoundsVo bounds,
                                Painter painter) throws IOException {
+        RichTextLayout result = measure(font, page, element, bounds, painter);
+        return Math.max(result.horizontalExcess, result.totalHeight - bounds.getHeight());
+    }
+
+    /**
+     * 실제 출력과 동일한 줄바꿈으로 사용 높이와 경계를 벗어난 줄을 계산한다.
+     * @param font PDF 출력 글꼴
+     * @param page 서식을 가진 페이지
+     * @param element 대상 본문
+     * @param bounds 사용 가능 영역
+     * @param painter 출력하지 않을 때 null
+     * @return 한 블록의 배치 결과
+     * @throws IOException 글꼴이나 쓰기 실패
+     */
+    public static RichTextLayout measure(PDType0Font font, PageVo page, TextVo element,
+                                         DocumentBlockBoundsVo bounds, Painter painter) throws IOException {
         RichTextLayout layout = new RichTextLayout(font, DocumentTextStyleVo.of(page, element),
                 fields(page.getDesign(), "commonStyle"), bounds.getWidth());
+        layout.heightLimit = bounds.getHeight();
         float top = 0;
         int ordinal = 0;
         for (Object value : content(page, element)) {
             if (!(value instanceof Map<?, ?> item)) {
                 continue;
             }
+            if ("AREA".equals(item.get("type"))) continue;
             ordinal = "NUMBER".equals(item.get("list")) ? ordinal + 1 : 0;
             if ("DIVIDER".equals(item.get("type"))) {
                 float thickness = number(item, "width", 1);
@@ -131,7 +152,18 @@ public final class RichTextLayout {
                 top = bottom;
             }
         }
-        return Math.max(layout.horizontalExcess, top - bounds.getHeight());
+        layout.totalHeight = top;
+        return layout;
+    }
+
+    /** @return 문단 여백을 포함한 전체 높이(pt) */
+    public float getTotalHeight() {
+        return this.totalHeight;
+    }
+
+    /** @return 가로 초과 또는 장식만 넘친 경우에도 최소 한 줄로 표시하는 초과량 */
+    public int getOverflowLines() {
+        return this.horizontalExcess > 0 || this.totalHeight > this.heightLimit ? Math.max(1, this.overflowLines) : 0;
     }
 
     /**
@@ -278,6 +310,7 @@ public final class RichTextLayout {
             size = Math.max(size, styleList.get(index).getSize());
         }
         float height = size * paragraph.getLineHeight();
+        if (top + height > this.heightLimit && painter == null) this.overflowLines++;
         if (painter == null || start == end) {
             return height;
         }

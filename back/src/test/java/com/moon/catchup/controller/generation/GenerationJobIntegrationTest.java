@@ -173,7 +173,7 @@ public class GenerationJobIntegrationTest {
         assertThat(schemas.get("GenerationJobRequest").get("discriminator").get("propertyName").asString())
                 .isEqualTo("scope");
         assertThat(api.get("components").get("schemas").get("GenerationTargetRequest").get("properties").propertyNames())
-                .containsExactlyInAnyOrder("page_number", "block_id", "paragraph_id");
+                .containsExactlyInAnyOrder("page_number", "block_id", "paragraph_id", "area_ids");
     }
 
     /** 잘못된 위치와 요청자 위조를 저장 전에 거부한다. */
@@ -186,6 +186,9 @@ public class GenerationJobIntegrationTest {
             assertThat(this.post(body).join().statusCode()).as(body).isEqualTo(400);
         }
         for (String targets : List.of("[{\"page_number\":1,\"paragraph_id\":2.5}]",
+                "[{\"page_number\":1,\"paragraph_id\":2,\"area_ids\":[\"body\"]}]",
+                "[{\"page_number\":1,\"block_id\":2,\"area_ids\":[]}]",
+                "[{\"page_number\":1,\"block_id\":2,\"area_ids\":[\" \"]}]",
                 "null", "[]", "[null]", "[{}]", "[{\"page_number\":1}]",
                 "[{\"page_number\":1,\"paragraph_id\":3}]", "[{\"page_number\":1,\"block_id\":9}]",
                 "[{\"page_number\":1,\"block_id\":2},{\"page_number\":1,\"paragraph_id\":9}]",

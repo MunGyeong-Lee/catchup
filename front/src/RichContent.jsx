@@ -15,7 +15,7 @@ function runStyle(run) {
 function Paragraph({ item }) {
   const runs = item.runs?.length && item.runs.map(run => run.text).join('') === item.text
     ? item.runs : [{ text: item.text }]
-  return <p data-list={item.list ?? 'NONE'} style={{ textAlign: item.align?.toLowerCase(),
+  return <p data-generated={item.areaId} data-list={item.list ?? 'NONE'} style={{ textAlign: item.align?.toLowerCase(),
     lineHeight: (item.lineHeight ?? 150) / 100, marginLeft: pointSize(item.indent ?? 0),
     paddingTop: pointSize(item.spaceBefore ?? 0), paddingBottom: pointSize(item.spaceAfter ?? 0) }}>
     {runs.map((run, index) => run.href && safeLink(run.href)
@@ -25,7 +25,7 @@ function Paragraph({ item }) {
 }
 
 function Card({ item }) {
-  return <div className="rich-card" data-direction={item.direction ?? 'COLUMN'} style={{
+  return <div className="rich-card" data-generated={item.areaId} data-direction={item.direction ?? 'COLUMN'} style={{
     backgroundColor: item.style?.background?.color ?? item.style?.backgroundColor,
     '--card-count': item.items?.length || 1,
   }}>
@@ -35,9 +35,14 @@ function Card({ item }) {
   </div>
 }
 
-export function RichContent({ content }) {
+export function RichContent({ content, areas }) {
   return <div className="rich-content">
     {content.map(item => {
+      if (item.type === 'AREA') {
+        const area = areas?.find(value => value.id === item.areaId)
+        return <div key={item.id} className="rich-area" data-area-id={item.areaId}
+          style={{ ...runStyle(area?.style ?? {}), lineHeight: (area?.style?.lineHeight ?? 150) / 100 }}>{item.name}</div>
+      }
       if (item.type === 'TEXT') return <Paragraph key={item.id} item={item} />
       if (item.type === 'DIVIDER') return <hr key={item.id} style={{ borderTopWidth: pointSize(item.width ?? 1),
         borderTopStyle: item.style?.toLowerCase() ?? 'solid', borderTopColor: item.color ?? '#333333' }} />

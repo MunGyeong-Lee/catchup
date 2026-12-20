@@ -3,6 +3,8 @@ package com.moon.catchup.controller.template;
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.PageResponse;
 import com.moon.catchup.common.http.ResponseVo;
+import com.moon.catchup.controller.template.dto.BlockCapacityRequest;
+import com.moon.catchup.controller.template.dto.BlockCapacityResponse;
 import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
 import com.moon.catchup.controller.template.dto.TemplateCreateResponse;
 import com.moon.catchup.controller.template.dto.TemplateListResponse;
@@ -30,6 +32,18 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class TemplateController implements TemplateDocs {
     private final TemplateService templateService;
+
+    /**
+     * 블록 작성 분량 확인
+     * @param req 블록 치수와 현재 콘텐츠, 공통 서식
+     * @return 실제 초과 여부와 작성 권장량
+     */
+    @Override
+    @PostMapping("/api/templates/block-capacity")
+    public ResponseVo getBlockCapacity(@Valid @RequestBody BlockCapacityRequest req) {
+        return ResponseVo.buildResponse(BlockCapacityResponse.from(
+                this.templateService.getBlockCapacity(req.getBlock(), req.getCommonStyle())));
+    }
 
     /**
      * 템플릿 목록 조회

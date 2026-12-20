@@ -1,5 +1,5 @@
 export function plainText(content = []) {
-  return content.filter(item => item.type !== 'DIVIDER').map(item => item.type === 'TEXT' ? item.text ?? ''
+  return content.filter(item => item.type !== 'DIVIDER' && item.type !== 'AREA').map(item => item.type === 'TEXT' ? item.text ?? ''
     : [item.title, ...(item.items ?? []).map(field => [field.label, field.value].filter(Boolean).join(' '))]
       .filter(Boolean).join('\n')).join('\n')
 }
