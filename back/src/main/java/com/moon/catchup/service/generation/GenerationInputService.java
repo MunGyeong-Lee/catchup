@@ -19,6 +19,7 @@ import com.moon.catchup.domain.generation.GenerationSourceInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetVo;
 import com.moon.catchup.domain.generation.PortfolioInputVo;
+import com.moon.catchup.domain.generation.RegenerationMode;
 import com.moon.catchup.domain.guid.CoverLetterGuidContentVo;
 import com.moon.catchup.domain.guid.CoverLetterPageVo;
 import com.moon.catchup.domain.guid.CoverLetterParagraphVo;
@@ -62,7 +63,7 @@ public class GenerationInputService {
      * @throws ApiException 가이드, 생성 가능 위치 또는 선택한 소스가 없거나 문체 유형이 잘못된 경우
      */
     public GenerationInputVo createForAll(long documentId) {
-        return this.createInput(documentId, Set.of());
+        return this.createInput(documentId, Set.of(), null);
     }
 
     /**
@@ -83,17 +84,38 @@ public class GenerationInputService {
         if (requestedTargets.contains(null) || requestedTargets.size() != requestedTargetList.size()) {
             throw invalidTargets();
         }
-        return this.createInput(documentId, requestedTargets);
+        return this.createInput(documentId, requestedTargets, null);
+    }
+
+    /**
+     * 재생성 범위와 실제 작성 상태를 확인하고 허용된 대상만 복사한다.
+     * @param documentId 저장된 가이드 식별자
+     * @param mode 재생성 범위
+     * @param instructions 추가 작성 지침
+     * @param targetList 전체에서만 빈 목록인 선택 위치
+     * @return 범위와 지침이 고정된 재생성 입력
+     * @throws ApiException 대상이 없거나 문서와 범위가 맞지 않는 경우
+     */
+    public GenerationInputVo createForRegeneration(long documentId, RegenerationMode mode, String instructions,
+                                                   List<GenerationTargetVo> targetList) {
+        Set<GenerationTargetVo> targets = new HashSet<>(targetList);
+        if (mode == null || (mode == RegenerationMode.ALL) != targetList.isEmpty()
+                || targets.contains(null) || targets.size() != targetList.size()
+                || mode != RegenerationMode.BODY && targets.stream().anyMatch(target -> !target.getAreaIds().isEmpty())) {
+            throw invalidTargets();
+        }
+        return this.createInput(documentId, targets, mode).withRegeneration(mode, instructions);
     }
 
     /**
      * 저장 순서로 후보를 수집하고 선택 대상의 소스만 복사한다.
      * @param documentId 가이드 식별자
      * @param requestedTargets 선택 위치 또는 전체 생성을 나타내는 빈 집합
+     * @param mode 재생성 범위 또는 최초 생성이면 null
      * @return 생성 대상 입력과 참고 문맥
      * @throws ApiException 요청 또는 소스 참조가 유효하지 않은 경우
      */
-    private GenerationInputVo createInput(long documentId, Set<GenerationTargetVo> requestedTargets) {
+    private GenerationInputVo createInput(long documentId, Set<GenerationTargetVo> requestedTargets, RegenerationMode mode) {
         GuidVo guid = this.guidService.get(documentId);
         boolean coverLetter = guid.getContent() instanceof CoverLetterGuidContentVo;
         Map<GenerationTargetVo, String> bodyByPosition = new HashMap<>();
@@ -111,7 +133,11 @@ public class GenerationInputService {
         }
         if (guid.getGuidType() == GuidType.PORTFOLIO && guid.getContent() instanceof GridGuidContentVo grid
                 && grid.getTemplateStructure().getPages().stream().anyMatch(page -> !page.getDesign().isEmpty())) {
-            return this.createPortfolio(guid, grid, requestedTargets, inputsByContext, bodyByPosition);
+            return this.createPortfolio(guid, grid, requestedTargets, inputsByContext, bodyByPosition, mode);
+        }
+        if (mode != null && (mode != RegenerationMode.BODY
+                || requestedTargets.stream().anyMatch(target -> bodyByPosition.getOrDefault(target, "").isBlank()))) {
+            throw invalidTargets();
         }
         if (requestedTargets.stream().anyMatch(target -> !target.getAreaIds().isEmpty())) throw invalidTargets();
         Set<GenerationTargetVo> availableTargets = new HashSet<>();
@@ -139,12 +165,13 @@ public class GenerationInputService {
      * @param requestedTargets 선택한 블록과 영역
      * @param inputsByContext 소스 조회를 미룬 블록별 설정
      * @param bodyByPosition 저장된 본문
+     * @param mode 재생성 범위 또는 최초 생성이면 null
      * @return 문서 디자인 요청과 버전이 고정된 입력
      * @throws ApiException 잘못된 영역을 선택하거나 문서 전체 디자인 가이드가 없는 경우
      */
     private GenerationInputVo createPortfolio(GuidVo guid, GridGuidContentVo grid, Set<GenerationTargetVo> requestedTargets,
             Map<GenerationContextVo, Supplier<GenerationTargetInputVo>> inputsByContext,
-            Map<GenerationTargetVo, String> bodyByPosition) {
+            Map<GenerationTargetVo, String> bodyByPosition, RegenerationMode mode) {
         List<GridTemplatePageVo> pageList = grid.getTemplateStructure().getPages();
         List<Map<String, Object>> blockList = new ArrayList<>();
         Map<GenerationTargetVo, GenerationTargetVo> selected = new HashMap<>();
@@ -183,6 +210,14 @@ public class GenerationInputService {
                 summary.put("areas", areaList);
                 if (!selected.isEmpty() && !selected.containsKey(position)) continue;
                 List<String> areaIdList = areaList.stream().map(area -> (String) area.get("id")).toList();
+                Set<String> generated = PortfolioRegeneration.generatedAreas(layout, mode);
+                areaIdList = areaIdList.stream()
+                        .filter(id -> mode == null ? !generated.contains(id) : generated.contains(id)).toList();
+                if (areaIdList.isEmpty()) continue;
+                if (mode != null && mode != RegenerationMode.ALL && existing != null && !existing.isBlank()
+                        && !existing.equals(DocumentExportInputReader.getDefaultContent(layout))) {
+                    throw new ApiException(ErrorCode.GUID_BODY_CONFLICT);
+                }
                 List<String> chosen = selected.getOrDefault(position, position).getAreaIds();
                 if (!areaIdList.containsAll(chosen) || new HashSet<>(chosen).size() != chosen.size()) throw invalidTargets();
                 targetAreas.put(key, chosen.isEmpty() ? areaIdList : chosen);
@@ -195,7 +230,11 @@ public class GenerationInputService {
         if (targetList.isEmpty() || !selected.isEmpty() && targetList.size() != selected.size()) throw invalidTargets();
         String brief = Objects.toString(pageList.getFirst().getDesign().get("designBrief"), "").strip();
         List<UUID> referenceIdList = this.portfolioReferenceService.getReferenceIds(guid.getGuidId());
-        if (brief.isBlank() && referenceIdList.isEmpty()) {
+        if (mode != null && mode != RegenerationMode.ALL) {
+            Map<String, Object> first = pageList.getFirst().getDesign();
+            if (!(first.get("commonStyle") instanceof Map<?, ?>)
+                    || !(first.get("designAnalysis") instanceof String analysis) || analysis.isBlank()) throw invalidTargets();
+        } else if (brief.isBlank() && referenceIdList.isEmpty()) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED, Map.of("designBrief", "디자인 요청사항이나 참조 파일이 필요합니다."));
         }
         return GenerationInputVo.of(guid, targetList, contextList, !selected.isEmpty())

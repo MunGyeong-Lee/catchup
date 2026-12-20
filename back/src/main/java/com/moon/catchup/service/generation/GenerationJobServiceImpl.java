@@ -1,16 +1,17 @@
 package com.moon.catchup.service.generation;
 
+import java.util.List;
 import java.util.UUID;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
-import com.moon.catchup.controller.generation.dto.AllGenerationJobRequest;
 import com.moon.catchup.controller.generation.dto.GenerationJobRequest;
 import com.moon.catchup.controller.generation.dto.GenerationTargetRequest;
 import com.moon.catchup.controller.generation.dto.SelectedGenerationJobRequest;
 import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
 import com.moon.catchup.domain.generation.GenerationInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetVo;
+import com.moon.catchup.domain.generation.RegenerationMode;
 import com.moon.catchup.service.ai.AiAccountConnectionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,11 +35,21 @@ public class GenerationJobServiceImpl implements GenerationJobService {
     @Override
     public UUID create(long documentId, GenerationJobRequest request) {
         AiInstallationConnectionVo installation = this.aiAccountConnectionService.getGenerationConnection();
-        GenerationInputVo input = switch (request) {
-            case AllGenerationJobRequest all -> this.generationInputService.createForAll(documentId);
-            case SelectedGenerationJobRequest selected -> this.generationInputService.createForSelected(documentId,
-                    selected.getTargetList().stream().map(GenerationJobServiceImpl::toTarget).toList());
-        };
+        if (request.getRegenerationMode() == null && request.getInstructions() != null) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST);
+        }
+        List<GenerationTargetVo> targetList = request instanceof SelectedGenerationJobRequest selected
+                ? selected.getTargetList().stream().map(GenerationJobServiceImpl::toTarget).toList()
+                : List.of();
+        GenerationInputVo input;
+        if (request.getRegenerationMode() != null) {
+            input = this.generationInputService.createForRegeneration(documentId,
+                    RegenerationMode.valueOf(request.getRegenerationMode()), request.getInstructions(), targetList);
+        } else if (request instanceof SelectedGenerationJobRequest) {
+            input = this.generationInputService.createForSelected(documentId, targetList);
+        } else {
+            input = this.generationInputService.createForAll(documentId);
+        }
         try {
             UUID jobId = this.generationJobStorageService.create(installation.getLocalUserId(),
                     installation.getConnectionId(), input);

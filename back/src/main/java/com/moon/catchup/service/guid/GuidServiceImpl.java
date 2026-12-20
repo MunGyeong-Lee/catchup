@@ -42,6 +42,7 @@ import com.moon.catchup.domain.guid.GuidMaterialsVo;
 import com.moon.catchup.domain.guid.GuidSummaryVo;
 import com.moon.catchup.domain.guid.GuidType;
 import com.moon.catchup.domain.guid.GuidUpdateVo;
+import com.moon.catchup.domain.guid.GuidVersionReason;
 import com.moon.catchup.domain.guid.GuidVo;
 import com.moon.catchup.domain.guid.GuidWritingStyleVo;
 import com.moon.catchup.domain.source.SourceEntity;
@@ -55,6 +56,7 @@ import com.moon.catchup.domain.template.TemplateBlockType;
 import com.moon.catchup.domain.template.TemplateEntity;
 import com.moon.catchup.domain.template.TemplateLayoutType;
 import com.moon.catchup.repository.guid.GuidRepository;
+import com.moon.catchup.repository.guid.GuidVersionRepository;
 import com.moon.catchup.repository.guid.PortfolioReferenceRepository;
 import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.repository.template.TemplateRepository;
@@ -82,6 +84,8 @@ public class GuidServiceImpl implements GuidService {
     private final TemplateRepository templateRepository;
     private final SourceRepository sourceRepository;
     private final ApplicationEventPublisher applicationEventPublisher;
+    private final GuidVersionRecorder guidVersionRecorder;
+    private final GuidVersionRepository guidVersionRepository;
 
     /** {@inheritDoc} */
     @Override
@@ -138,7 +142,9 @@ public class GuidServiceImpl implements GuidService {
                     coverLetterRequest.getPageList(), ParagraphTemplateStructureVo.from(template.getStructure()));
         };
         GuidVo guid = GuidVo.of(req.getGuidType(), req.getTitle().strip(), content);
-        return this.guidRepository.save(guid.convertToGuidEntity()).getGuidId();
+        GuidEntity created = this.guidRepository.save(guid.convertToGuidEntity());
+        this.guidVersionRecorder.createInitial(created);
+        return created.getGuidId();
     }
 
     /** {@inheritDoc} */
@@ -162,13 +168,13 @@ public class GuidServiceImpl implements GuidService {
         Object updatedPages = update.getContent().toStoredFields().get("pages");
         Map<String, Object> storedFields = guid.getContent();
         if (restoreContent(guid).toStoredFields().get("pages").equals(updatedPages)) {
-            guid.update(update.getTitle(), storedFields);
+            this.guidVersionRecorder.edit(guid, () -> guid.update(update.getTitle(), storedFields));
             return;
         }
 
         Map<String, Object> updatedFields = new HashMap<>(storedFields);
         updatedFields.put("pages", updatedPages);
-        guid.update(update.getTitle(), updatedFields);
+        this.guidVersionRecorder.edit(guid, () -> guid.update(update.getTitle(), updatedFields));
     }
 
     /** {@inheritDoc} */
@@ -193,7 +199,7 @@ public class GuidServiceImpl implements GuidService {
             throw new ApiException(ErrorCode.VALIDATION_FAILED, Map.of("body", "본문 값이 필요합니다."));
         }
         validateBodyTarget(guid, body);
-        applyBodyUpdates(guid, Map.of(BodyTarget.from(body), body));
+        this.guidVersionRecorder.edit(guid, () -> applyBodyUpdates(guid, Map.of(BodyTarget.from(body), body)));
     }
 
     /** {@inheritDoc} */
@@ -204,9 +210,7 @@ public class GuidServiceImpl implements GuidService {
                 .orElseThrow(() -> new ApiException(ErrorCode.GUID_NOT_FOUND));
         if (guid.getGuidType() == GuidType.COVER_LETTER) throw new ApiException(ErrorCode.INVALID_REQUEST);
         if (!guid.getUpdatedAt().equals(expectedUpdatedAt)) throw new ApiException(ErrorCode.GUID_BODY_CONFLICT);
-        applyDesign(guid, design, bodyList);
-        this.guidRepository.flush();
-        return this.guidRepository.getStoredUpdatedAt(guidId);
+        return this.guidVersionRecorder.edit(guid, () -> applyDesign(guid, design, bodyList));
     }
 
     /** {@inheritDoc} */
@@ -233,13 +237,7 @@ public class GuidServiceImpl implements GuidService {
                     .toList();
         };
 
-        Map<String, Object> previousContent = guid.getContent();
-        validateAndApplyBodies(guid, requestedBodyList);
-        if (previousContent.equals(guid.getContent())) {
-            return guid.getUpdatedAt();
-        }
-        this.guidRepository.flush();
-        return this.guidRepository.getStoredUpdatedAt(guidId);
+        return this.guidVersionRecorder.edit(guid, () -> validateAndApplyBodies(guid, requestedBodyList));
     }
 
     /** {@inheritDoc} */
@@ -247,11 +245,21 @@ public class GuidServiceImpl implements GuidService {
     @Transactional
     public boolean updateGeneratedBodies(long guidId, GuidType guidType, Instant expectedUpdatedAt,
                                           List<GuidBodyVo> bodyList) {
+        return this.updateGeneratedBodies(guidId, guidType, expectedUpdatedAt, bodyList, false);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public boolean updateGeneratedBodies(long guidId, GuidType guidType, Instant expectedUpdatedAt,
+                                          List<GuidBodyVo> bodyList, boolean regeneration) {
         GuidEntity guid = this.guidRepository.findForUpdateByGuidId(guidId).orElse(null);
         if (guid == null || guid.getGuidType() != guidType || !guid.getUpdatedAt().equals(expectedUpdatedAt)) {
             return false;
         }
-        validateAndApplyBodies(guid, bodyList);
+        this.guidVersionRecorder.record(guid,
+                regeneration ? GuidVersionReason.REGENERATION : GuidVersionReason.GENERATION, null,
+                () -> validateAndApplyBodies(guid, bodyList));
         return true;
     }
 
@@ -260,12 +268,22 @@ public class GuidServiceImpl implements GuidService {
     @Transactional
     public boolean updateGeneratedPortfolio(long guidId, Instant expectedUpdatedAt, List<UUID> referenceIdList,
                                              GuidDesignVo design, List<GuidBodyVo> bodyList) {
+        return this.updateGeneratedPortfolio(guidId, expectedUpdatedAt, referenceIdList, design, bodyList, false);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public boolean updateGeneratedPortfolio(long guidId, Instant expectedUpdatedAt, List<UUID> referenceIdList,
+                                             GuidDesignVo design, List<GuidBodyVo> bodyList, boolean regeneration) {
         GuidEntity guid = this.guidRepository.findForUpdateByGuidId(guidId).orElse(null);
         if (guid == null || guid.getGuidType() != GuidType.PORTFOLIO || !guid.getUpdatedAt().equals(expectedUpdatedAt)
                 || !this.portfolioReferenceRepository.getReferenceIds(guidId).equals(referenceIdList)) {
             return false;
         }
-        applyDesign(guid, design, bodyList);
+        this.guidVersionRecorder.record(guid,
+                regeneration ? GuidVersionReason.REGENERATION : GuidVersionReason.GENERATION, null,
+                () -> applyDesign(guid, design, bodyList));
         return true;
     }
 
@@ -379,8 +397,9 @@ public class GuidServiceImpl implements GuidService {
     public void delete(long guidId) {
         GuidEntity guid = this.guidRepository.findForUpdateByGuidId(guidId)
                 .orElseThrow(() -> new ApiException(ErrorCode.GUID_NOT_FOUND));
-        List<String> keyList = GuidImageVo.restoreList(guid.getContent()).stream()
-                .map(image -> GuidImageStorage.key(guidId, image.getImageId())).toList();
+        List<UUID> imageIdList = new ArrayList<>(this.guidVersionRepository.getImageIds(guidId));
+        GuidImageVo.restoreList(guid.getContent()).forEach(image -> imageIdList.add(image.getImageId()));
+        List<String> keyList = imageIdList.stream().distinct().map(id -> GuidImageStorage.key(guidId, id)).toList();
         if (!keyList.isEmpty()) {
             this.applicationEventPublisher.publishEvent(new SourceAttachmentCleanup.Removed(keyList));
         }

@@ -145,6 +145,21 @@ public interface GuidService {
                                          List<GuidBodyVo> bodyList);
 
     /**
+     * 생성 작업의 완료 트랜잭션에서 접수한 가이드와 같은 저장 상태일 때만 선택 본문을 교체한다.
+     * 가이드 행을 잠근 뒤 유형과 DB 수정 시각을 비교하며 삭제된 가이드를 다시 만들지 않는다.
+     *
+     * @param guidId 접수한 가이드 식별자
+     * @param guidType 접수 당시 가이드 유형
+     * @param expectedUpdatedAt 접수 당시 DB 수정 시각
+     * @param bodyList 검증된 전체 생성 본문
+     * @param regeneration 재생성 작업 여부
+     * @return 본문을 반영했으면 true, 삭제되거나 저장 상태가 달라졌으면 false
+     * @throws ApiException 본문 위치가 유효하지 않거나 중복된 경우
+     */
+    public boolean updateGeneratedBodies(long guidId, GuidType guidType, Instant expectedUpdatedAt,
+                                         List<GuidBodyVo> bodyList, boolean regeneration);
+
+    /**
      * 포트폴리오 생성 결과의 디자인과 본문을 동일한 잠금 안에서 교체한다.
      * @param guidId 대상 가이드
      * @param expectedUpdatedAt 접수 시점의 저장 버전
@@ -158,10 +173,24 @@ public interface GuidService {
                                             GuidDesignVo design, List<GuidBodyVo> bodyList);
 
     /**
+     * 포트폴리오 생성 결과의 디자인과 본문을 동일한 잠금 안에서 교체한다.
+     * @param guidId 대상 가이드
+     * @param expectedUpdatedAt 접수 시점의 저장 버전
+     * @param referenceIdList 접수한 첨부 버전 목록
+     * @param design 변경한 가이드 디자인
+     * @param bodyList 생성한 각 블록의 최종 본문
+     * @param regeneration 재생성 작업 여부
+     * @return 가이드가 삭제되거나 편집된 경우 false
+     * @throws ApiException 배치나 본문 위치가 올바르지 않은 경우
+     */
+    public boolean updateGeneratedPortfolio(long guidId, Instant expectedUpdatedAt, List<UUID> referenceIdList,
+                                            GuidDesignVo design, List<GuidBodyVo> bodyList, boolean regeneration);
+
+    /**
      * 식별자로 대상 가이드를 삭제한다.
      *
      * <p>쓰기 트랜잭션에서 대상 가이드 행만 삭제하여 원본 템플릿, 참조 소스와 첨부파일,
-     * 다른 가이드를 보존한다. 가이드 소유 PNG는 읽기 종료와 삭제 커밋 후 정리한다. 같은 가이드에 대한 동시 삭제는 한 건만 성공한다.
+     * 다른 가이드를 보존한다. 버전 이력을 함께 삭제하고 과거 이력을 포함한 가이드 소유 PNG는 삭제 커밋 후 정리한다. 같은 가이드에 대한 동시 삭제는 한 건만 성공한다.
      *
      * @param guidId 삭제할 가이드 식별자
      * @throws ApiException 대상이 처음부터 없거나 이미 삭제된 경우 (GUID_NOT_FOUND)

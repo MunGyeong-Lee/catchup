@@ -192,6 +192,7 @@ public class GenerationJobExecutor {
                     """.formatted(DraftGenerated.MAX_CODE_POINTS, input.getTitle(), input.getGuidType(),
                     JsonMapper.shared().writeValueAsString(target),
                     JsonMapper.shared().writeValueAsString(input.getContextList()));
+            if (!input.getInstructions().isBlank()) prompt += "추가 요청: " + input.getInstructions();
             paragraphList.add(this.aiParagraphGenerationProvider.generate(
                     job.getRequesterId(), job.getConnectionId(), targetId, prompt));
         }

@@ -18,12 +18,11 @@ import com.moon.catchup.domain.template.GridTemplatePageVo;
 import com.moon.catchup.domain.template.GridTemplateStructureVo;
 import com.moon.catchup.domain.template.TemplateBlockType;
 import com.moon.catchup.repository.guid.GuidRepository;
+import com.moon.catchup.repository.guid.GuidVersionRepository;
 import com.moon.catchup.repository.source.SourceAttachmentRepository;
-import com.moon.catchup.service.source.SourceAttachmentCleanup;
 import com.moon.catchup.service.source.SourceAttachmentTransactionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -37,7 +36,8 @@ public class GuidGridServiceImpl implements GuidGridService {
     private final SourceAttachmentRepository sourceAttachmentRepository;
     private final SourceAttachmentTransactionService sourceAttachmentTransactionService;
     private final GuidImageStorage guidImageStorage;
-    private final ApplicationEventPublisher applicationEventPublisher;
+    private final GuidVersionRepository guidVersionRepository;
+    private final GuidVersionRecorder guidVersionRecorder;
     private final TransactionTemplate transactionTemplate;
 
     @Override
@@ -100,6 +100,9 @@ public class GuidGridServiceImpl implements GuidGridService {
                 .orElseThrow(() -> new ApiException(ErrorCode.GUID_NOT_FOUND));
         GuidImageVo image = GuidImageVo.restoreList(guid.getContent()).stream()
                 .filter(item -> item.getImageId().equals(imageId)).findFirst()
+                .or(() -> this.guidVersionRepository.findImageVersion(guidId, imageId)
+                        .flatMap(version -> GuidImageVo.restoreList(version.getContent()).stream()
+                                .filter(item -> item.getImageId().equals(imageId)).findFirst()))
                 .orElseThrow(() -> new ApiException(ErrorCode.ATTACHMENT_NOT_FOUND));
         return this.guidImageStorage.read(guidId, image);
     }
@@ -135,7 +138,7 @@ public class GuidGridServiceImpl implements GuidGridService {
     }
 
     /**
-     * 기존 항목 순서를 유지하고 교체하거나 지운 PNG는 커밋 후 정리한다.
+     * 기존 항목 순서를 유지하고 교체하거나 지운 PNG는 이전 버전의 복원을 위해 보존한다.
      *
      * @param guid 잠근 가이드
      * @param field JSONB의 tables 또는 images
@@ -155,11 +158,6 @@ public class GuidGridServiceImpl implements GuidGridService {
                 if (stored.equals(replacement)) {
                     return guid.getUpdatedAt();
                 }
-                if ("images".equals(field)) {
-                    UUID previousId = UUID.fromString((String) stored.get("imageId"));
-                    this.applicationEventPublisher.publishEvent(new SourceAttachmentCleanup.Removed(
-                            List.of(GuidImageStorage.key(guid.getGuidId(), previousId))));
-                }
                 break;
             }
             index++;
@@ -173,8 +171,6 @@ public class GuidGridServiceImpl implements GuidGridService {
             itemList.add(index, replacement);
         }
         content.put(field, itemList);
-        guid.update(guid.getTitle(), content);
-        this.guidRepository.flush();
-        return this.guidRepository.getStoredUpdatedAt(guid.getGuidId());
+        return this.guidVersionRecorder.edit(guid, () -> guid.update(guid.getTitle(), content));
     }
 }

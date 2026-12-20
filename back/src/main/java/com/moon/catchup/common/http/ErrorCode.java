@@ -14,6 +14,7 @@ public enum ErrorCode {
     VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "입력한 내용을 확인해 주세요."),
     SOURCE_NOT_FOUND(HttpStatus.NOT_FOUND, "소스를 찾을 수 없어요."),
     TEMPLATE_NOT_FOUND(HttpStatus.NOT_FOUND, "템플릿을 찾을 수 없어요."),
+    GUID_VERSION_NOT_FOUND(HttpStatus.NOT_FOUND, "가이드 버전을 찾을 수 없어요."),
     GUID_NOT_FOUND(HttpStatus.NOT_FOUND, "가이드를 찾을 수 없어요."),
     GENERATION_JOB_NOT_FOUND(HttpStatus.NOT_FOUND, "생성 작업을 찾을 수 없어요."),
     GENERATION_JOB_DUPLICATE(HttpStatus.CONFLICT, "같은 대상의 생성 작업이 진행 중이에요."),

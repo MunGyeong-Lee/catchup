@@ -55,6 +55,21 @@ CREATE TABLE IF NOT EXISTS guids (
     updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- 문서별 변경 이력을 원본과 같은 트랜잭션에 저장한다. 등록 순서에는 DB 식별자를 사용한다.
+CREATE TABLE IF NOT EXISTS guid_versions (
+    version_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    guid_id bigint NOT NULL REFERENCES guids(guid_id) ON DELETE CASCADE,
+    title text NOT NULL,
+    content jsonb NOT NULL CHECK (jsonb_typeof(content) = 'object'),
+    reason text NOT NULL CHECK (reason IN ('INITIAL','MANUAL','GENERATION','REGENERATION','RESTORE')),
+    restored_from bigint,
+    document_updated_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CHECK ((reason = 'RESTORE') = (restored_from IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS guid_versions_history_idx ON guid_versions(guid_id, version_id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS guid_versions_initial_idx ON guid_versions(guid_id) WHERE reason = 'INITIAL';
+
 -- 원본을 교체할 때 새 UUID를 발급해 생성 접수 시점의 첨부 목록과 비교한다.
 CREATE TABLE IF NOT EXISTS portfolio_references (
     reference_id uuid PRIMARY KEY,

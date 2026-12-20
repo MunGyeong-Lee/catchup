@@ -18,6 +18,7 @@ import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.domain.guid.GuidImageVo;
 import com.moon.catchup.domain.source.SourceAttachmentEntity;
 import com.moon.catchup.repository.guid.GuidRepository;
+import com.moon.catchup.repository.guid.GuidVersionRepository;
 import com.moon.catchup.storage.source.SourceAttachmentStorage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,6 +34,7 @@ public class GuidImageStorage {
     private static final int MAX_BYTES = 20 * 1024 * 1024;
     private final SourceAttachmentStorage sourceAttachmentStorage;
     private final GuidRepository guidRepository;
+    private final GuidVersionRepository guidVersionRepository;
     private final TransactionTemplate transactionTemplate;
 
     /**
@@ -147,7 +149,7 @@ public class GuidImageStorage {
 
     /**
      * 기본 매일 한국 시간 04시에 catchup.attachments.cleanup-cron 설정으로 실행한다.
-     * 목록 조회 후 가이드 공유 잠금으로 업로드 확정을 기다리고 참조가 사라진 키만 삭제한다.
+     * 목록 조회 후 가이드 공유 잠금으로 업로드 확정을 기다리고 현재 문서와 모든 저장 버전에서 참조가 사라진 키만 삭제한다.
      * UUID를 재사용하지 않으므로 판정 후에는 잠금이 필요 없다. 실패한 키는 다음 실행에 재시도한다.
      */
     @Scheduled(cron = "${catchup.attachments.cleanup-cron:0 0 4 * * *}", zone = "Asia/Seoul")
@@ -165,7 +167,9 @@ public class GuidImageStorage {
                 Boolean referenced = this.transactionTemplate.execute(status ->
                         this.guidRepository.findForShareByGuidId(guidId)
                                 .map(guid -> GuidImageVo.restoreList(guid.getContent()).stream()
-                                        .anyMatch(image -> key(guidId, image.getImageId()).equals(objectKey)))
+                                        .anyMatch(image -> key(guidId, image.getImageId()).equals(objectKey))
+                                        || this.guidVersionRepository.getImageIds(guidId).stream()
+                                                .anyMatch(id -> key(guidId, id).equals(objectKey)))
                                 .orElse(false));
                 if (Boolean.FALSE.equals(referenced)) {
                     this.sourceAttachmentStorage.delete(objectKey);

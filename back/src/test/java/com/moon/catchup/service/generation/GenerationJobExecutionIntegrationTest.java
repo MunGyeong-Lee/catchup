@@ -41,6 +41,7 @@ import com.moon.catchup.domain.generation.GenerationJobFailureReason;
 import com.moon.catchup.domain.generation.GenerationJobStatus;
 import com.moon.catchup.domain.generation.GenerationTargetInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetVo;
+import com.moon.catchup.domain.generation.RegenerationMode;
 import com.moon.catchup.domain.guid.GuidBodyVo;
 import com.moon.catchup.domain.guid.GuidType;
 import com.moon.catchup.domain.guid.GuidVo;
@@ -55,6 +56,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -207,6 +209,100 @@ public class GenerationJobExecutionIntegrationTest {
                         .doesNotContain(SENSITIVE_MESSAGE, this.requesterId.toString(), this.connectionId.toString()));
         assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getStatus())
                 .isEqualTo(GenerationJobStatus.RUNNING);
+    }
+
+    /**
+     * 최초 생성한 문서에서 재생성 모드별 공통 설계 호출 수와 보호된 블록을 확인한다.
+     * @param mode 잠금 범위
+     */
+    @ParameterizedTest
+    @EnumSource(RegenerationMode.class)
+    public void regeneratesAppliedPortfolioOnlyWithinScope(RegenerationMode mode) {
+        this.insertPortfolio("네이비 스타일");
+        String image = "data:image/jpeg;base64,ZmFrZQ==";
+        this.insertReference(image);
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of(image)), eq(true)))
+                .thenReturn(PortfolioComponentsTest.PLAN, PortfolioComponentsTest.PLAN.replace("간결한 네이비", "새 공통 스타일"));
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
+                .thenReturn(PortfolioComponentsTest.BODY);
+        this.runGeneration(this.generationInputService.createForAll(this.guidId));
+        JsonNode before = JsonMapper.shared().readTree(this.portfolioDesign()).get("pages");
+        JsonNode firstBlock = before.get(0).at("/design/blocks/1");
+        String id = firstBlock.at("/content/1/id").asString();
+        assertThat(id).isNotBlank();
+        assertThatThrownBy(() -> this.generationInputService.createForAll(this.guidId)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> this.generationInputService.createForSelected(this.guidId,
+                List.of(GenerationTargetVo.ofBlock(1, 1)))).isInstanceOf(ApiException.class);
+        String response = switch (mode) {
+            case BODY -> """
+                    {"components":[{"id":"%s","text":"재작성한 문구"}]}
+                    """.formatted(id);
+            case DESIGN -> """
+                    {"components":[{"id":"%s","align":"CENTER","color":"#225588"}]}
+                    """.formatted(id);
+            case BLOCKS, ALL -> PortfolioComponentsTest.BODY.replace("새 본문", "재작성한 문구");
+        };
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
+                .thenReturn(response);
+        List<GenerationTargetVo> targetList = switch (mode) {
+            case ALL -> List.of();
+            case BODY -> List.of(GenerationTargetVo.ofBlock(1, 1, List.of("body")));
+            default -> List.of(GenerationTargetVo.ofBlock(1, 1));
+        };
+        GenerationInputVo input = this.generationInputService.createForRegeneration(
+                this.guidId, mode, "성과를 먼저 설명", targetList);
+        this.runGeneration(input);
+        int calls = mode == RegenerationMode.ALL ? 2 : 1;
+        verify(this.aiParagraphGenerationProvider, times(calls)).generatePortfolio(any(), any(), anyString(),
+                eq(List.of(image)), eq(true));
+        verify(this.aiParagraphGenerationProvider, times(calls)).generatePortfolio(any(), any(), contains("성과를 먼저 설명"),
+                eq(List.of()), eq(false));
+        JsonNode after = JsonMapper.shared().readTree(this.portfolioDesign()).get("pages");
+        JsonNode updated = after.get(0).at("/design/blocks/1");
+        assertThat(updated.at("/content/0")).isEqualTo(firstBlock.at("/content/0"));
+        assertThat(after.get(0).at("/design/blocks/2")).isEqualTo(before.get(0).at("/design/blocks/2"));
+        if (mode == RegenerationMode.ALL) {
+            assertThat(after.get(1).at("/design/designAnalysis").asString()).isEqualTo("새 공통 스타일");
+            assertThat(after.get(1).at("/design/blocks/1/content/0/text").asString()).isEqualTo("재작성한 문구");
+        } else {
+            assertThat(after.get(1)).isEqualTo(before.get(1));
+        }
+        if (mode == RegenerationMode.DESIGN) {
+            assertThat(updated.at("/content/1/align").asString()).isEqualTo("CENTER");
+            assertThat(updated.at("/content/1/text").asString()).isEqualTo("새 본문");
+        } else {
+            assertThat(updated.at("/content/1/text").asString()).isEqualTo("재작성한 문구");
+        }
+        if (mode == RegenerationMode.BODY || mode == RegenerationMode.DESIGN) {
+            assertThat(updated.at("/content/1/id").asString()).isEqualTo(id);
+        }
+        assertThat(this.jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM guid_versions WHERE guid_id = ? AND reason = 'REGENERATION'
+                """, Integer.class, this.guidId)).isEqualTo(1);
+    }
+
+    /**
+     * 워커가 검증된 가이드와 작업을 저장할 때까지 기다린다.
+     * @param input 생성 또는 재생성 입력
+     */
+    private void runGeneration(GenerationInputVo input) {
+        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId, input);
+        Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getApplicationStatus())
+                        .isEqualTo(GenerationJobApplicationStatus.APPLIED));
+    }
+
+    /** 생성 전 마커와 직접 작성 블록 및 선택 범위와 다른 모드는 재생성할 수 없다. */
+    @Test
+    public void rejectsInvalidRegenerationScope() {
+        this.insertPortfolio("간결한 스타일");
+        List<GenerationTargetVo> selected = List.of(GenerationTargetVo.ofBlock(1, 1, List.of("body")));
+        for (RegenerationMode mode : RegenerationMode.values()) {
+            assertThatThrownBy(() -> this.generationInputService.createForRegeneration(this.guidId, mode, "", selected))
+                    .isInstanceOf(ApiException.class);
+        }
+        assertThatThrownBy(() -> this.generationInputService.createForRegeneration(this.guidId,
+                RegenerationMode.ALL, "", List.of())).isInstanceOf(ApiException.class);
     }
 
     /** 문서 한 번과 AI 대상 두 번을 호출하고 첫 결과와 수동 블록을 다음 요청의 문맥에 포함한다. */
@@ -439,6 +535,38 @@ public class GenerationJobExecutionIntegrationTest {
                 .extracting(GuidBodyVo::getPageNumber, GuidBodyVo::getTargetId, GuidBodyVo::getText)
                 .containsExactlyInAnyOrder(tuple(1, 9, "상황"), tuple(1, 2, "행동"), tuple(1, 3, "성과"),
                         tuple(2, 4, "동기"), tuple(2, 6, "경험"), tuple(2, 7, "계획"));
+    }
+
+    /** 새 재생성 필드가 없는 기존 스냅샷은 최초 생성으로 복원한다. */
+    @Test
+    public void readsSnapshotWithoutRegenerationFields() {
+        GenerationInputVo legacy = JsonMapper.shared().readValue("""
+                {"documentId":1,"guidType":"RESUME","title":"기존 문서",
+                 "requestedDocumentUpdatedAt":"2026-12-13T10:11:12Z","contextList":[],"targetList":[{
+                 "current":{"position":{"pageNumber":1,"blockId":1},"title":"경험","orderInPage":1},
+                 "materialList":[]}]}
+                """, GenerationInputVo.class);
+        assertThat(legacy.getInstructions()).isEmpty();
+        assertThat(legacy.getRegenerationMode()).isNull();
+        assertThat(legacy.isSelected()).isFalse();
+        GenerationJobEntity job = new GenerationJobEntity(this.requesterId, this.connectionId, legacy);
+        assertThat(job.getInput().getTargetList().getFirst().getCurrent().getPosition())
+                .isEqualTo(GenerationTargetVo.ofBlock(1, 1));
+    }
+
+    /** 기존 자기소개서 요청은 본문 모드만 허용하고 선택 문항에 추가 지침을 전달한다. */
+    @Test
+    public void includesRegenerationInstructionsInCoverLetter() {
+        this.insertCoverLetter();
+        List<GenerationTargetVo> selected = List.of(GenerationTargetVo.ofParagraph(1, 9));
+        assertThatThrownBy(() -> this.generationInputService.createForRegeneration(this.guidId, RegenerationMode.DESIGN,
+                "정렬 변경", selected)).isInstanceOf(ApiException.class);
+        when(this.aiParagraphGenerationProvider.generateCoverLetterAnswer(any(), any(), anyString())).thenReturn("""
+                {"paragraphs":[{"paragraphId":9,"content":"성과 먼저"}]}
+                """);
+        this.runGeneration(this.generationInputService.createForRegeneration(this.guidId, RegenerationMode.BODY,
+                "성과 강조", selected));
+        verify(this.aiParagraphGenerationProvider).generateCoverLetterAnswer(any(), any(), contains("성과 강조"));
     }
 
     /** 여러 문항의 일부를 선택하면 해당 문항의 기존 본문과 지침을 함께 보내고 선택한 위치만 바꾼다. */

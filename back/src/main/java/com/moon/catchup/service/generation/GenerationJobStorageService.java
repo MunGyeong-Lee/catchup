@@ -99,8 +99,11 @@ public class GenerationJobStorageService {
             int targetId = position.getBlockId() == null ? position.getParagraphId() : position.getBlockId();
             bodyList.add(GuidBodyVo.of(position.getPageNumber(), targetId, draftList.get(index)));
         }
-        boolean applied = this.guidService.updateGeneratedBodies(job.getDocumentId(), input.getGuidType(),
-                job.getRequestedDocumentUpdatedAt(), bodyList);
+        boolean applied = input.getRegenerationMode() == null
+                ? this.guidService.updateGeneratedBodies(job.getDocumentId(), input.getGuidType(),
+                        job.getRequestedDocumentUpdatedAt(), bodyList)
+                : this.guidService.updateGeneratedBodies(job.getDocumentId(), input.getGuidType(),
+                        job.getRequestedDocumentUpdatedAt(), bodyList, true);
         job.markSucceeded(applied ? GenerationJobApplicationStatus.APPLIED
                 : GenerationJobApplicationStatus.EDIT_CONFLICT, draftList);
     }
@@ -127,8 +130,12 @@ public class GenerationJobStorageService {
                 throw new IllegalArgumentException("Unexpected portfolio target");
             }
         }
-        boolean applied = this.guidService.updateGeneratedPortfolio(job.getDocumentId(),
-                job.getRequestedDocumentUpdatedAt(), input.getPortfolio().getReferenceIdList(), design, bodyList);
+        List<UUID> referenceIdList = input.getPortfolio().getReferenceIdList();
+        boolean applied = input.getRegenerationMode() == null
+                ? this.guidService.updateGeneratedPortfolio(job.getDocumentId(), job.getRequestedDocumentUpdatedAt(),
+                        referenceIdList, design, bodyList)
+                : this.guidService.updateGeneratedPortfolio(job.getDocumentId(), job.getRequestedDocumentUpdatedAt(),
+                        referenceIdList, design, bodyList, true);
         job.markSucceeded(applied ? GenerationJobApplicationStatus.APPLIED
                 : GenerationJobApplicationStatus.EDIT_CONFLICT, bodyList.stream().map(GuidBodyVo::getText).toList());
     }

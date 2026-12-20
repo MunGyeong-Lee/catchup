@@ -55,6 +55,37 @@ public final class GuidVo {
     }
 
     /**
+     * 가이드의 불변 메타데이터와 지정한 시점의 내용을 결합한다.
+     * @param guid 원본 가이드
+     * @param version 해당 가이드가 보유한 이력
+     * @param updatedAt 조회한 시점 또는 복원 후의 DB 수정 시각
+     */
+    private GuidVo(GuidEntity guid, GuidVersionEntity version, Instant updatedAt) {
+        this.guidId = guid.getGuidId();
+        this.guidType = guid.getGuidType();
+        this.title = version.getTitle();
+        this.status = guid.getStatus();
+        this.createdAt = guid.getCreatedAt();
+        this.updatedAt = updatedAt;
+        this.content = switch (this.guidType) {
+            case COVER_LETTER -> CoverLetterGuidContentVo.from(version.getContent());
+            case RESUME, CAREER_DESCRIPTION, PORTFOLIO -> GridGuidContentVo.from(version.getContent());
+        };
+        this.bodyList = GuidBodyVo.restoreList(version.getContent());
+    }
+
+    /**
+     * 저장된 이력에서 일반 상세 조회와 같은 가이드를 만든다.
+     * @param guid 원본 가이드
+     * @param version 해당 가이드가 보유한 이력
+     * @param updatedAt 상세 응답에 표시할 DB 수정 시각
+     * @return 지정한 시점의 가이드
+     */
+    public static GuidVo from(GuidEntity guid, GuidVersionEntity version, Instant updatedAt) {
+        return new GuidVo(guid, version, updatedAt);
+    }
+
+    /**
      * 등록할 가이드를 작성 중 상태로 만든다.
      *
      * @param guidType 가이드 유형

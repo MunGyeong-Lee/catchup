@@ -2,6 +2,8 @@ package com.moon.catchup.service.guid;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -40,6 +42,7 @@ public class GuidUpdateTest {
     @Mock private TemplateRepository templateRepository;
     @Mock private SourceRepository sourceRepository;
     @Mock private SourceEntity source;
+    @Mock private GuidVersionRecorder guidVersionRecorder;
     @InjectMocks private GuidServiceImpl guidService;
 
     /** 없는 가이드에는 상세 조회와 같은 오류를 반환한다. */
@@ -69,6 +72,10 @@ public class GuidUpdateTest {
                   {"page_number":1,"blocks":[{"block_id":3,"example":"수정한 예시"}]}]}
                 """, GuidUpdateRequest.class);
 
+        when(this.guidVersionRecorder.edit(eq(guid), any(Runnable.class))).thenAnswer(call -> {
+            call.getArgument(1, Runnable.class).run();
+            return guid.getUpdatedAt();
+        });
         this.guidService.update(GUID_ID, req);
 
         assertThat(guid.getTitle()).isEqualTo("수정한 제목");
