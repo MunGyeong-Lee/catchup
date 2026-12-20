@@ -69,7 +69,7 @@ test('saves through the existing PUT endpoint and accepts an empty common respon
     async () => Response.json({ error: null, error_message: null, response: null }))
   await saveGuideUpdate('17', payload)
   assert.deepEqual(request.mock.calls[0].arguments, ['/api/documents/17', {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Catchup-Request': '1' }, body: JSON.stringify(payload),
   }])
 })
 

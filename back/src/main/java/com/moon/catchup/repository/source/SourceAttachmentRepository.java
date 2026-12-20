@@ -9,6 +9,7 @@ import com.moon.catchup.domain.source.SourceAttachmentEntity;
 import com.moon.catchup.domain.source.SourceAttachmentSummaryVo;
 import com.moon.catchup.domain.source.StoredAttachmentVo;
 import com.moon.catchup.domain.source.UploadAttemptVo;
+import com.moon.catchup.repository.OwnedRepository;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -20,6 +21,10 @@ import org.springframework.data.repository.query.Param;
 /** 첨부 메타데이터와 업로드 예약을 DB에서 관리한다. */
 public interface SourceAttachmentRepository
         extends Repository<SourceAttachmentEntity, UUID>, SourceAttachmentRemovalRepository {
+    /** 첨부 식별자만 전달되는 경로에서도 소스의 소유자를 함께 검사한다. */
+    public static final String OWN_SOURCE = " AND attachment.sourceId IN (SELECT item.id FROM SourceEntity item WHERE "
+            + OwnedRepository.OWNER_CONDITION + ")";
+
     /**
      * 가이드 사본을 저장하는 동안 첨부 삭제와 교체를 막는다.
      *
@@ -27,6 +32,7 @@ public interface SourceAttachmentRepository
      * @return 잠근 첨부 또는 빈 값
      */
     @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT attachment FROM SourceAttachmentEntity attachment WHERE attachment.id = :id" + OWN_SOURCE)
     public Optional<SourceAttachmentEntity> findForShareById(UUID id);
 
     /**
@@ -35,7 +41,8 @@ public interface SourceAttachmentRepository
      * @param sourceIdList 비어 있지 않은 목록 페이지의 소스 식별자 목록
      * @return 첨부가 있는 소스의 중복 없는 식별자 집합
      */
-    @Query("select distinct attachment.sourceId from SourceAttachmentEntity attachment where attachment.sourceId in :sourceIdList")
+    @Query("SELECT DISTINCT attachment.sourceId FROM SourceAttachmentEntity attachment "
+            + "WHERE attachment.sourceId IN :sourceIdList" + OWN_SOURCE)
     public Set<Long> findSourceIdsWithAttachments(@Param("sourceIdList") List<Long> sourceIdList);
 
     /**
@@ -68,9 +75,9 @@ public interface SourceAttachmentRepository
      */
     @Modifying
     @NativeQuery("""
-            INSERT INTO upload_attempts (request_id, object_keys, target_source_id)
-            VALUES (:requestId, :objectKeys, :targetSourceId) ON CONFLICT DO NOTHING
-            """)
+            INSERT INTO upload_attempts (request_id, object_keys, target_source_id, owner_id)
+            VALUES (:requestId, :objectKeys, :targetSourceId,
+            """ + OwnedRepository.CURRENT_OWNER + ") ON CONFLICT DO NOTHING")
     public void insertAttempt(@Param("requestId") UUID requestId, @Param("objectKeys") String objectKeys,
                               @Param("targetSourceId") Long targetSourceId);
 
@@ -96,12 +103,13 @@ public interface SourceAttachmentRepository
     @NativeQuery("""
             SELECT object_keys AS "objectKeys", source_id AS "sourceId", target_source_id AS "targetSourceId",
                    (completed_at IS NOT NULL OR source_id IS NOT NULL) AS completed
-            FROM upload_attempts WHERE request_id = :requestId FOR UPDATE
-            """)
+            FROM upload_attempts WHERE request_id = :requestId
+            AND owner_id IS NOT DISTINCT FROM
+            """ + OwnedRepository.CURRENT_OWNER + " FOR UPDATE")
     public Optional<AttemptRow> findAttemptForUpdate(@Param("requestId") UUID requestId);
 
     /**
-     * 이미 잠긴 예약을 기다리지 않고 복구할 수 있는 예약만 잠근다.
+     * 시스템 복구 작업에서만 사용자에 관계없이 이미 잠긴 예약을 건너뛰고 남은 예약을 잠근다.
      *
      * @param requestId 재시도 시 재사용하는 업로드 요청 식별자
      * @return 잠근 업로드 예약 행 또는 잠글 대상이 없으면 빈 값
@@ -209,8 +217,7 @@ public interface SourceAttachmentRepository
      */
     @Query("""
             SELECT attachment FROM SourceAttachmentEntity attachment WHERE attachment.sourceId = :sourceId
-            ORDER BY attachment.createdAt, attachment.id
-            """)
+            """ + OWN_SOURCE + " ORDER BY attachment.createdAt, attachment.id")
     public List<SourceAttachmentEntity> getAttachments(@Param("sourceId") long sourceId);
 
     /**
@@ -234,7 +241,7 @@ public interface SourceAttachmentRepository
     @Query("""
             SELECT attachment FROM SourceAttachmentEntity attachment
             WHERE attachment.sourceId = :sourceId AND attachment.id = :attachmentId
-            """)
+            """ + OWN_SOURCE)
     public Optional<SourceAttachmentEntity> getAttachment(
             @Param("sourceId") long sourceId, @Param("attachmentId") UUID attachmentId);
 
@@ -246,7 +253,8 @@ public interface SourceAttachmentRepository
      * @param sourceId 잠근 소스 식별자
      * @return 현재 첨부 식별자 집합
      */
-    @Query("SELECT attachment.id FROM SourceAttachmentEntity attachment WHERE attachment.sourceId = :sourceId")
+    @Query("SELECT attachment.id FROM SourceAttachmentEntity attachment WHERE attachment.sourceId = :sourceId"
+            + OWN_SOURCE)
     public Set<UUID> getAttachmentIds(@Param("sourceId") long sourceId);
 
     /** 잠근 업로드 예약의 예약 키와 완료 상태를 읽는 프로젝션이다. */

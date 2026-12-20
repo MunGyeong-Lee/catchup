@@ -1,3 +1,4 @@
+import { apiFetch } from './apiFetch.js'
 import { useEffect, useRef, useState } from 'react'
 import { AiSettings } from './AiConnectionPanel.jsx'
 import GenerationJobList from './GenerationJobList.jsx'
@@ -125,7 +126,7 @@ export default function SourceList({
   async function prepareDelete(source) {
     setPending(true)
     try {
-      const response = await fetch(`/api/sources/${source.sourceId}`, { cache: 'no-store' })
+      const response = await apiFetch(`/api/sources/${source.sourceId}`, { cache: 'no-store' })
       if (response.status === 404) {
         notify('error', '소스를 찾을 수 없어요.')
         return
@@ -144,7 +145,7 @@ export default function SourceList({
   async function deleteSource() {
     setDeleting(true)
     try {
-      const response = await fetch(`/api/sources/${confirming.sourceId}`, { method: 'DELETE' })
+      const response = await apiFetch(`/api/sources/${confirming.sourceId}`, { method: 'DELETE' })
       if (response.status === 404) {
         notify('error', '소스를 찾을 수 없어요.')
         return

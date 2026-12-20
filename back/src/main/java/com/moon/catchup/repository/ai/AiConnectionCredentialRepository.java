@@ -8,9 +8,9 @@ import java.util.UUID;
 /** 계정 연결 자격을 저장하고 같은 등록의 갱신과 해제를 직렬화한다. */
 public interface AiConnectionCredentialRepository {
     /**
-     * 현재 설치 파일을 읽는다. 대기 중인 쓰기와 경합하면 마지막으로 교체된 값을 읽는다.
+     * 로그인한 계정의 연결 파일을 읽는다. 대기 중인 쓰기와 경합하면 마지막으로 교체된 값을 읽는다.
      *
-     * @return 설치 사용자를 발급한 적이 없으면 빈 값
+     * @return ChatGPT 연결을 시작한 적이 없으면 빈 값
      */
     public Optional<AiInstallationConnectionVo> loadInstallation();
 
@@ -29,19 +29,19 @@ public interface AiConnectionCredentialRepository {
      */
     public Optional<LockedInstallation> tryLockInstallation();
 
-    /** 잠긴 설치의 사용자 및 현재 연결을 변경한다. */
+    /** 잠금을 획득한 계정의 연결 정보를 읽고 변경한다. */
     public interface LockedInstallation extends AutoCloseable {
         /**
-         * 설치 사용자가 없으면 단 한 번 발급하여 저장한다.
+         * 연결 정보가 없으면 현재 로그인 사용자의 식별자로 최초 등록한다.
          *
-         * @return 기존 또는 새 설치 사용자와 현재 연결
+         * @return 계정 식별자와 현재 연결
          */
         public AiInstallationConnectionVo getOrCreate();
 
         /**
          * 현재 연결을 원자적으로 교체한다.
          *
-         * @param installation 같은 설치 사용자와 저장이 완료된 연결
+         * @param installation 같은 로그인 사용자와 저장이 완료된 연결
          */
         public void save(AiInstallationConnectionVo installation);
 

@@ -1,3 +1,4 @@
+import { apiFetch } from './apiFetch.js'
 const connectionPath = '/api/ai/connection'
 const pendingOperations = new Set(['SIGNING_IN', 'DISCONNECTING'])
 const operationStatuses = new Set([...pendingOperations, 'IDLE', 'SUCCEEDED', 'CANCELED', 'FAILED'])
@@ -23,10 +24,9 @@ async function requestAiConnection(action, signal, signInId) {
   const { method, path, expectedStatus } = action === 'cancel'
     ? { method: 'DELETE', path: `${connectionPath}/sign-ins/${signInId}`, expectedStatus: 200 }
     : requests[action]
-  const headers = method === 'GET' ? undefined : { 'X-Catchup-Request': '1' }
-  const response = await fetch(path, { method, headers, cache: 'no-store', signal })
+  const response = await apiFetch(path, { method, cache: 'no-store', signal })
   const body = await response.json().catch(() => null)
-  if (response.status === 403 && body?.error === 'AI_CONNECTION_FORBIDDEN') {
+  if (response.status === 403 && ['ACCESS_DENIED', 'AI_CONNECTION_FORBIDDEN'].includes(body?.error)) {
     throw new AiConnectionForbiddenError()
   }
   if (method !== 'GET' && response.status === 409 && body?.error === 'AI_CONNECTION_BUSY') {

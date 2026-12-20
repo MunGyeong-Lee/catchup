@@ -172,7 +172,7 @@ public class GuidDeleteIntegrationTest {
         assertThat(parameter.path("required").asBoolean()).isTrue();
         assertThat(parameter.path("schema").path("type").asString()).isEqualTo("integer");
         assertThat(parameter.path("schema").path("format").asString()).isEqualTo("int64");
-        assertThat(operation.path("responses").propertyNames()).containsExactlyInAnyOrder("200", "400", "404", "409");
+        assertThat(operation.path("responses").propertyNames()).containsExactlyInAnyOrder("200", "400", "401", "403", "404", "409");
     }
 
     /**

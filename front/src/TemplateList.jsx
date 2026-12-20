@@ -1,3 +1,4 @@
+import { apiFetch } from './apiFetch.js'
 import { useEffect, useState } from 'react'
 import ListPagination from './ListPagination.jsx'
 import { PageState } from './UiFeedback.jsx'
@@ -8,7 +9,7 @@ const TEMPLATE_PAGE_SIZE = 9
 
 async function fetchTemplatePage(pageNumber, signal) {
   const query = new URLSearchParams({ page_number: pageNumber, page_size: TEMPLATE_PAGE_SIZE })
-  const response = await fetch(`/api/templates?${query}`, { signal, cache: 'no-store' })
+  const response = await apiFetch(`/api/templates?${query}`, { signal, cache: 'no-store' })
   if (!response.ok) throw new Error('Template list request failed')
 
   const payload = await response.json()

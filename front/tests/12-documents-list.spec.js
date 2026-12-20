@@ -1,3 +1,4 @@
+import { loginFixture, mockAccount, testApi } from './account.cjs'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
@@ -18,6 +19,7 @@ test('lists saved guides, retries a failed request, and returns from page-two de
   const browser = await chromium.launch({ executablePath: chromiumPath })
   try {
     const page = await browser.newPage()
+    await loginFixture(page)
     page.setDefaultTimeout(10000)
     const listUrl = number => url => url.pathname === '/api/documents'
       && url.searchParams.get('page_number') === String(number)
@@ -96,7 +98,7 @@ test('lists saved guides, retries a failed request, and returns from page-two de
 })
 
 async function postFixture(page, path, data) {
-  const response = await page.request.post(new URL(path, browserUrl).href, { data })
+  const response = await testApi(page).post(new URL(path, browserUrl).href, { data })
   assert.equal(response.status(), 201, await response.text())
   return (await response.json()).response
 }
@@ -110,6 +112,7 @@ test('keeps library navigation available on the guide list', browserOptions, asy
     await page.route('**/api/**', route => route.fulfill({
       json: { error: null, response: { items: [], pageNumber: 1, totalPages: 0 } },
     }))
+    await mockAccount(page)
     await page.goto(browserUrl)
     const navigation = page.getByRole('navigation', { name: '소스 카테고리' })
     const tab = name => navigation.getByRole('button', { name, exact: true })
@@ -117,7 +120,8 @@ test('keeps library navigation available on the guide list', browserOptions, asy
       await tab('가이드 목록').click()
       await page.getByRole('heading', { name: '가이드 목록', exact: true }).waitFor()
       assert.equal(await navigation.locator('[aria-current="page"]').innerText(), '가이드 목록')
-      assert.deepEqual(await navigation.getByRole('button').allTextContents(), ['자료보관', '템플릿', '가이드 목록', 'AI 설정'])
+      assert.deepEqual(await navigation.locator('.career-nav-links button').allTextContents(),
+        ['자료보관', '템플릿', '가이드 목록', 'AI 생성 작업', 'AI 설정'])
       assert.equal(await page.getByRole('button', { name: '보관함으로' }).count(), 0)
       assert.equal(await page.getByRole('group', { name: '소스 유형 필터' }).count(), 0)
       await tab(destination).click()

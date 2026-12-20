@@ -1,3 +1,4 @@
+import { apiFetch } from './apiFetch.js'
 export const documentDownloadFormats = ['PDF', 'DOCX', 'JPG']
 export const documentDownloadFailureMessage = '문서를 내려받지 못했어요. 다시 시도해 주세요.'
 
@@ -58,7 +59,7 @@ export async function fetchDocumentDownload(documentId, format, signal, beforeDo
   }
   let response
   try {
-    response = await fetch(endpoint, request)
+    response = await apiFetch(endpoint, request)
   } catch (cause) {
     throw new Error(documentDownloadFailureMessage, { cause })
   }

@@ -236,7 +236,7 @@ public class GenerationJobStatusIntegrationTest {
         JsonNode api = this.jsonMapper.readTree(this.httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
                 .join().body());
         JsonNode operation = api.get("paths").get("/api/generation-jobs/{jobId}").get("get");
-        assertThat(operation.get("responses").propertyNames()).containsExactlyInAnyOrder("200", "400", "403", "404", "500");
+        assertThat(operation.get("responses").propertyNames()).containsExactlyInAnyOrder("200", "400", "401", "403", "404", "500");
         assertThat(operation.at("/responses/200").toString()).contains("GenerationJobStatusResponse", "ResponseVo");
         assertThat(operation.at("/parameters/0/name").asString()).isEqualTo("jobId");
         assertThat(operation.at("/parameters/0/schema/format").asString()).isEqualTo("uuid");

@@ -68,7 +68,7 @@ public class GenerationJobFeedIntegrationTest {
     public void cleanUp() {
         this.jdbcTemplate.update("DELETE FROM generation_jobs WHERE requester_id IN (?, ?)", this.requesterId, this.otherId);
         this.jdbcTemplate.update("DELETE FROM guids WHERE guid_id = ?", this.guidId);
-        this.client.close();
+        this.client.shutdownNow();
     }
 
     /** 같은 접수 시각은 UUID 내림차순으로 정렬하고 페이지 밖과 삭제된 가이드를 구분한다. */
@@ -234,9 +234,14 @@ public class GenerationJobFeedIntegrationTest {
         HttpRequest.Builder builder = this.request("/events" + query).header("Accept", "text/event-stream");
         if (lastEventId != null) builder.header("Last-Event-ID", lastEventId);
         HttpResponse<Stream<String>> response = this.client.send(builder.build(), HttpResponse.BodyHandlers.ofLines());
-        assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(response.headers().firstValue("Content-Type").orElse("")).contains("text/event-stream");
-        return response.body();
+        try {
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.headers().firstValue("Content-Type").orElse("")).contains("text/event-stream");
+            return response.body();
+        } catch (AssertionError failure) {
+            response.body().close();
+            throw failure;
+        }
     }
 
     private static Map<String, String> readEvent(Iterator<String> lines) throws Exception {

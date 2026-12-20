@@ -1,3 +1,4 @@
+const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { join } = require('node:path')
@@ -13,13 +14,14 @@ test('edits selected text, paragraphs, dividers and a generated card on a templa
   const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
   const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
   const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1440, height: 1050 } })
+  await loginFixture(page)
   page.setDefaultTimeout(8000)
   const ids = []
   const failures = []
   page.on('pageerror', error => failures.push(error.message))
   t.after(async () => {
     try {
-      for (const id of ids) await page.request.delete('/api/templates/' + id)
+      for (const id of ids) await testApi(page).delete('/api/templates/' + id)
     } finally {
       await browser.close()
     }
@@ -35,7 +37,7 @@ test('edits selected text, paragraphs, dividers and a generated card on a templa
     1: { x: 0, y: 0, width: 170, height: 100, zIndex: 1, mode: 'MANUAL', content: [{ id: 'intro', type: 'TEXT', text: '도입' }] },
     2: { x: 0, y: 105, width: 170, height: 80, zIndex: 2, mode: 'AI', content: [card] },
   } }
-  const created = await page.request.post('/api/templates', { data: {
+  const created = await testApi(page).post('/api/templates', { data: {
     title, document_type: 'PORTFOLIO', structure: { pages: [{ orientation: 'PORTRAIT', blocks, design }] },
   } })
   assert.ok(created.ok(), await created.text())

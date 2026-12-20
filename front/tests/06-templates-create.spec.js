@@ -1,3 +1,4 @@
+import { loginFixture } from './account.cjs'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
@@ -56,6 +57,7 @@ async function openEditor(run) {
   const browser = await chromium.launch({ executablePath: chromiumPath })
   try {
     const page = await browser.newPage()
+    await loginFixture(page)
     page.setDefaultTimeout(10000)
     await page.goto(browserUrl)
     const heading = page.locator('.career-library-heading')

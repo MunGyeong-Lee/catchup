@@ -1,3 +1,4 @@
+import { apiFetch } from './apiFetch.js'
 import { useEffect, useRef, useState } from 'react'
 import { AiSettings, GuideGenerationActions } from './AiConnectionPanel.jsx'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
@@ -23,7 +24,7 @@ import { isParagraphTemplate, restoreTemplateDraft, templateDocumentTypes } from
 import './GuideEditor.css'
 
 async function fetchData(url, signal) {
-  const response = await fetch(url, { signal, cache: 'no-store' })
+  const response = await apiFetch(url, { signal, cache: 'no-store' })
   const body = await response.json()
   if (!response.ok || body.error !== null || !body.response) {
     throw new Error(body.error_message || '요청을 처리하지 못했어요.')
@@ -517,7 +518,7 @@ function GuideDraft({
         if (settingsDirty) await refreshSavedGuide()
         return true
       }
-      const response = await fetch('/api/documents', {
+      const response = await apiFetch('/api/documents', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...buildGuideRequest(templateId, template, title, pageEdits),

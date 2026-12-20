@@ -1,3 +1,4 @@
+const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { test } = require('node:test')
@@ -11,11 +12,12 @@ test('edits card fields on the guide canvas and preserves the source and neighbo
   const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
   const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
   const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1440, height: 960 } })
+  await loginFixture(page)
   page.setDefaultTimeout(15000)
   const title = '카드 편집 ' + randomUUID().slice(0, 8)
   const button = name => page.getByRole('button', { name, exact: true })
   async function request(method, path, data) {
-    const response = await page.request.fetch(path, { method, data })
+    const response = await testApi(page).fetch(path, { method, data })
     const result = await response.json()
     assert.ok(response.ok(), JSON.stringify(result))
     return result.response
@@ -87,7 +89,7 @@ test('edits card fields on the guide canvas and preserves the source and neighbo
   assert.deepEqual(await request('GET', templatePath), original)
   await open()
   await block.getByText('140ms').waitFor()
-  const response = await page.request.post(documentPath + '/export', { data: { format: 'PDF' } })
+  const response = await testApi(page).post(documentPath + '/export', { data: { format: 'PDF' } })
   assert.equal(response.status(), 200)
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
   const file = getDocument({ data: new Uint8Array(await response.body()) })

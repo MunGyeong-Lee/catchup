@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-/** 현재 설치 사용자의 AI 생성 작업 목록과 변경 알림을 제공한다. */
+/** 현재 로그인 사용자의 AI 생성 작업 목록과 변경 알림을 제공한다. */
 @RestController
 @RequestMapping("/api/generation-jobs")
 @RequiredArgsConstructor

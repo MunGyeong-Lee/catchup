@@ -165,7 +165,7 @@ public class GuidImageStorage {
             try {
                 long guidId = Long.parseLong(objectKey.split("/")[1]);
                 Boolean referenced = this.transactionTemplate.execute(status ->
-                        this.guidRepository.findForShareByGuidId(guidId)
+                        this.guidRepository.findForImageCleanupByGuidId(guidId)
                                 .map(guid -> GuidImageVo.restoreList(guid.getContent()).stream()
                                         .anyMatch(image -> key(guidId, image.getImageId()).equals(objectKey))
                                         || this.guidVersionRepository.getImageIds(guidId).stream()

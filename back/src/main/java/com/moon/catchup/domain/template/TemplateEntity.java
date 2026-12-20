@@ -2,7 +2,7 @@ package com.moon.catchup.domain.template;
 
 import java.util.Map;
 
-import com.moon.catchup.domain.BaseEntity;
+import com.moon.catchup.domain.OwnedEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -22,7 +22,7 @@ import org.hibernate.type.SqlTypes;
 @Table(name = "templates")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-public class TemplateEntity extends BaseEntity {
+public class TemplateEntity extends OwnedEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "template_id")

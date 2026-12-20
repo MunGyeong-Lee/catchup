@@ -1,3 +1,4 @@
+import { apiFetch } from './apiFetch.js'
 import { isParagraphTemplate, restoreTemplateDraft } from './templateDraft.js'
 
 function restoreMaterials(materials) {
@@ -34,7 +35,7 @@ export function restoreGuideDraft(guide) {
 }
 
 export async function fetchGuideDraft(guideId, signal) {
-  const response = await fetch(`/api/documents/${encodeURIComponent(guideId)}`, { signal, cache: 'no-store' })
+  const response = await apiFetch(`/api/documents/${encodeURIComponent(guideId)}`, { signal, cache: 'no-store' })
   const body = await response.json()
   if (response.status === 404 && body.error === 'GUID_NOT_FOUND') return null
   if (!response.ok || body.error !== null || !body.response) throw new Error('Guide detail failed')
@@ -108,7 +109,7 @@ export async function deleteGuide(guideId) {
   let response
   let body
   try {
-    response = await fetch(`/api/documents/${encodeURIComponent(guideId)}`, { method: 'DELETE' })
+    response = await apiFetch(`/api/documents/${encodeURIComponent(guideId)}`, { method: 'DELETE' })
     body = await response.json()
   } catch {
     throw new Error(fallback)
@@ -119,7 +120,7 @@ export async function deleteGuide(guideId) {
 }
 
 export async function saveGuideUpdate(guideId, payload) {
-  const response = await fetch(`/api/documents/${encodeURIComponent(guideId)}`, {
+  const response = await apiFetch(`/api/documents/${encodeURIComponent(guideId)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -135,7 +136,7 @@ export async function saveGuideUpdate(guideId, payload) {
 export async function fetchSourcePage(pageNumber, sourceType, signal) {
   const query = new URLSearchParams({ page_number: pageNumber, page_size: 9 })
   if (sourceType) query.set('sourceType', sourceType)
-  const response = await fetch(`/api/sources?${query}`, {
+  const response = await apiFetch(`/api/sources?${query}`, {
     signal, cache: 'no-store',
   })
   if (!response.ok) throw new Error('Source list failed')
@@ -151,7 +152,7 @@ export function guideBodyKey(target) {
 export async function saveGuideBodies(guideId, guidType, updatedAt, bodies, designs = {}) {
   const withDesign = Object.keys(designs).length > 0
   const path = withDesign ? 'design' : 'bodies'
-  const response = await fetch(`/api/documents/${encodeURIComponent(guideId)}/${path}`, {
+  const response = await apiFetch(`/api/documents/${encodeURIComponent(guideId)}/${path}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...(withDesign ? { designs } : { guid_type: guidType }), expected_updated_at: updatedAt, bodies }),
@@ -170,9 +171,9 @@ export async function requestGuideGeneration(guideId, target, regeneration) {
   const fallback = '생성 요청의 접수 여부를 확인하지 못했어요.'
   let response
   try {
-    response = await fetch(`/api/documents/${encodeURIComponent(guideId)}/generation-jobs`, {
+    response = await apiFetch(`/api/documents/${encodeURIComponent(guideId)}/generation-jobs`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Catchup-Request': '1' },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(regeneration ?? (target ? { scope: 'SELECTED', targets: [target] } : { scope: 'ALL' })),
     })
   } catch {

@@ -15,6 +15,7 @@ import com.moon.catchup.controller.generation.dto.GenerationJobRequest;
 import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
 import com.moon.catchup.domain.generation.GenerationInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetVo;
+import com.moon.catchup.repository.guid.GuidRepository;
 import com.moon.catchup.service.ai.AiAccountConnectionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -30,7 +31,7 @@ public class GenerationJobServiceImplTest {
     private final GenerationInputService generationInputService = mock(GenerationInputService.class);
     private final GenerationJobStorageService generationJobStorageService = mock(GenerationJobStorageService.class);
     private final GenerationJobService generationJobService = new GenerationJobServiceImpl(
-            this.aiAccountConnectionService, this.generationInputService, this.generationJobStorageService);
+            this.aiAccountConnectionService, this.generationInputService, this.generationJobStorageService, mock(GuidRepository.class));
     private final UUID requesterId = UUID.randomUUID();
     private final UUID connectionId = UUID.randomUUID();
 

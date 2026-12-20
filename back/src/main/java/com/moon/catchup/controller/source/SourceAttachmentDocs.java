@@ -20,6 +20,7 @@ public interface SourceAttachmentDocs {
      */
     @Operation(summary = "첨부 파일 목록 조회")
     @ApiResponse(responseCode = "200", description = "등록 순서의 첨부 목록. 등록된 첨부가 없으면 빈 목록")
+    @ApiResponse(responseCode = "404", description = "현재 사용자의 소스를 찾을 수 없음")
     public ResponseVo list(long sourceId);
 
     /**

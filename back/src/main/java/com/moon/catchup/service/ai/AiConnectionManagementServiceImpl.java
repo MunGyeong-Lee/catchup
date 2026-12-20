@@ -2,29 +2,39 @@ package com.moon.catchup.service.ai;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
+import com.moon.catchup.common.security.CurrentUser;
 import com.moon.catchup.domain.ai.AiAccountConnectionStatus;
 import com.moon.catchup.domain.ai.AiAccountIdentityVo;
 import com.moon.catchup.domain.ai.AiConnectionManagementVo;
 import com.moon.catchup.domain.ai.AiConnectionOperationStatus;
 import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
+import com.moon.catchup.domain.auth.SessionRevoked;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository.LockedInstallation;
 import com.moon.catchup.repository.generation.GenerationJobRepository;
+import com.moon.catchup.service.auth.AuthService;
 import jakarta.annotation.PreDestroy;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 /**
- * 서버가 선택한 로컬 설치 사용자와 현재 AI 연결에 관리 작업을 적용한다.
+ * 로그인한 Catchup 사용자의 AI 연결과 인증 작업을 관리한다.
  *
  * <p>설치 잠금을 먼저 획득해 로그인, 재인증, 해제의 동시 실행을 막는다.
  * 새 연결은 검증된 자격을 저장한 뒤에 현재 연결이 된다. 조회는 확정된 파일을
  * 읽으므로 브라우저 로그인이나 원격 폐기를 기다리지 않는다. 진행과 종료 결과는
- * 현재 프로세스에서 공유하며 재시작하면 초기화된다.
+ * 같은 계정의 탭끼리만 공유하며 재시작하면 초기화된다.
  */
 @Service
 @RequiredArgsConstructor
@@ -35,15 +45,40 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
     private final GenerationJobRepository generationJobRepository;
     private final AiConnectionBrowser aiConnectionBrowser;
     private final OpenAiConnectionSettings openAiConnectionSettings;
-    private volatile AiSignInAttempt activeSignIn;
+    private final ObjectProvider<AuthService> authServiceProvider;
+    private final Map<UUID, Operation> operations = new ConcurrentHashMap<>();
+    private final Operation standalone = new Operation();
 
     /**
      * 설치 잠금을 잡고 접수한 브라우저 로그인 작업을 한 번에 하나 실행한다.
      * 진행 중에는 작업을 제출하지 않고 409, 종료로 제출할 수 없으면 503을 반환한다.
      */
     private final ExecutorService signInExecutorService = Executors.newVirtualThreadPerTaskExecutor();
-    private final Object installationLockMonitor = new Object();
-    private volatile AiConnectionOperationStatus operationStatus = AiConnectionOperationStatus.IDLE;
+    /** 한 사용자에게만 노출할 인증 요청과 처리 결과다. */
+    private static final class Operation {
+        private volatile AiSignInAttempt activeSignIn;
+        private volatile AiConnectionOperationStatus status = AiConnectionOperationStatus.IDLE;
+    }
+
+    /** @return 동일한 로그인 사용자에게만 공유할 연결 작업 상태 */
+    private Operation operation() {
+        UUID userId = CurrentUser.id();
+        return userId == null ? this.standalone : this.operations.computeIfAbsent(userId, ignored -> new Operation());
+    }
+
+    /**
+     * 로그인 창을 연 세션이 종료되면 아직 승인되지 않은 요청을 해제한다.
+     * @param event 종료된 JWT 세션
+     */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onLogout(SessionRevoked event) {
+        for (Operation operation : this.operations.values()) {
+            AiSignInAttempt attempt = operation.activeSignIn;
+            if (attempt != null && event.sessionId().equals(attempt.getSessionId())) {
+                attempt.getCallback().completeExceptionally(new AiSignInCanceledException());
+            }
+        }
+    }
 
     /** {@inheritDoc} */
     @Override
@@ -60,7 +95,7 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
     private AiConnectionManagementVo start(boolean reauthenticate) {
         LockedInstallation lock = this.lockInstallation();
         boolean submitted = false;
-        AiConnectionOperationStatus completionStatus = this.operationStatus;
+        AiConnectionOperationStatus completionStatus = this.operation().status;
         try {
             AiInstallationConnectionVo installation = reauthenticate
                     ? this.aiConnectionCredentialRepository.loadInstallation()
@@ -74,10 +109,20 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
                     || connectionStatus == AiAccountConnectionStatus.REVOKED
                     || connectionStatus == AiAccountConnectionStatus.REVOCATION_UNCONFIRMED;
             boolean usageLimitReached = this.isUsageLimitReached(installation, connectionStatus);
-            AiSignInAttempt attempt = new AiSignInAttempt(this.openAiConnectionSettings.getCallbackTimeout());
-            this.activeSignIn = attempt;
-            this.operationStatus = AiConnectionOperationStatus.SIGNING_IN;
-            this.signInExecutorService.execute(() -> this.signIn(lock, installation, reuseRegistration, attempt));
+            UUID userId = CurrentUser.id();
+            UUID sessionId = CurrentUser.sessionId();
+            Duration timeout = this.openAiConnectionSettings.getCallbackTimeout();
+            Instant expiresAt = CurrentUser.expiresAt();
+            if (expiresAt != null) {
+                Duration remaining = Duration.between(Instant.now(), expiresAt);
+                if (remaining.compareTo(timeout) < 0) timeout = remaining;
+            }
+            AiSignInAttempt attempt = new AiSignInAttempt(timeout, sessionId,
+                    () -> sessionId == null || this.authServiceProvider.getObject().isActive(sessionId, userId));
+            this.operation().activeSignIn = attempt;
+            this.operation().status = AiConnectionOperationStatus.SIGNING_IN;
+            Runnable task = () -> this.signIn(lock, installation, reuseRegistration, attempt);
+            this.signInExecutorService.execute(userId == null ? task : () -> CurrentUser.runAs(userId, task));
             submitted = true;
             return AiConnectionManagementVo.signingIn(connectionStatus, usageLimitReached,
                     attempt.getId(), attempt.getExpiresAt());
@@ -120,7 +165,7 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
     /** {@inheritDoc} */
     @Override
     public AiConnectionManagementVo cancelSignIn(UUID signInId) {
-        AiSignInAttempt attempt = this.activeSignIn;
+        AiSignInAttempt attempt = this.operation().activeSignIn;
         if (attempt != null && attempt.getId().equals(signInId)) {
             try {
                 attempt.cancel();
@@ -138,8 +183,8 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
     @Override
     public AiConnectionManagementVo getStatus() {
         try {
-            AiConnectionOperationStatus currentOperationStatus = this.operationStatus;
-            AiSignInAttempt attempt = this.activeSignIn;
+            AiConnectionOperationStatus currentOperationStatus = this.operation().status;
+            AiSignInAttempt attempt = this.operation().activeSignIn;
             AiInstallationConnectionVo installation = this.aiConnectionCredentialRepository.loadInstallation().orElse(null);
             AiAccountConnectionStatus connectionStatus = installation == null
                     ? AiAccountConnectionStatus.NOT_REGISTERED : this.getSavedStatus(installation);
@@ -177,10 +222,10 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
         try {
             AiInstallationConnectionVo installation = this.aiConnectionCredentialRepository.loadInstallation().orElse(null);
             if (installation == null || installation.getConnectionId() == null) {
-                completionStatus = this.operationStatus;
+                completionStatus = this.operation().status;
                 return AiConnectionManagementVo.of(AiAccountConnectionStatus.NOT_REGISTERED, completionStatus, false);
             }
-            this.operationStatus = AiConnectionOperationStatus.DISCONNECTING;
+            this.operation().status = AiConnectionOperationStatus.DISCONNECTING;
             AiAccountConnectionStatus connectionStatus = this.aiAccountConnectionService.disconnect(
                     installation.getLocalUserId(), installation.getConnectionId());
             if (resetRegistration) {
@@ -243,7 +288,7 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
 
     private LockedInstallation lockInstallation() {
         try {
-            synchronized (this.installationLockMonitor) {
+            synchronized (this.operation()) {
                 return this.aiConnectionCredentialRepository.tryLockInstallation()
                         .orElseThrow(() -> new ApiException(ErrorCode.AI_CONNECTION_BUSY));
             }
@@ -255,15 +300,15 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
     }
 
     private void complete(LockedInstallation lock, AiConnectionOperationStatus status) {
-        synchronized (this.installationLockMonitor) {
+        synchronized (this.operation()) {
             try {
                 lock.close();
             } catch (RuntimeException e) {
                 log.error("ChatGPT installation lock could not be closed");
             } finally {
-                this.operationStatus = status;
-                AiSignInAttempt attempt = this.activeSignIn;
-                this.activeSignIn = null;
+                this.operation().status = status;
+                AiSignInAttempt attempt = this.operation().activeSignIn;
+                this.operation().activeSignIn = null;
                 if (attempt != null) {
                     attempt.release();
                 }

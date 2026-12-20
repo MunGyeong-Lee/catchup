@@ -1,3 +1,4 @@
+const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { readFile, writeFile } = require('node:fs/promises')
@@ -33,6 +34,7 @@ test('previews unsaved text, checks overflow and downloads selected pages with t
   const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
   const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
   const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1440, height: 960 } })
+  await loginFixture(page)
   page.setDefaultTimeout(15000)
   const title = '출력 검증 ' + randomUUID().slice(0, 8)
   const button = name => page.getByRole('button', { name, exact: true })
@@ -48,7 +50,7 @@ test('previews unsaved text, checks overflow and downloads selected pages with t
     ] },
   ]
   async function request(method, path, data) {
-    const response = await page.request.fetch(path, { method, data })
+    const response = await testApi(page).fetch(path, { method, data })
     const json = await response.json()
     assert.ok(response.ok(), `${method} ${path} ${response.status()} ${JSON.stringify(json)}`)
     return json.response
@@ -236,7 +238,7 @@ test('previews unsaved text, checks overflow and downloads selected pages with t
 })
 
 async function requestPdf(page, guidePath) {
-  const response = await page.request.post(guidePath + '/export', { data: { format: 'PDF' } })
+  const response = await testApi(page).post(guidePath + '/export', { data: { format: 'PDF' } })
   assert.equal(response.status(), 200)
   return response.body()
 }

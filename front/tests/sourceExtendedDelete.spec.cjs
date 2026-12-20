@@ -1,3 +1,4 @@
+const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { test } = require('node:test')
@@ -16,6 +17,7 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
   const { chromium } = require(playwrightModule)
   const browser = await chromium.launch({ executablePath: chromiumPath })
   const page = await browser.newPage()
+  await loginFixture(page)
   page.setDefaultTimeout(10000)
   const sources = new URL('/api/sources', browserUrl).href
   const fixtureIds = new Set()
@@ -32,9 +34,9 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
       multipart.append('source', new Blob([JSON.stringify(source)], { type: 'application/json' }), 'source.json')
       multipart.append('requestId', randomUUID())
       multipart.append('files', new Blob([pdf], { type: 'application/pdf' }), filename)
-      response = await page.request.post(sources, { multipart })
+      response = await testApi(page).post(sources, { multipart })
     } else {
-      response = await page.request.post(sources, { data: source })
+      response = await testApi(page).post(sources, { data: source })
     }
     assert.equal(response.status(), 201, await response.text())
     const { sourceId } = (await response.json()).response
@@ -143,7 +145,7 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
     assert.deepEqual(await retainedOriginal.body(), pdf)
 
     for (const source of pageOneSources) {
-      assert.equal((await page.request.delete(source.url)).status(), 200)
+      assert.equal((await testApi(page).delete(source.url)).status(), 200)
       fixtureIds.delete(source.sourceId)
     }
     await category('전체').click()
@@ -154,7 +156,7 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
     await page.getByRole('heading', { name: '등록된 소스가 없어요.', exact: true }).waitFor()
   } finally {
     try {
-      for (const sourceId of fixtureIds) await page.request.delete(sources + '/' + sourceId)
+      for (const sourceId of fixtureIds) await testApi(page).delete(sources + '/' + sourceId)
     } finally {
       await browser.close()
     }

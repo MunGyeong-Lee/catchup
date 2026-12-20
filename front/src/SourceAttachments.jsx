@@ -1,3 +1,4 @@
+import { apiFetch } from './apiFetch.js'
 import { useEffect, useState } from 'react'
 import { SectionMessage } from './UiFeedback.jsx'
 import './SourceAttachments.css'
@@ -9,7 +10,7 @@ export default function SourceAttachments({ sourceId, notify }) {
 
   useEffect(() => {
     const controller = new AbortController()
-    fetch(endpoint, { signal: controller.signal, cache: 'no-store' })
+    apiFetch(endpoint, { signal: controller.signal, cache: 'no-store' })
       .then(async response => {
         if (!response.ok) throw new Error('Attachment list failed')
         const payload = await response.json()

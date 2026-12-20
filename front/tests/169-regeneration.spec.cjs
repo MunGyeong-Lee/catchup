@@ -1,3 +1,4 @@
+const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { join } = require('node:path')
@@ -12,6 +13,7 @@ test('controls regeneration scope, locks, failure and retry without calling an A
   const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
   const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
   const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1350, height: 1000 } })
+  await loginFixture(page)
   page.setDefaultTimeout(10000)
   const title = '재생성 검증 ' + randomUUID().slice(0, 8)
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
@@ -23,14 +25,14 @@ test('controls regeneration scope, locks, failure and retry without calling an A
   let guidePath
   t.after(async () => {
     try {
-      if (guidePath) await page.request.delete(guidePath)
-      if (templatePath) await page.request.delete(templatePath)
+      if (guidePath) await testApi(page).delete(guidePath)
+      if (templatePath) await testApi(page).delete(templatePath)
     } finally {
       await browser.close()
     }
   })
   async function request(method, path, data) {
-    const response = await page.request.fetch(path, { method, data })
+    const response = await testApi(page).fetch(path, { method, data })
     assert.ok(response.ok(), await response.text())
     return (await response.json()).response
   }
@@ -169,8 +171,8 @@ test('controls regeneration scope, locks, failure and retry without calling an A
     assert.deepEqual(requests.at(-1).targets, [{ page_number: 1, paragraph_id: 2 }])
     assert.equal((await request('GET', letterPath)).bodies[0].content, '저장 전 편집한 문장')
   } finally {
-    if (letterPath) await page.request.delete(letterPath)
-    await page.request.delete('/api/templates/' + letterTemplate.template_id)
+    if (letterPath) await testApi(page).delete(letterPath)
+    await testApi(page).delete('/api/templates/' + letterTemplate.template_id)
   }
   assert.deepEqual(errors, [])
 })

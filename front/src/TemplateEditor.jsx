@@ -1,3 +1,4 @@
+import { apiFetch } from './apiFetch.js'
 import { useEffect, useRef, useState } from 'react'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import { PageState, SectionMessage } from './UiFeedback.jsx'
@@ -269,7 +270,7 @@ function StoredTemplateEditor({ templateId, onBack, onSaved, onRequestDelete, no
 
   useEffect(() => {
     const controller = new AbortController()
-    fetch(`/api/templates/${templateId}`, { signal: controller.signal, cache: 'no-store' })
+    apiFetch(`/api/templates/${templateId}`, { signal: controller.signal, cache: 'no-store' })
       .then(async response => {
         if (controller.signal.aborted) return
         if (response.status === 404) {
@@ -409,7 +410,7 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
     setSaving(true)
     try {
       const endpoint = editingStoredTemplate ? `/api/templates/${templateId}` : '/api/templates'
-      const response = await fetch(endpoint, {
+      const response = await apiFetch(endpoint, {
         method: editingStoredTemplate ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

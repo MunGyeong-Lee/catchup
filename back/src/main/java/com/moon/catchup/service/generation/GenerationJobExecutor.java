@@ -12,6 +12,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import com.moon.catchup.common.http.ApiException;
+import com.moon.catchup.common.security.JobUserScope;
 import com.moon.catchup.domain.ai.AiGeneratedParagraphVo;
 import com.moon.catchup.domain.generation.GenerationInputVo;
 import com.moon.catchup.domain.generation.GenerationJobEntity;
@@ -40,6 +41,7 @@ public class GenerationJobExecutor {
     private static final int QUEUE_CAPACITY = 2;
 
     private final GenerationJobStorageService generationJobStorageService;
+    private final JobUserScope jobUserScope;
     private final AiParagraphGenerationProvider aiParagraphGenerationProvider;
     private final ApplicationEventPublisher applicationEventPublisher;
     private final PortfolioGenerator portfolioGenerator;
@@ -107,12 +109,13 @@ public class GenerationJobExecutor {
             if (claimedJob.isEmpty()) {
                 return;
             }
-            this.executeJob(claimedJob.orElseThrow());
+            GenerationJobEntity job = claimedJob.orElseThrow();
+            this.jobUserScope.runAs(job.getRequesterId(), () -> this.executeJob(job));
         }
     }
 
     /**
-     * 선점 트랜잭션이 끝난 작업을 실행하고, 전체 초안 이벤트를 발행하거나 생성 실패를 저장한다.
+     * 작업에 고정된 요청자로 AI 호출과 동기 완료 이벤트 처리, 실패 기록까지 실행한다.
      *
      * @param job 선점을 커밋한 실행 작업
      */

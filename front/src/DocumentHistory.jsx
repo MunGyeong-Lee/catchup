@@ -1,3 +1,4 @@
+import { apiFetch } from './apiFetch.js'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { guideBodyKey, restoreGuideDraft } from './careerRequests.js'
@@ -11,7 +12,7 @@ import './DocumentHistory.css'
 const reasons = { INITIAL: '최초 버전', MANUAL: '직접 저장', GENERATION: 'AI 생성', REGENERATION: 'AI 재생성', RESTORE: '복원' }
 
 async function requestVersion(url, options) {
-  const response = await fetch(url, { cache: 'no-store', ...options })
+  const response = await apiFetch(url, { cache: 'no-store', ...options })
   const result = await response.json()
   if (!response.ok || !result.response) throw new Error(result.error_message || '버전 요청에 실패했어요.')
   return result.response
@@ -94,7 +95,7 @@ function HistoryDialog({ documentId, updatedAt, dirty, onRestore, onClose }) {
     setError('')
     try {
       const result = await requestVersion(`${base}/${selected}/restore`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Catchup-Request': '1' },
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ expected_updated_at: updatedAt }),
       })
       onRestore(restoreGuideDraft(result))

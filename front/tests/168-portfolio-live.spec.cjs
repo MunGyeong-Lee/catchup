@@ -1,3 +1,4 @@
+const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { writeFile } = require('node:fs/promises')
@@ -13,6 +14,7 @@ test('generates a portfolio across pages and keeps the reference out of the cont
   const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
   const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
   const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1440, height: 1000 } })
+  await loginFixture(page, { connected: true })
   const button = name => page.getByRole('button', { name, exact: true })
   const title = '포트폴리오 연동 ' + randomUUID().slice(0, 8)
   const tasks = [
@@ -40,7 +42,7 @@ test('generates a portfolio across pages and keeps the reference out of the cont
   let templatePath
   let path
   async function request(method, url, data) {
-    const response = await page.request.fetch(url, { method, data })
+    const response = await testApi(page).fetch(url, { method, data })
     const result = await response.json()
     assert.ok(response.ok(), JSON.stringify(result))
     return result.response
@@ -66,7 +68,7 @@ test('generates a portfolio across pages and keeps the reference out of the cont
     ['design.png', 'image/png', await sample.screenshot()],
     ['sample.pdf', 'application/pdf', await sample.pdf({ printBackground: true })],
   ]) {
-    const uploaded = await page.request.post(path + '/references', { multipart: { file: { name, mimeType, buffer } } })
+    const uploaded = await testApi(page).post(path + '/references', { multipart: { file: { name, mimeType, buffer } } })
     assert.ok(uploaded.ok(), String(uploaded.status()))
   }
   await sample.close()
@@ -97,7 +99,7 @@ test('generates a portfolio across pages and keeps the reference out of the cont
   assert.ok(design[1].blocks[3].content.some(item => item.type === 'METRIC_CARD'))
   assert.deepEqual((await request('GET', templatePath)).structure.pages[0].design.blocks[1].content, [])
   for (const format of ['PDF', 'DOCX', 'JPG']) {
-    const exported = await page.request.post(path + '/export', { data: { format } })
+    const exported = await testApi(page).post(path + '/export', { data: { format } })
     assert.equal(exported.status(), 200)
     if (CATCHUP_EXPORT_ARTIFACTS) await writeFile(join(CATCHUP_EXPORT_ARTIFACTS,
       'portfolio.' + (format === 'JPG' ? 'zip' : format.toLowerCase())), await exported.body())

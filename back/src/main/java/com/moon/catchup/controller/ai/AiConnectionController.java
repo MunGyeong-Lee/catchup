@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 로컬 설치에서 공유하는 AI 연결의 관리 요청을 처리한다. */
+/** 현재 로그인 계정의 AI 연결의 관리 요청을 처리한다. */
 @RestController
 @RequestMapping("/api/ai/connection")
 @RequiredArgsConstructor

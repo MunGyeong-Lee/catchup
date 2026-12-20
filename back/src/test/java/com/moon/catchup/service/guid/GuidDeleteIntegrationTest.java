@@ -19,7 +19,6 @@ import com.moon.catchup.repository.guid.GuidRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -155,7 +154,8 @@ public class GuidDeleteIntegrationTest {
                         .orTimeout(10, TimeUnit.SECONDS).join();
                 this.guidService.update(guidId, req);
                 this.guidRepository.flush();
-            })).isInstanceOf(OptimisticLockingFailureException.class);
+            })).isInstanceOfSatisfying(ApiException.class,
+                    exception -> assertThat(exception.getCode()).isEqualTo(ErrorCode.GUID_NOT_FOUND));
 
             assertThat(this.guidRepository.existsById(guidId)).isFalse();
         } finally {

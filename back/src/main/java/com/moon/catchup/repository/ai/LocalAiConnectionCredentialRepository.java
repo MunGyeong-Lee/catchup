@@ -1,5 +1,6 @@
 package com.moon.catchup.repository.ai;
 
+import com.moon.catchup.common.security.CurrentUser;
 import com.moon.catchup.domain.ai.AiAccountIdentityVo;
 import com.moon.catchup.domain.ai.AiConnectionCredentialsVo;
 import com.moon.catchup.domain.ai.AiConnectionCredentialsVo.State;
@@ -30,13 +31,16 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.Semaphore;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.IntStream;
 import org.springframework.stereotype.Repository;
 
 /**
- * 운영체제 사용자 전용 디렉터리에 연결별 자격을 저장한다.
+ * 로그인한 사용자마다 별도 디렉터리에 ChatGPT 자격을 저장한다.
+ *
+ * <p>앱의 기본 저장소는 인증된 계정 UUID만 경로로 사용한다. 이전 설치의 연결 파일은 읽거나
+ * 이전하지 않는다. 잠금 획득 시 정한 디렉터리를 비동기 콜백에서 설치 저장을 마칠 때까지 유지한다.
  *
  * <p>macOS와 Linux의 POSIX 권한으로 새 디렉터리는 0700, 파일은 생성 시점부터
  * 0600을 적용한다. 기존 파일의 유형, 소유자, 권한이 다르거나 POSIX 권한과
@@ -52,35 +56,64 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
     private static final boolean MAC_OS = "Mac OS X".equals(System.getProperty("os.name"));
     private static final ReentrantLock[] PROCESS_LOCKS = IntStream.range(0, 64)
             .mapToObj(index -> new ReentrantLock()).toArray(ReentrantLock[]::new);
-    private static final Semaphore[] INSTALLATION_LOCKS = IntStream.range(0, 64)
-            .mapToObj(index -> new Semaphore(1)).toArray(Semaphore[]::new);
+    private static final Set<Path> LOCKED_INSTALLATIONS = ConcurrentHashMap.newKeySet();
 
     private final Path directory;
     private final Path existingParent;
+    private final UUID userId;
+    private final boolean requireUser;
 
     /** 현재 OS 사용자의 기본 자격 저장 경로를 사용한다. */
     public LocalAiConnectionCredentialRepository() {
         this(Path.of(System.getProperty("user.home"), ".config", "catchup", "ai", "connections"),
-                Path.of(System.getProperty("user.home")));
+                Path.of(System.getProperty("user.home")), null, true);
     }
 
     /**
-     * 지정한 디렉터리를 자격 저장 경로로 사용한다.
+     * 독립적으로 주입한 전용 경로를 사용한다. 로그인 계정이 있으면 그 아래에서 다시 분리한다.
      *
      * @param directory 이미 존재하는 사용자 소유 디렉터리의 하위 자격 저장 경로
      */
     public LocalAiConnectionCredentialRepository(Path directory) {
-        this(directory, directory.toAbsolutePath().normalize().getParent());
+        this(directory, directory.toAbsolutePath().normalize().getParent(), null, false);
     }
 
-    private LocalAiConnectionCredentialRepository(Path directory, Path existingParent) {
+    private LocalAiConnectionCredentialRepository(Path directory, Path existingParent, UUID userId, boolean requireUser) {
+        this.userId = userId;
+        this.requireUser = requireUser;
         this.directory = directory.toAbsolutePath().normalize();
         this.existingParent = existingParent.toAbsolutePath().normalize();
+    }
+
+    /**
+     * 인증된 계정에 속하는 저장 경로를 고정한다. 경로가 지정되지 않은 앱은 계정 없이는 접근할 수 없다.
+     * @return 이번 읽기 또는 잠금에서만 사용할 저장소
+     */
+    private LocalAiConnectionCredentialRepository current() {
+        UUID account = CurrentUser.id();
+        if (account == null) {
+            if (this.requireUser) throw storageFailure();
+            return this;
+        }
+        return new LocalAiConnectionCredentialRepository(this.directory.resolve("users").resolve(account.toString()),
+                this.existingParent, account, true);
+    }
+
+    /**
+     * 파일이 다른 계정에서 복사된 경우 연결을 거부한다.
+     * @param ownerId 파일 안에 저장된 소유자
+     */
+    private void verifyOwner(UUID ownerId) {
+        if (this.userId != null && !this.userId.equals(ownerId)) throw storageFailure();
     }
 
     /** {@inheritDoc} */
     @Override
     public <T> T withLock(UUID connectionId, LockedOperation<T> operation) throws InterruptedException {
+        return this.current().lockConnection(connectionId, operation);
+    }
+
+    private <T> T lockConnection(UUID connectionId, LockedOperation<T> operation) throws InterruptedException {
         ReentrantLock processLock = PROCESS_LOCKS[Math.floorMod(connectionId.hashCode(), PROCESS_LOCKS.length)];
         processLock.lockInterruptibly();
         try {
@@ -103,8 +136,10 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
     /** {@inheritDoc} */
     @Override
     public Optional<AiInstallationConnectionVo> loadInstallation() {
+        if (this.requireUser && CurrentUser.id() == null) return Optional.empty();
         try {
-            return this.readInstallation(this.prepareDirectory(false));
+            LocalAiConnectionCredentialRepository scoped = this.current();
+            return scoped.readInstallation(scoped.prepareDirectory(false));
         } catch (NoSuchFileException e) {
             return Optional.empty();
         } catch (IOException | RuntimeException e) {
@@ -115,8 +150,10 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
     /** {@inheritDoc} */
     @Override
     public Optional<AiConnectionCredentialsVo> loadConnection(UUID connectionId) {
+        if (this.requireUser && CurrentUser.id() == null) return Optional.empty();
         try {
-            return this.readConnection(connectionId, this.prepareDirectory(false));
+            LocalAiConnectionCredentialRepository scoped = this.current();
+            return scoped.readConnection(connectionId, scoped.prepareDirectory(false));
         } catch (NoSuchFileException e) {
             return Optional.empty();
         } catch (IOException | RuntimeException e) {
@@ -127,8 +164,11 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
     /** {@inheritDoc} */
     @Override
     public Optional<LockedInstallation> tryLockInstallation() {
-        Semaphore processLock = INSTALLATION_LOCKS[Math.floorMod(this.directory.hashCode(), INSTALLATION_LOCKS.length)];
-        if (!processLock.tryAcquire()) {
+        return this.current().lockInstallation();
+    }
+
+    private Optional<LockedInstallation> lockInstallation() {
+        if (!LOCKED_INSTALLATIONS.add(this.directory)) {
             return Optional.empty();
         }
         boolean handedOff = false;
@@ -144,7 +184,7 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
                 removePendingWrite(this.directory.resolve(INSTALLATION_FILE + ".pending"), owner);
                 acquired = true;
                 handedOff = true;
-                return Optional.of(new FileInstallation(owner, channel, fileLock, processLock));
+                return Optional.of(new FileInstallation(owner, channel, fileLock));
             } catch (OverlappingFileLockException e) {
                 return Optional.empty();
             } finally {
@@ -156,7 +196,7 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
             throw storageFailure();
         } finally {
             if (!handedOff) {
-                processLock.release();
+                LOCKED_INSTALLATIONS.remove(this.directory);
             }
         }
     }
@@ -267,8 +307,9 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
     private Optional<AiInstallationConnectionVo> readInstallation(UserPrincipal owner) throws IOException {
         return this.readProperties(INSTALLATION_FILE, owner).map(properties -> {
             String connectionId = properties.getProperty("connectionId");
-            return AiInstallationConnectionVo.of(UUID.fromString(properties.getProperty("localUserId")),
-                    connectionId == null ? null : UUID.fromString(connectionId));
+            UUID ownerId = UUID.fromString(properties.getProperty("localUserId"));
+            this.verifyOwner(ownerId);
+            return AiInstallationConnectionVo.of(ownerId, connectionId == null ? null : UUID.fromString(connectionId));
         });
     }
 
@@ -278,6 +319,7 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
             AiAccountIdentityVo identity = AiAccountIdentityVo.of(connectionId,
                     UUID.fromString(properties.getProperty("localUserId")), properties.getProperty("issuer"),
                     properties.getProperty("subject"), properties.getProperty("clientId"));
+            this.verifyOwner(identity.getLocalUserId());
             State state = State.valueOf(properties.getProperty("state"));
             if (state != State.ACTIVE) {
                 return AiConnectionCredentialsVo.withoutTokens(identity, state);
@@ -324,13 +366,12 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
         private final UserPrincipal owner;
         private final FileChannel channel;
         private final FileLock fileLock;
-        private final Semaphore processLock;
+        private boolean closed;
 
-        private FileInstallation(UserPrincipal owner, FileChannel channel, FileLock fileLock, Semaphore processLock) {
+        private FileInstallation(UserPrincipal owner, FileChannel channel, FileLock fileLock) {
             this.owner = owner;
             this.channel = channel;
             this.fileLock = fileLock;
-            this.processLock = processLock;
         }
 
         @Override
@@ -338,7 +379,9 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
             this.checkLock();
             try {
                 return LocalAiConnectionCredentialRepository.this.readInstallation(this.owner).orElseGet(() -> {
-                    AiInstallationConnectionVo installation = AiInstallationConnectionVo.of(UUID.randomUUID(), null);
+                    UUID account = LocalAiConnectionCredentialRepository.this.userId;
+                    AiInstallationConnectionVo installation = AiInstallationConnectionVo.of(
+                            account == null ? UUID.randomUUID() : account, null);
                     this.write(installation);
                     return installation;
                 });
@@ -375,13 +418,15 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
         }
 
         @Override
-        public void close() {
+        public synchronized void close() {
+            if (this.closed) return;
+            this.closed = true;
             try {
                 this.channel.close();
             } catch (IOException e) {
                 throw storageFailure();
             } finally {
-                this.processLock.release();
+                LOCKED_INSTALLATIONS.remove(LocalAiConnectionCredentialRepository.this.directory);
             }
         }
     }
@@ -410,6 +455,7 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
         @Override
         public void save(AiConnectionCredentialsVo credentials) {
             this.checkLock();
+            LocalAiConnectionCredentialRepository.this.verifyOwner(credentials.getIdentity().getLocalUserId());
             if (!this.connectionId.equals(credentials.getIdentity().getConnectionId())) {
                 throw new IllegalArgumentException("Credential connection ID does not match the locked connection.");
             }

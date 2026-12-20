@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
+import com.moon.catchup.common.security.CurrentUser;
 import com.moon.catchup.controller.generation.dto.GenerationJobRequest;
 import com.moon.catchup.controller.generation.dto.GenerationTargetRequest;
 import com.moon.catchup.controller.generation.dto.SelectedGenerationJobRequest;
@@ -12,6 +13,7 @@ import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
 import com.moon.catchup.domain.generation.GenerationInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetVo;
 import com.moon.catchup.domain.generation.RegenerationMode;
+import com.moon.catchup.repository.guid.GuidRepository;
 import com.moon.catchup.service.ai.AiAccountConnectionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,11 +32,20 @@ public class GenerationJobServiceImpl implements GenerationJobService {
     private final AiAccountConnectionService aiAccountConnectionService;
     private final GenerationInputService generationInputService;
     private final GenerationJobStorageService generationJobStorageService;
+    private final GuidRepository guidRepository;
 
     /** {@inheritDoc} */
     @Override
     public UUID create(long documentId, GenerationJobRequest request) {
+        UUID requesterId = CurrentUser.id();
+        if (requesterId != null && !this.guidRepository.existsById(documentId)) {
+            throw new ApiException(ErrorCode.GUID_NOT_FOUND);
+        }
         AiInstallationConnectionVo installation = this.aiAccountConnectionService.getGenerationConnection();
+        if (requesterId == null) requesterId = installation.getLocalUserId();
+        if (!requesterId.equals(installation.getLocalUserId())) {
+            throw new ApiException(ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED);
+        }
         if (request.getRegenerationMode() == null && request.getInstructions() != null) {
             throw new ApiException(ErrorCode.INVALID_REQUEST);
         }
@@ -51,7 +62,7 @@ public class GenerationJobServiceImpl implements GenerationJobService {
             input = this.generationInputService.createForAll(documentId);
         }
         try {
-            UUID jobId = this.generationJobStorageService.create(installation.getLocalUserId(),
+            UUID jobId = this.generationJobStorageService.create(requesterId,
                     installation.getConnectionId(), input);
             log.info("Generation job accepted jobId={}", jobId);
             return jobId;
