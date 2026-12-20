@@ -2,6 +2,7 @@ package com.moon.catchup.service.guid;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.controller.guid.dto.GuidBodiesUpdateRequest;
@@ -142,6 +143,19 @@ public interface GuidService {
      */
     public boolean updateGeneratedBodies(long guidId, GuidType guidType, Instant expectedUpdatedAt,
                                          List<GuidBodyVo> bodyList);
+
+    /**
+     * 포트폴리오 생성 결과의 디자인과 본문을 동일한 잠금 안에서 교체한다.
+     * @param guidId 대상 가이드
+     * @param expectedUpdatedAt 접수 시점의 저장 버전
+     * @param referenceIdList 접수한 첨부 버전 목록
+     * @param design 변경한 가이드 디자인
+     * @param bodyList 생성한 각 블록의 최종 본문
+     * @return 가이드가 삭제되거나 편집된 경우 false
+     * @throws ApiException 배치나 본문 위치가 올바르지 않은 경우
+     */
+    public boolean updateGeneratedPortfolio(long guidId, Instant expectedUpdatedAt, List<UUID> referenceIdList,
+                                            GuidDesignVo design, List<GuidBodyVo> bodyList);
 
     /**
      * 식별자로 대상 가이드를 삭제한다.

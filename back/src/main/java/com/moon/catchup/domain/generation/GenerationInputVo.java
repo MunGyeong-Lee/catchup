@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.moon.catchup.domain.guid.GuidType;
 import com.moon.catchup.domain.guid.GuidVo;
@@ -19,6 +20,8 @@ public final class GenerationInputVo {
     private final List<GenerationTargetInputVo> targetList;
     private final List<GenerationContextVo> contextList;
     private final boolean selected;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private final PortfolioInputVo portfolio;
 
     /**
      * 가이드 메타데이터와 검증된 대상 및 문맥 목록을 복사한다.
@@ -27,6 +30,7 @@ public final class GenerationInputVo {
      * @param title 가이드 제목
      * @param requestedDocumentUpdatedAt 입력을 복사한 가이드 수정 시각
      * @param targetList {@link GenerationTargetInputVo 생성 대상 입력} 목록
+     * @param portfolio 자유 배치 포트폴리오 설정 또는 null
      * @param selected 부분 재생성 여부. 이전 스냅샷이면 문맥 유무로 추론한다.
      * @param contextList 다른 작성 위치의 {@link GenerationContextVo 문맥} 목록
      */
@@ -38,7 +42,9 @@ public final class GenerationInputVo {
             @JsonProperty("requestedDocumentUpdatedAt") Instant requestedDocumentUpdatedAt,
             @JsonProperty("targetList") List<GenerationTargetInputVo> targetList,
             @JsonProperty("contextList") List<GenerationContextVo> contextList,
-            @JsonProperty("selected") Boolean selected) {
+            @JsonProperty("selected") Boolean selected,
+            @JsonProperty("portfolio") PortfolioInputVo portfolio) {
+        this.portfolio = portfolio;
         this.documentId = documentId;
         this.guidType = guidType;
         this.title = title;
@@ -71,6 +77,16 @@ public final class GenerationInputVo {
     public static GenerationInputVo of(GuidVo guid, List<GenerationTargetInputVo> targetList,
                                        List<GenerationContextVo> contextList, boolean selected) {
         return new GenerationInputVo(guid.getGuidId(), guid.getGuidType(), guid.getTitle(), guid.getUpdatedAt(),
-                targetList, contextList, selected);
+                targetList, contextList, selected, null);
+    }
+
+    /**
+     * 문서 전체의 구성과 선택 영역을 접수 시점에 고정한다.
+     * @param portfolio 포트폴리오의 설계 입력
+     * @return 기존 대상과 참고 문맥을 유지한 스냅샷
+     */
+    public GenerationInputVo withPortfolio(PortfolioInputVo portfolio) {
+        return new GenerationInputVo(this.documentId, this.guidType, this.title, this.requestedDocumentUpdatedAt,
+                this.targetList, this.contextList, this.selected, portfolio);
     }
 }

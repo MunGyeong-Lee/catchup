@@ -24,9 +24,9 @@ const formats = Object.keys(decorations)
 // Card fields are isolating text blocks. They can be edited, but not split or lifted out of their card.
 export const richSchema = new Schema({
   nodes: {
-    doc: { content: '(paragraph | divider | card)+' },
+    doc: { content: '(paragraph | divider | card | area)+' },
     paragraph: {
-      content: 'inline*', attrs: attributes({ source: null, ...paragraphDefaults }),
+      content: 'inline*', attrs: attributes({ source: null, caretOnly: false, ...paragraphDefaults }),
       toDOM({ attrs }) {
         const align = { LEFT: 'left', RIGHT: 'right', CENTER: 'center', JUSTIFY: 'justify' }[attrs.align] ?? 'left'
         const style = `text-align:${align};line-height:${Number(attrs.lineHeight) / 100};`
@@ -39,6 +39,12 @@ export const richSchema = new Schema({
     text: { group: 'inline' },
     break: { group: 'inline', inline: true, selectable: false, linebreakReplacement: true,
       parseDOM: [{ tag: 'br' }], toDOM: () => ['br'] },
+    area: {
+      atom: true, draggable: true, attrs: { source: {} },
+      toDOM({ attrs }) {
+        return ['div', { class: 'rich-area', 'data-area-id': attrs.source.areaId }, attrs.source.name]
+      },
+    },
     divider: {
       attrs: attributes({ source: null, ...dividerDefaults }),
       toDOM({ attrs }) {
@@ -101,11 +107,14 @@ function cardFields(source) {
 
 export function toRichDocument(content) {
   if (!content?.length) return richSchema.topNodeType.createAndFill()
-  return richSchema.node('doc', null, content.map(source => {
+  const nodes = content.map(source => {
     if (source.type === 'TEXT') return richSchema.node('paragraph', { ...source, source }, paragraphNodes(source))
+    if (source.type === 'AREA') return richSchema.node('area', { source })
     if (source.type === 'DIVIDER') return richSchema.node('divider', { ...source, source })
     return richSchema.node('card', { source }, cardFields(source))
-  }))
+  })
+  if (content.at(-1).type === 'AREA') nodes.push(richSchema.node('paragraph', { caretOnly: true }))
+  return richSchema.node('doc', null, nodes)
 }
 
 function readRuns(paragraph) {
@@ -124,7 +133,13 @@ function readRuns(paragraph) {
 export function fromRichDocument(doc) {
   const content = []
   doc.forEach(node => {
-    const { source, ...props } = node.attrs
+    const { source, caretOnly, ...props } = node.attrs
+    // The caret following a placeholder must not consume a line in measured or exported content.
+    if (caretOnly && !node.content.size && content.at(-1)?.type === 'AREA') return
+    if (node.type === richSchema.nodes.area) {
+      content.push(source)
+      return
+    }
     if (node.type === richSchema.nodes.card) {
       const card = structuredClone(source)
       node.forEach(field => {

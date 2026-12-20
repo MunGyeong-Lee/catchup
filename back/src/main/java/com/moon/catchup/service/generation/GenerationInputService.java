@@ -6,7 +6,9 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Supplier;
 
 import com.moon.catchup.common.http.ApiException;
@@ -16,6 +18,7 @@ import com.moon.catchup.domain.generation.GenerationInputVo;
 import com.moon.catchup.domain.generation.GenerationSourceInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetVo;
+import com.moon.catchup.domain.generation.PortfolioInputVo;
 import com.moon.catchup.domain.guid.CoverLetterGuidContentVo;
 import com.moon.catchup.domain.guid.CoverLetterPageVo;
 import com.moon.catchup.domain.guid.CoverLetterParagraphVo;
@@ -24,14 +27,18 @@ import com.moon.catchup.domain.guid.GridGuidPageVo;
 import com.moon.catchup.domain.guid.GuidBlockVo;
 import com.moon.catchup.domain.guid.GuidBodyVo;
 import com.moon.catchup.domain.guid.GuidMaterialsVo;
+import com.moon.catchup.domain.guid.GuidType;
 import com.moon.catchup.domain.guid.GuidVo;
 import com.moon.catchup.domain.guid.GuidWritingStyleVo;
 import com.moon.catchup.domain.source.SourceEntity;
 import com.moon.catchup.domain.source.SourceType;
 import com.moon.catchup.domain.template.GridTemplateBlockVo;
+import com.moon.catchup.domain.template.GridTemplatePageVo;
 import com.moon.catchup.domain.template.TemplateBlockType;
 import com.moon.catchup.repository.source.SourceRepository;
+import com.moon.catchup.service.export.DocumentExportInputReader;
 import com.moon.catchup.service.guid.GuidService;
+import com.moon.catchup.service.guid.PortfolioReferenceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -44,6 +51,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class GenerationInputService {
     private final GuidService guidService;
     private final SourceRepository sourceRepository;
+    private final PortfolioReferenceService portfolioReferenceService;
 
     /**
      * 저장된 모든 텍스트 블록 또는 자기소개서 문단의 생성 입력을 만든다.
@@ -101,6 +109,11 @@ public class GenerationInputService {
             case GridGuidContentVo grid -> this.addGridInputs(grid, bodyByPosition, inputsByContext);
             case CoverLetterGuidContentVo letter -> this.addCoverLetterInputs(letter, bodyByPosition, inputsByContext);
         }
+        if (guid.getGuidType() == GuidType.PORTFOLIO && guid.getContent() instanceof GridGuidContentVo grid
+                && grid.getTemplateStructure().getPages().stream().anyMatch(page -> !page.getDesign().isEmpty())) {
+            return this.createPortfolio(guid, grid, requestedTargets, inputsByContext, bodyByPosition);
+        }
+        if (requestedTargets.stream().anyMatch(target -> !target.getAreaIds().isEmpty())) throw invalidTargets();
         Set<GenerationTargetVo> availableTargets = new HashSet<>();
         inputsByContext.keySet().forEach(context -> availableTargets.add(context.getPosition()));
         if (availableTargets.isEmpty() || !availableTargets.containsAll(requestedTargets)) {
@@ -120,6 +133,76 @@ public class GenerationInputService {
     }
 
     /**
+     * AI 작성 블록만 생성 대상으로 고르고 수동 블록과 이미지 등은 전체 구성에만 포함한다.
+     * @param guid 저장된 가이드
+     * @param grid 포트폴리오 페이지
+     * @param requestedTargets 선택한 블록과 영역
+     * @param inputsByContext 소스 조회를 미룬 블록별 설정
+     * @param bodyByPosition 저장된 본문
+     * @return 문서 디자인 요청과 버전이 고정된 입력
+     * @throws ApiException 잘못된 영역을 선택하거나 문서 전체 디자인 가이드가 없는 경우
+     */
+    private GenerationInputVo createPortfolio(GuidVo guid, GridGuidContentVo grid, Set<GenerationTargetVo> requestedTargets,
+            Map<GenerationContextVo, Supplier<GenerationTargetInputVo>> inputsByContext,
+            Map<GenerationTargetVo, String> bodyByPosition) {
+        List<GridTemplatePageVo> pageList = grid.getTemplateStructure().getPages();
+        List<Map<String, Object>> blockList = new ArrayList<>();
+        Map<GenerationTargetVo, GenerationTargetVo> selected = new HashMap<>();
+        requestedTargets.forEach(target -> selected.put(target, target));
+        Map<String, List<String>> targetAreas = new LinkedHashMap<>();
+        List<GenerationTargetInputVo> targetList = new ArrayList<>();
+        List<GenerationContextVo> contextList = new ArrayList<>();
+        Map<GenerationTargetVo, GuidBlockVo> settings = new HashMap<>();
+        for (GridGuidPageVo page : grid.getPages()) {
+            for (GuidBlockVo block : page.getBlocks()) {
+                settings.put(GenerationTargetVo.ofBlock(page.getPageNumber(), block.getBlockId()), block);
+            }
+        }
+        for (int index = 0; index < pageList.size(); index++) {
+            GridTemplatePageVo page = pageList.get(index);
+            Map<?, ?> blocks = (Map<?, ?>) page.getDesign().getOrDefault("blocks", Map.of());
+            for (GridTemplateBlockVo block : page.getBlocks()) {
+                GenerationTargetVo position = GenerationTargetVo.ofBlock(index + 1, block.getId());
+                Map<?, ?> layout = blocks.get(String.valueOf(block.getId())) instanceof Map<?, ?> value ? value : Map.of();
+                String key = PortfolioInputVo.key(position);
+                Map<String, Object> summary = new LinkedHashMap<>();
+                summary.put("key", key);
+                summary.put("title", Objects.toString(block.getTitle(), ""));
+                summary.put("type", block.getType().name());
+                String existing = bodyByPosition.get(position);
+                summary.put("content", existing == null || existing.isBlank()
+                        ? DocumentExportInputReader.getDefaultContent(layout) : existing);
+                if (settings.containsKey(position)) summary.put("guidance", settings.get(position).toStoredFields());
+                for (String field : List.of("width", "height", "mode", "designRequest")) {
+                    Object value = layout.get(field);
+                    if (value instanceof Number || value instanceof String) summary.put(field, value);
+                }
+                blockList.add(summary);
+                if (block.getType() != TemplateBlockType.TEXT || !"AI".equals(layout.get("mode"))) continue;
+                List<Map<String, Object>> areaList = PortfolioComponents.areas(layout);
+                summary.put("areas", areaList);
+                if (!selected.isEmpty() && !selected.containsKey(position)) continue;
+                List<String> areaIdList = areaList.stream().map(area -> (String) area.get("id")).toList();
+                List<String> chosen = selected.getOrDefault(position, position).getAreaIds();
+                if (!areaIdList.containsAll(chosen) || new HashSet<>(chosen).size() != chosen.size()) throw invalidTargets();
+                targetAreas.put(key, chosen.isEmpty() ? areaIdList : chosen);
+            }
+        }
+        inputsByContext.forEach((context, input) -> {
+            if (targetAreas.containsKey(PortfolioInputVo.key(context.getPosition()))) targetList.add(input.get());
+            else contextList.add(context);
+        });
+        if (targetList.isEmpty() || !selected.isEmpty() && targetList.size() != selected.size()) throw invalidTargets();
+        String brief = Objects.toString(pageList.getFirst().getDesign().get("designBrief"), "").strip();
+        List<UUID> referenceIdList = this.portfolioReferenceService.getReferenceIds(guid.getGuidId());
+        if (brief.isBlank() && referenceIdList.isEmpty()) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, Map.of("designBrief", "디자인 요청사항이나 참조 파일이 필요합니다."));
+        }
+        return GenerationInputVo.of(guid, targetList, contextList, !selected.isEmpty())
+                .withPortfolio(PortfolioInputVo.of(brief, referenceIdList, blockList, targetAreas));
+    }
+
+    /**
      * 저장된 그리드 순서로 텍스트 블록의 문맥과 작성 설정을 연결한다.
      * @param content 저장된 그리드형 가이드 콘텐츠
      * @param bodyByPosition 위치별 저장 본문
@@ -136,7 +219,8 @@ public class GenerationInputService {
             for (int index = 0; index < structureBlockList.size(); index++) {
                 GridTemplateBlockVo structureBlock = structureBlockList.get(index);
                 if (structureBlock.getType() == TemplateBlockType.TEXT) {
-                    GuidBlockVo block = blockById.get(structureBlock.getId());
+                    GuidBlockVo block = blockById.getOrDefault(structureBlock.getId(),
+                            GuidBlockVo.of(structureBlock.getId(), null, null, null));
                     GenerationTargetVo position = GenerationTargetVo.ofBlock(pageNumber, structureBlock.getId());
                     GenerationContextVo context = GenerationContextVo.of(position, structureBlock.getTitle(), index + 1,
                             bodyByPosition.get(position));

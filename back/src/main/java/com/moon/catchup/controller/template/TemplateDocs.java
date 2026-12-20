@@ -2,6 +2,8 @@ package com.moon.catchup.controller.template;
 
 import com.moon.catchup.common.http.PageResponse;
 import com.moon.catchup.common.http.ResponseVo;
+import com.moon.catchup.controller.template.dto.BlockCapacityRequest;
+import com.moon.catchup.controller.template.dto.BlockCapacityResponse;
 import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
 import com.moon.catchup.controller.template.dto.TemplateCreateResponse;
 import com.moon.catchup.controller.template.dto.TemplateListResponse;
@@ -20,6 +22,29 @@ import lombok.Getter;
 /** 템플릿 등록, 수정, 삭제와 목록·상세 조회 API의 요청과 응답을 문서화한다. */
 @Tag(name = "Templates")
 public interface TemplateDocs {
+    /**
+     * 블록 작성 분량 확인
+     * @param req 블록 치수와 현재 콘텐츠, 공통 서식
+     * @return 실제 초과 여부와 작성 권장량
+     */
+    @Operation(summary = "블록 작성 분량 확인", description = "Noto Sans KR과 출력 서식으로 고정 콘텐츠를 제외하고 "
+            + "권장량을 배분합니다. 권장량과 실제 경계 초과는 별개이며 이 요청은 데이터를 저장하지 않습니다.")
+    @ApiResponse(responseCode = "200", description = "권장량과 초과 줄 수",
+            content = @Content(schema = @Schema(implementation = CapacityEnvelope.class)))
+    @ApiResponse(responseCode = "400", description = "잘못된 치수, 서식 또는 작성 영역")
+    public ResponseVo getBlockCapacity(BlockCapacityRequest req);
+
+    /** 분량 조회에 사용하는 정상 응답의 OpenAPI 구조다. */
+    @Getter
+    public static final class CapacityEnvelope {
+        @Schema(types = "null")
+        private String error;
+        @Schema(name = "error_message", types = "null")
+        private String errorMessage;
+        @Schema(description = "측정 결과")
+        private BlockCapacityResponse response;
+    }
+
     /**
      * 템플릿 목록 조회의 페이지 입력과 응답을 문서화한다.
      *

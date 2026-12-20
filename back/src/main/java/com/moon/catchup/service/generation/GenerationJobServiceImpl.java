@@ -62,6 +62,6 @@ public class GenerationJobServiceImpl implements GenerationJobService {
     private static GenerationTargetVo toTarget(GenerationTargetRequest target) {
         return target.getBlockId() == null
                 ? GenerationTargetVo.ofParagraph(target.getPageNumber(), target.getParagraphId())
-                : GenerationTargetVo.ofBlock(target.getPageNumber(), target.getBlockId());
+                : GenerationTargetVo.ofBlock(target.getPageNumber(), target.getBlockId(), target.getAreaIds());
     }
 }

@@ -2,6 +2,7 @@ package com.moon.catchup.service.ai;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.domain.ai.AiGeneratedParagraphVo;
+import java.util.List;
 import java.util.UUID;
 
 /** 승인된 AI 연결로 개별 문단 또는 자기소개서 문항의 답변을 생성한다. */
@@ -41,4 +42,17 @@ public interface AiParagraphGenerationProvider {
      * @throws ApiException 입력, 소유권, 플랜 권한 또는 제공자 호출에 문제가 있는 경우
      */
     public String generateCoverLetterAnswer(UUID requesterId, UUID connectionId, String input);
+
+    /**
+     * 문서 공통 설계 또는 한 블록의 본문과 디자인을 한 번에 요청한다.
+     * @param requesterId 승인된 요청자
+     * @param connectionId 작업에 고정된 연결
+     * @param input JSON 응답 계약과 문서 문맥
+     * @param imageDataList 분석용 축소 이미지. 공통 설계에서만 허용한다.
+     * @param planning 공통 설계 여부
+     * @return 서버에서 영역 연결과 구성을 검증할 원본 JSON
+     * @throws ApiException 연결, 입력 또는 응답이 유효하지 않으면 생성 실패
+     */
+    public String generatePortfolio(UUID requesterId, UUID connectionId, String input,
+                                    List<String> imageDataList, boolean planning);
 }

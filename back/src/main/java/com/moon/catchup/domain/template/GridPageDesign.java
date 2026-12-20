@@ -60,6 +60,9 @@ public final class GridPageDesign {
         if (width <= 0 || height <= 0) {
             throw invalid("용지 안에 작성할 공간을 남겨 주세요.");
         }
+        if (design.containsKey("designBrief") && !(design.get("designBrief") instanceof String)) {
+            throw invalid("디자인 요청사항은 문자열로 입력해 주세요.");
+        }
         validateBackground(fields(design, "background"));
         validateCommonStyle(fields(design, "commonStyle"));
         Map<?, ?> blocks = fields(design, "blocks");
@@ -113,6 +116,7 @@ public final class GridPageDesign {
             throw invalid("그룹 식별자를 확인해 주세요.");
         }
         validateStyle(fields(block, "style"));
+        Set<String> areaIds = validateAreas(block);
         if (block.containsKey("content")) {
             if (!(block.get("content") instanceof List<?> elementList)) {
                 throw invalid("블록 콘텐츠는 목록이어야 합니다.");
@@ -124,9 +128,55 @@ public final class GridPageDesign {
                         || item.containsKey("text") && !(item.get("text") instanceof String)) {
                     throw invalid("콘텐츠의 식별자, 유형과 본문을 확인해 주세요.");
                 }
+                if ("AREA".equals(item.get("type")) && !areaIds.contains(item.get("areaId"))) {
+                    throw invalid("등록한 작성 영역의 식별자를 확인해 주세요.");
+                }
                 validateContent(item);
             }
         }
+    }
+
+    /**
+     * 편집 중인 블록도 저장 시 사용하는 범위 검사를 거친다. 위치는 용지 여백 안쪽의 상대 좌표다.
+     * @param block 편집 중인 블록
+     * @param commonStyle 공통 서식
+     * @throws ApiException A4 범위를 넘거나 입력 서식이 유효하지 않은 경우
+     */
+    public static void validateForMeasurement(Map<String, Object> block, Map<String, Object> commonStyle) {
+        validateCommonStyle(commonStyle);
+        validateBlock(block, 297, 297);
+        copyFields(block, 0);
+        copyFields(commonStyle, 0);
+    }
+
+    /**
+     * 작성 영역별 지침과 양의 정수 가중치를 검증한다.
+     * @param block 블록 설정
+     * @return 중복 없이 선언된 영역 식별자
+     */
+    private static Set<String> validateAreas(Map<?, ?> block) {
+        if (block.containsKey("designRequest") && !(block.get("designRequest") instanceof String)) {
+            throw invalid("블록 디자인 요청은 문자열로 입력해 주세요.");
+        }
+        Set<String> ids = new HashSet<>();
+        if (!block.containsKey("areas")) return ids;
+        if (!(block.get("areas") instanceof List<?> areaList)) throw invalid("작성 영역 목록을 확인해 주세요.");
+        for (Object value : areaList) {
+            if (!(value instanceof Map<?, ?> area) || !(area.get("id") instanceof String id)
+                    || !isIdentifier(id) || !ids.add(id) || !isIdentifier(area.get("name"))) {
+                throw invalid("영역마다 고유한 식별자와 이름이 필요합니다.");
+            }
+            if (area.containsKey("ratio") && number(area.get("ratio"), 1, 100) % 1 != 0) {
+                throw invalid("작성 비율은 1~100 정수로 지정해 주세요.");
+            }
+            for (String key : List.of("material", "guidelines", "cautions", "example")) {
+                if (area.containsKey(key) && !(area.get(key) instanceof String)) throw invalid("영역 지침을 확인해 주세요.");
+            }
+            Map<?, ?> style = fields(area, "style");
+            validateRun(style);
+            optionalNumber(style, "lineHeight", 100, 300);
+        }
+        return ids;
     }
 
     /**

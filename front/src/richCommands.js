@@ -15,13 +15,29 @@ function cardStructure(doc) {
   return JSON.stringify(cards)
 }
 
-export function editingPlugins() {
-  const splitParagraph = splitBlockAs(node => ({ type: node.type, attrs: { ...node.attrs, source: null } }))
+function areaIds(doc) {
+  const ids = []
+  doc.forEach(node => {
+    if (node.type === nodes.area) ids.push(node.attrs.source.areaId)
+  })
+  return ids
+}
+
+export function editingPlugins(allowAreas = false) {
+  const splitParagraph = splitBlockAs(node => {
+    const areaId = node.attrs.source?.areaId
+    return { type: node.type, attrs: { ...node.attrs, source: areaId ? { areaId } : null } }
+  })
   return [
     history(),
     new Plugin({
-      filterTransaction: (transaction, state) => !transaction.docChanged
-        || cardStructure(state.doc) === cardStructure(transaction.doc),
+      filterTransaction(transaction, state) {
+        if (!transaction.docChanged) return true
+        const ids = areaIds(transaction.doc)
+        if (ids.length !== new Set(ids).size) return false
+        if (!allowAreas && JSON.stringify(ids) !== JSON.stringify(areaIds(state.doc))) return false
+        return cardStructure(state.doc) === cardStructure(transaction.doc)
+      },
     }),
     keymap({
       'Mod-z': undo, 'Mod-y': redo, 'Shift-Mod-z': redo,
@@ -36,7 +52,7 @@ export function editingPlugins() {
       },
       'Mod-b': toggle('bold'), 'Mod-i': toggle('italic'), 'Mod-u': toggle('underline'),
       Enter(state, dispatch) {
-        if (state.selection.node?.type === nodes.divider) {
+        if ([nodes.divider, nodes.area].includes(state.selection.node?.type)) {
           const position = state.selection.to
           const tr = state.tr
           if (tr.doc.nodeAt(position)?.type !== nodes.paragraph) tr.insert(position, nodes.paragraph.create())
@@ -110,4 +126,22 @@ export function addDivider(state, color) {
   tr.insert(position, $from.node(0).nodeAt(position)?.type === nodes.paragraph
     ? divider : [divider, nodes.paragraph.create()])
   return tr.setSelection(NodeSelection.create(tr.doc, position)).scrollIntoView()
+}
+
+// Split the current paragraph at the caret without consuming highlighted text or duplicating its id.
+export function addWritingArea(state) {
+  const { tr, selection: { $from } } = state
+  const original = $from.parent
+  const start = $from.before()
+  const parts = []
+  if ($from.parentOffset) parts.push(original.cut(0, $from.parentOffset))
+  const source = { type: 'AREA', id: crypto.randomUUID(), areaId: crypto.randomUUID(),
+    name: '작성 영역 ' + (areaIds(state.doc).length + 1) }
+  parts.push(nodes.area.create({ source }))
+  const next = start + parts.reduce((size, node) => size + node.nodeSize, 0)
+  const attrs = $from.parentOffset ? { ...original.attrs, source: null } : original.attrs
+  const tail = original.content.cut($from.parentOffset)
+  parts.push(nodes.paragraph.create({ ...attrs, caretOnly: !tail.size }, tail))
+  tr.replaceWith(start, $from.after(), parts)
+  return tr.setSelection(TextSelection.create(tr.doc, next + 1)).scrollIntoView()
 }

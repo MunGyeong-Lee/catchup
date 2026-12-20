@@ -5,7 +5,9 @@ import { PageState, SectionMessage } from './UiFeedback.jsx'
 import FreeformEditor from './FreeformEditor.jsx'
 import { plainText } from './richText.js'
 import { FreeformPage } from './FreeformPage.jsx'
-import { convertGridPage, patchDesign } from './freeformLayout.js'
+import PortfolioReferences from './PortfolioReferences.jsx'
+import WritingSettings from './WritingSettings.jsx'
+import { convertGridPage, patchDesign, updateBlocks } from './freeformLayout.js'
 import DocumentDownloadButton from './DocumentDownloadButton.jsx'
 import GenerationStatusPanel from './GenerationStatusPanel.jsx'
 import { createGenerationJobPoller } from './generationJobRequests.js'
@@ -265,6 +267,8 @@ function GuideDraft({
   const [updatedAt, setUpdatedAt] = useState(savedGuide?.updatedAt)
   const [designEdits, setDesignEdits] = useState({})
   const [layoutHistory, setLayoutHistory] = useState({ undo: [], redo: [] })
+  const [referenceCount, setReferenceCount] = useState(0)
+  const [areaSelection, setAreaSelection] = useState({})
   const [clipboard, setClipboard] = useState([])
   const [media, setMedia] = useState(savedGuide)
   const [bodyEdits, setBodyEdits] = useState({})
@@ -302,9 +306,21 @@ function GuideDraft({
   const target = paragraphPending ? { page_number: pageNumber, paragraph_id: activeId }
     : block?.type === 'TEXT' ? { page_number: pageNumber, block_id: blockId } : null
   const bodyKey = target && guideBodyKey(target)
+  const portfolio = template.documentType === 'PORTFOLIO'
+  const designMode = portfolio && template.pages.some(item => item.design)
+  const designBrief = template.pages[0].design?.designBrief ?? ''
+  const analysis = template.pages[0].design?.designAnalysis
+  const needsPlan = designMode && template.pages.some(item => item.blocks.some(candidate =>
+    candidate.type === 'TEXT' && item.design?.blocks[candidate.id]?.mode === 'AI'))
+  const missingBrief = needsPlan && !designBrief.trim() && !referenceCount
+  const blockDesign = page.design?.blocks[blockId]
+  const selectedAreas = blockDesign?.areas?.filter(area => areaSelection[bodyKey]?.includes(area.id)) ?? []
+  const generationTarget = designMode && blockDesign?.mode !== 'AI' ? null : selectedAreas.length
+    ? { ...target, area_ids: selectedAreas.map(area => area.id) } : target
 
   function applyGuideDetail(detail) {
     if (!detail?.updatedAt) throw new Error('Missing saved guide version')
+    setAreaSelection({})
     setDesignEdits({})
     setLayoutHistory({ undo: [], redo: [] })
     setMedia(detail)
@@ -370,11 +386,11 @@ function GuideDraft({
     restoreLayout(event.shiftKey ? 'redo' : 'undo')
   }
 
-  function changeDesign(nextPage, commonChanges, editedId) {
+  function changeDesign(nextPage, commonChanges, editedId, targetPage = pageNumber) {
     setLayoutHistory({ undo: [...layoutHistory.undo.slice(-49), layoutSnapshot()], redo: [] })
     const edits = { ...designEdits }
     const pages = template.pages.map((original, index) => {
-      if (!commonChanges && index !== pageNumber - 1) return original
+      if (!commonChanges && index !== targetPage - 1) return original
       const updated = commonChanges ? patchDesign(convertGridPage(original), commonChanges) : nextPage
       edits[index + 1] = { ...updated.design, orientation: updated.orientation }
       return updated
@@ -499,7 +515,11 @@ function GuideDraft({
   async function submitGuide(scope) {
     const generate = scope === 'ALL' || scope === 'SELECTED'
     if (inFlight.current || editingDisabled || (editing && !dirty && !generate && scope !== 'DOWNLOAD')) return
-    if (scope === 'SELECTED' && !target) return
+    if (scope === 'SELECTED' && !generationTarget) return
+    if (generate && missingBrief) {
+      setError('문서 디자인 요청사항을 입력하거나 레퍼런스 파일을 추가해 주세요.')
+      return
+    }
     if (!title.trim()) {
       setError('가이드 제목을 입력해 주세요.')
       return
@@ -517,7 +537,7 @@ function GuideDraft({
         if (generate) {
           setGenerating(true)
           try {
-            const acceptedId = await requestGuideGeneration(documentId, scope === 'SELECTED' ? target : null)
+            const acceptedId = await requestGuideGeneration(documentId, scope === 'SELECTED' ? generationTarget : null)
             setJobId(acceptedId)
             setJob(null)
             setLookupError(null)
@@ -531,7 +551,8 @@ function GuideDraft({
       const response = await fetch('/api/documents', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildGuideRequest(templateId, template, title, pageEdits)),
+        body: JSON.stringify({ ...buildGuideRequest(templateId, template, title, pageEdits),
+          ...(designDirty && { designs: designEdits }) }),
       })
       const body = await response.json()
       if (response.status !== 201 || body.error !== null || !Number.isSafeInteger(body.response?.guid_id)
@@ -562,6 +583,20 @@ function GuideDraft({
         <label className="guid-field guid-title">가이드 제목
           <input required value={title} onChange={event => setTitle(event.target.value)} />
         </label>
+        {designMode && <section className="portfolio-brief" aria-label="문서 디자인">
+          <h2>문서 디자인</h2>
+          <label className="guid-field">디자인 요청사항
+            <textarea rows={3} value={designBrief} placeholder="예) 남색 제목과 흰 배경을 사용하고 핵심 수치를 강조해 주세요."
+              onChange={event => changeDesign(patchDesign(convertGridPage(template.pages[0]),
+                { designBrief: event.target.value }), null, null, 1)} />
+          </label>
+          {editing && <PortfolioReferences documentId={documentId} disabled={editingDisabled} onCountChange={setReferenceCount} />}
+          {editing ? <p>레퍼런스는 색상과 배치 분석에만 사용해요.</p>
+            : <p>가이드를 저장하면 PDF나 이미지를 레퍼런스로 추가할 수 있어요.</p>}
+          {missingBrief && <p>AI 자동 생성에는 문서 디자인 요청사항 또는 레퍼런스 파일이 필요해요.</p>}
+          {!needsPlan && <p>모두 직접 작성으로 설정되어 있어요. AI로 작성할 블록은 최초 작성 방식을 변경해 주세요.</p>}
+          {typeof analysis === 'string' && analysis && <details><summary>디자인 분석 결과</summary><p>{analysis}</p></details>}
+        </section>}
         <div className={page.design && editing ? 'guid-workspace guid-layout' : 'guid-workspace'}>
           <section className="guid-preview" aria-label="템플릿 미리 보기" onKeyDown={layoutShortcut}>
             <h2>템플릿 미리 보기</h2>
@@ -574,7 +609,8 @@ function GuideDraft({
             {editing && !paragraphMode && !page.design && <button type="button"
               onClick={() => changeDesign(convertGridPage(page))}>자유 배치로 전환</button>}
             {page.design && editing ? (
-              <FreeformEditor key={pageNumber} page={page} fixedBlocks clipboard={clipboard} onCopy={setClipboard}
+              <FreeformEditor key={pageNumber} page={page} fixedBlocks portfolio={portfolio} selectedBlockId={activeId ?? undefined}
+                clipboard={clipboard} onCopy={setClipboard}
                 updatePage={(next, editedId) => changeDesign(next, null, editedId)}
                 applyToAll={patch => changeDesign(null, patch)} onSelect={setActiveId}
                 getImage={getGuideImage} getBody={getGuideBody} renderTable={renderGuideTable} />
@@ -609,6 +645,29 @@ function GuideDraft({
             ) : (
               <GridSettings key={`${pageNumber}:${blockId}`} settings={pageSettings.blocks?.[blockId] ?? {}}
                 update={updateBlock} sourceTypes={sourceTypes} />
+            )}
+            {designMode && blockDesign && target && !editing && <>
+              <label className="guid-field">최초 작성 방식
+                <select value={blockDesign.mode ?? 'MANUAL'} onChange={event =>
+                  changeDesign(updateBlocks(page, [blockId], { mode: event.target.value }))}>
+                  <option value="MANUAL">직접 작성</option><option value="AI">AI 자동 생성</option>
+                </select>
+              </label>
+              <WritingSettings block={blockDesign} commonStyle={page.design.commonStyle} guide
+                patch={values => changeDesign(updateBlocks(page, [blockId], values))} />
+            </>}
+            {editing && designMode && generationTarget && blockDesign?.areas?.length > 1 && (
+              <fieldset className="guid-settings-group">
+                <legend>선택 생성할 작성 영역</legend>
+                <p>선택하지 않으면 이 블록의 모든 작성 영역을 생성해요.</p>
+                {blockDesign.areas.map(area => <label className="checkbox" key={area.id}>
+                  <input type="checkbox" checked={selectedAreas.includes(area)} onChange={event => {
+                    const ids = selectedAreas.map(item => item.id)
+                    setAreaSelection({ ...areaSelection, [bodyKey]: event.target.checked
+                      ? [...ids, area.id] : ids.filter(id => id !== area.id) })
+                  }} /> {area.name}
+                </label>)}
+              </fieldset>
             )}
             {editing && target && !richBody && (
               <TextArea label="본문" inputRef={bodyInput} value={bodyEdits[bodyKey]?.content ?? savedBodies[bodyKey] ?? defaultBody} onChange={updateBody} />
@@ -670,10 +729,10 @@ function GuideDraft({
         <button className="button-large" type="submit" disabled={editingDisabled || (editing && !dirty)}>
           {submitting && !generating ? '저장 중…' : '가이드 저장'}
         </button>
-        {editing && !showAiSettings && (
+        {editing && !showAiSettings && (!designMode || needsPlan) && (
           <GuideGenerationActions
             key={job?.status === 'FAILED' || job?.status === 'SUCCEEDED' ? job.job_id : 'current'}
-            disabled={editingDisabled} target={target} onOpenSettings={() => setShowAiSettings(true)} />
+            disabled={editingDisabled || missingBrief} target={generationTarget} onOpenSettings={() => setShowAiSettings(true)} />
         )}
       </div>
     </form>

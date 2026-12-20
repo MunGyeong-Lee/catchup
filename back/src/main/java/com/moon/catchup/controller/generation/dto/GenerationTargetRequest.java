@@ -1,12 +1,16 @@
 package com.moon.catchup.controller.generation.dto;
 
+import java.util.List;
+
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.Positive;
 import lombok.Getter;
 import tools.jackson.core.JsonParser;
@@ -35,6 +39,13 @@ public final class GenerationTargetRequest {
     @Positive
     private Integer blockId;
 
+    /** 포트폴리오에서 변경할 작성 영역 식별자 */
+    @JsonProperty("area_ids")
+    @JsonSetter(nulls = Nulls.FAIL)
+    @Schema(description = "포트폴리오 AI 블록에서 생성할 중복 없는 영역 ID 목록. 생략하면 블록 전체")
+    @Size(min = 1)
+    private List<@NotBlank String> areaIds;
+
     /** 자기소개서 문단 식별자 */
     @JsonProperty("paragraph_id")
     @JsonSetter(nulls = Nulls.FAIL)
@@ -50,7 +61,7 @@ public final class GenerationTargetRequest {
     @JsonIgnore
     @AssertTrue(message = "블록 또는 문단 하나를 지정해 주세요.")
     public boolean isSingleTarget() {
-        return (this.blockId == null) != (this.paragraphId == null);
+        return this.blockId == null ? this.paragraphId != null && this.areaIds == null : this.paragraphId == null;
     }
 
     /** 소수점 절삭으로 다른 위치에 생성하는 일을 막기 위해 정수 토큰만 읽는다. */

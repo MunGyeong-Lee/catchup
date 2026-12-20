@@ -18,6 +18,7 @@ import com.moon.catchup.domain.guid.GuidType;
 import com.moon.catchup.domain.guid.GuidVo;
 import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.service.guid.GuidService;
+import com.moon.catchup.service.guid.PortfolioReferenceService;
 import org.junit.jupiter.api.Test;
 
 /** 생성 입력 조립 전 잘못된 대상 요청을 거부하는 조건을 검증한다. */
@@ -25,7 +26,7 @@ public class GenerationInputServiceTest {
     private final GuidService guidService = mock(GuidService.class);
     private final SourceRepository sourceRepository = mock(SourceRepository.class);
     private final GenerationInputService generationInputService =
-            new GenerationInputService(this.guidService, this.sourceRepository);
+            new GenerationInputService(this.guidService, this.sourceRepository, mock(PortfolioReferenceService.class));
 
     /** 비어 있거나 중복된 선택 목록은 전체 생성으로 해석하지 않는다. */
     @Test
