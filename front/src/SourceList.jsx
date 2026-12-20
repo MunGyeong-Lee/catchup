@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AiSettings } from './AiConnectionPanel.jsx'
+import GenerationJobList from './GenerationJobList.jsx'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import { PageState } from './UiFeedback.jsx'
 import ListPagination from './ListPagination.jsx'
@@ -80,7 +81,7 @@ function DeleteConfirmation({ source, deleting, onCancel, onDelete }) {
 
 export default function SourceList({
   onRegister, onDetail, onEdit, onCreateTemplate, onOpenTemplate, onRequestTemplateDelete,
-  guideList, onGuideList, onLeaveGuideList, templateEditorOpen, templateListRevision, templateListHeading, notify,
+  generationFeed, onOpenGuide, guideDetailOpen, guideList, onGuideList, onLeaveGuideList, templateEditorOpen, templateListRevision, templateListHeading, notify,
 }) {
   const timeZone = localStorage.getItem('catchup.timeZone')
   const [result, setResult] = useState(null)
@@ -89,6 +90,7 @@ export default function SourceList({
   const activeTab = guideList ? 'guides' : libraryTab
   const showTemplates = activeTab === 'templates'
   const showAiSettings = activeTab === 'ai'
+  const showJobs = activeTab === 'jobs'
   const [pageNumber, setPageNumber] = useState(1)
   const [retry, setRetry] = useState(0)
   const [confirming, setConfirming] = useState(null)
@@ -189,13 +191,17 @@ export default function SourceList({
         <button type="button" aria-current={guideList ? 'page' : undefined} onClick={onGuideList}>
           가이드 목록
         </button>
+        <button type="button" aria-current={showJobs ? 'page' : undefined} onClick={() => openLibraryTab('jobs')}>
+          AI 생성 작업
+        </button>
         <button type="button" aria-current={showAiSettings ? 'page' : undefined} onClick={() => openLibraryTab('ai')}>
           AI 설정
         </button>
       </CareerLibraryHeader>
       {showAiSettings && <AiSettings />}
+      {showJobs && !guideDetailOpen && <GenerationJobList feed={generationFeed} onOpenGuide={onOpenGuide} timeZone={timeZone} />}
       {guideList}
-      <main hidden={Boolean(guideList) || showAiSettings} className="career-library-content">
+      <main hidden={Boolean(guideList) || showAiSettings || showJobs} className="career-library-content">
         <div className="career-library-heading">
           <h1 ref={showTemplates ? templateListHeading : null} tabIndex={showTemplates ? -1 : undefined}>
             {showTemplates ? '템플릿' : '자료보관'}

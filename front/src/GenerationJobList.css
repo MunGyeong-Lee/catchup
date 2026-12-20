@@ -1,0 +1,21 @@
+.generation-live { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--color-muted); }
+.generation-live::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--color-disabled); }
+.generation-live[data-connected='true']::before { background: var(--color-success); }
+.generation-table { overflow-x: auto; border: 1px solid var(--color-line); border-radius: var(--radius-card); }
+.generation-table table { width: 100%; min-width: 680px; text-align: left; border-collapse: collapse; }
+.generation-table :is(th, td) { padding: 16px; font-size: 14px; overflow-wrap: anywhere; }
+.generation-table th:first-child { width: 32%; }
+.generation-table td:nth-child(2), .generation-table td:nth-child(3) { white-space: nowrap; }
+.generation-table thead { background: var(--color-canvas); color: var(--color-muted); }
+.generation-table tbody tr { border-top: 1px solid var(--color-line); }
+.generation-table button { min-height: 32px; padding: 0; background: none; border: none; text-align: start; }
+.generation-table td button { display: block; }
+.generation-table small { color: var(--color-muted); }
+.generation-status { display: inline-flex; padding: 4px 10px; border-radius: var(--radius-pill); background: var(--color-canvas); }
+.generation-status[data-status='완료'] { color: var(--color-success); background: var(--color-success-subtle); }
+.generation-status[data-status='생성 중'] { color: var(--color-brand); background: var(--color-brand-subtle); }
+.generation-status[data-status='실패'] { color: var(--color-danger); background: var(--color-danger-subtle); }
+.generation-status[data-status='편집 충돌'] { color: #884200; background: #fff1dd; }
+.conflict-draft { width: min(700px, calc(100% - 32px)); max-height: 85dvh; padding: 24px; border: 0; border-radius: var(--radius-card); }
+.conflict-draft::backdrop { background: var(--color-scrim); }
+.generation-receipt { display: block; overflow-wrap: anywhere; }

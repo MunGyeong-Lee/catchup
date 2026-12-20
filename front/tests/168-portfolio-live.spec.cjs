@@ -3,6 +3,7 @@ const { randomUUID } = require('node:crypto')
 const { writeFile } = require('node:fs/promises')
 const { join } = require('node:path')
 const { test } = require('node:test')
+const { awaitAppliedJob } = require('./generationActivity.cjs')
 const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_BROWSER_URL, CATCHUP_EXPORT_ARTIFACTS } = process.env
 
 // Uses the connected plan. Run only on a disposable database and with synthetic inputs.
@@ -81,14 +82,7 @@ test('generates a portfolio across pages and keeps the reference out of the cont
   assert.equal(accepted.status(), 202, JSON.stringify(result))
   const jobId = result.response.job_id
   t.diagnostic('접수 ' + jobId)
-  const final = await page.waitForResponse(async response => {
-    if (!response.url().endsWith('/generation-jobs/' + jobId)) return false
-    const job = (await response.json()).response
-    return ['SUCCEEDED', 'FAILED'].includes(job?.status)
-  }, { timeout: 540000 })
-  const job = (await final.json()).response
-  assert.equal(job.status, 'SUCCEEDED', JSON.stringify(job.failure))
-  assert.equal(job.result.application_status, 'APPLIED')
+  await awaitAppliedJob(page, jobId, 540000)
   const saved = await request('GET', path)
   if (CATCHUP_EXPORT_ARTIFACTS) await writeFile(join(CATCHUP_EXPORT_ARTIFACTS, 'portfolio.json'), JSON.stringify(saved))
   const design = saved.template_structure.pages.map(item => item.design)

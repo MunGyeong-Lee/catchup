@@ -7,7 +7,7 @@ const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = pro
 const configured = CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM
 
 // Run against Vite. All API requests, including generation, stay inside the browser fixture.
-async function openGuide(t, handleRequest, handleConnection, readJob = () => examples.applied.body.response) {
+async function openGuide(t, handleRequest, handleConnection, onSubmit = () => ({ status: 'QUEUED' })) {
   const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
   const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
   t.after(() => browser.close())
@@ -20,6 +20,24 @@ async function openGuide(t, handleRequest, handleConnection, readJob = () => exa
     bodies: [{ page_number: 1, paragraph_id: 9, content: '원본' }],
   }
   const button = name => page.getByRole('button', { name, exact: true })
+  const jobs = []
+  const reads = []
+  await page.addInitScript(() => {
+    window.streams = []
+    window.EventSource = class extends EventTarget {
+      constructor(url) {
+        super()
+        this.url = url
+        window.streams.push(this)
+      }
+      close() { this.closed = true }
+      send(type, data) {
+        this.dispatchEvent(new MessageEvent(type, {
+          data: JSON.stringify(data), lastEventId: String(data.event_id ?? data),
+        }))
+      }
+    }
+  })
   let opened = false
   await page.route('**/api/**', async route => {
     const request = route.request()
@@ -30,9 +48,18 @@ async function openGuide(t, handleRequest, handleConnection, readJob = () => exa
     if (path === '/api/ai/connection') {
       return handleConnection ? handleConnection(request, respond) : respond(null, 503)
     }
-    if (path === '/api/documents/42/generation-jobs') return respond({ job_id: randomUUID() }, 202)
-    if (path.startsWith('/api/generation-jobs/')) {
-      return respond({ ...readJob(), job_id: path.split('/').pop() })
+    if (path === '/api/documents/42/generation-jobs') {
+      const job = { job_id: randomUUID(), guid_id: guide.guid_id, guid_title: guide.title, created_at: guide.updated_at,
+        event_id: jobs.length + 1, ...onSubmit() }
+      jobs.unshift(job)
+      return respond({ job_id: job.job_id }, 202)
+    }
+    if (path.startsWith('/api/generation-jobs')) {
+      reads.push(path)
+      if (path === '/api/generation-jobs') {
+        return respond({ items: jobs, pageNumber: 1, totalPages: 1, totalElements: jobs.length, pageSize: 20 })
+      }
+      return respond({ ...examples.edit_conflict.body.response, job_id: path.split('/').pop() })
     }
     if (!opened) return respond(guide)
     return handleRequest({ request, respond, guide })
@@ -42,78 +69,61 @@ async function openGuide(t, handleRequest, handleConnection, readJob = () => exa
   await button(guide.title).click()
   await button('문단 1').click()
   opened = true
-  return { page, button, body: page.getByRole('textbox', { name: '본문', exact: true }) }
+  const send = (type, data) => page.evaluate(([event, value]) => window.streams.at(-1).send(event, value), [type, data])
+  return { page, button, jobs, reads, send, body: page.getByRole('textbox', { name: '본문', exact: true }) }
 }
 
 const options = { timeout: 20000, skip: configured ? false : 'Configure the frontend, Playwright and Chromium' }
 
-test('editing during APPLIED refresh aborts the read and requires confirmation even after a failed reload', options, async t => {
-  const started = Promise.withResolvers()
-  const release = Promise.withResolvers()
-  let refreshCount = 0
-  const { page, button, body } = await openGuide(t, async ({ respond, guide }) => {
-    refreshCount += 1
-    if (refreshCount === 1) {
-      started.resolve()
-      await release.promise
-    } else if (refreshCount === 2) return respond(null, 500)
-    guide.bodies[0].content = '서버 초안'
-    return respond(guide)
-  })
+test('detail only acknowledges submission and reconciles a missed result once on exit', options, async t => {
+  const { page, button, body, reads, jobs, send } = await openGuide(t, ({ respond, guide }) => respond(guide))
   await button('선택 생성').click()
-  await started.promise
+  await page.getByText(/생성 요청을 접수했어요/).waitFor()
+  await page.getByText('작업 ID ' + jobs[0].job_id).waitFor()
+  assert.equal(await page.evaluate(() => window.streams.some(stream => !stream.closed)), false)
   await body.fill('작성 중')
-  release.resolve()
-  await button('다시 불러오기').click()
-  await button('계속 수정').click()
+  Object.assign(jobs[0], { status: 'SUCCEEDED', application_status: 'APPLIED', event_id: 3 })
+  await send('job', jobs[0])
+  await page.waitForTimeout(2100)
   assert.equal(await body.inputValue(), '작성 중')
-  await button('다시 불러오기').click()
-  await button('입력 버리고 다시 불러오기').click()
-  await page.getByText('서버에 반영된 가이드를 불러오지 못했어요.').waitFor()
-  assert.equal(await body.inputValue(), '작성 중')
-  await button('다시 불러오기').click()
-  await button('입력 버리고 다시 불러오기').click()
-  await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some(field => field.value === '서버 초안'))
-  assert.equal(await body.inputValue(), '서버 초안')
+  assert.deepEqual(reads, [])
+  assert.equal(await page.locator('.toast-stack').getByText(/생성 완료/).count(), 0)
+  await body.fill('원본')
+  await button('← 가이드 상세 닫기').click()
+  await send('ready', 3)
+  await page.locator('.toast-stack').getByText(/테스트 가이드 · 생성 완료/).waitFor()
+  await send('job', jobs[0])
+  assert.equal(await page.locator('.toast-stack').getByText(/생성 완료/).count(), 1)
+  assert.deepEqual(reads, ['/api/generation-jobs'])
 })
 
-test('APPLIED during the post-PUT refresh waits for the saved detail and uses the latest version for PATCH', options, async t => {
-  const savedAt = '2026-12-15T10:00:01.123456Z'
-  const appliedAt = '2026-12-15T10:00:02.123456Z'
-  const refreshing = Promise.withResolvers()
-  const release = Promise.withResolvers()
-  const versions = []
-  let refreshCount = 0
-  const { page, button, body } = await openGuide(t, async ({ request, respond, guide }) => {
-    if (request.method() === 'PATCH') {
-      versions.push(request.postDataJSON().expected_updated_at)
-      return respond({ updated_at: savedAt })
-    }
-    if (request.method() === 'PUT') {
-      guide.title = request.postDataJSON().title
-      return respond(null)
-    }
-    refreshCount += 1
-    if (refreshCount === 1) {
-      refreshing.resolve()
-      await release.promise
-    }
-    guide.updated_at = refreshCount === 1 ? savedAt : appliedAt
-    guide.bodies[0].content = refreshCount === 1 ? '이전 본문' : '최신 본문'
-    return respond(guide)
-  })
-  await body.fill('첫 변경')
-  await page.getByRole('textbox', { name: '가이드 제목' }).fill('새 제목')
+test('live list distinguishes draft conflicts from completion and only loads a draft on request', options, async t => {
+  const { page, button, jobs, send, reads } = await openGuide(t, ({ respond, guide }) => respond(guide))
   await button('전체 생성').click()
-  await page.getByText('생성한 초안을 가이드에 반영했어요.').waitFor()
-  await refreshing.promise
-  assert.equal(refreshCount, 1)
-  release.resolve()
-  await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some(field => field.value === '최신 본문'))
-  await body.fill('두 번째 변경')
-  await button('가이드 저장').click()
-  await page.getByText('가이드를 저장했어요.').waitFor()
-  assert.deepEqual(versions, ['2026-12-15T10:00:00Z', appliedAt])
+  await page.getByText(/생성 요청을 접수했어요/).waitFor()
+  await button('← 가이드 상세 닫기').click()
+  await send('ready', 1)
+  await button('AI 생성 작업').click()
+  const table = page.getByRole('table', { name: 'AI 생성 작업 목록' })
+  await table.getByText('대기', { exact: true }).waitFor()
+  await send('job', { ...jobs[0], status: 'RUNNING', event_id: 2 })
+  await table.getByText('생성 중', { exact: true }).waitFor()
+  await send('job', { ...jobs[0], status: 'SUCCEEDED', event_id: 3, application_status: 'EDIT_CONFLICT' })
+  await table.getByText('편집 충돌', { exact: true }).waitFor()
+  await page.locator('.toast-stack').getByText(/편집 충돌/).waitFor()
+  assert.ok(reads.every(path => path === '/api/generation-jobs'))
+  await button('초안 보기').click()
+  await page.getByRole('list', { name: '생성 초안' }).waitFor()
+  await button('닫기').click()
+  await send('job', { ...jobs[0], job_id: randomUUID(), status: 'FAILED', event_id: 4,
+    failure_reason: 'USAGE_LIMIT_REACHED', guid_id: null })
+  await table.getByText(/ChatGPT 사용 한도/).waitFor()
+  await table.getByText('삭제됨').waitFor()
+  await table.getByRole('button', { name: '테스트 가이드' }).click()
+  await button('문단 1').waitFor()
+  assert.equal(await page.evaluate(() => window.streams.some(stream => !stream.closed)), false)
+  await button('← 가이드 상세 닫기').click()
+  assert.equal(await page.evaluate(() => window.streams.at(-1).url), '/api/generation-jobs/events?after=4')
 })
 
 test('AI settings preserve manual edits and refresh generation access on return', options, async t => {
@@ -159,9 +169,13 @@ test('usage limit keeps the account connected until a manual retry succeeds', op
       ...(limited && { usageLimitReached: true }),
     }), () => {
       limited = ++attempts === 1
-      return (limited ? examples.usage_limit_failure : examples.applied).body.response
+      return limited ? { status: 'FAILED', failure_reason: 'USAGE_LIMIT_REACHED' }
+        : { status: 'SUCCEEDED', application_status: 'APPLIED' }
     })
   await button('전체 생성').click()
+  await page.getByText(/생성 요청을 접수했어요/).waitFor()
+  await button('← 가이드 상세 닫기').click()
+  await button('테스트 가이드').click()
   await button('전체 생성 재시도').waitFor()
   await button('AI 설정으로 이동').click()
   await page.getByText('연결됨 · ChatGPT 플랜 사용 권한이 있어요.').waitFor()
@@ -172,7 +186,9 @@ test('usage limit keeps the account connected until a manual retry succeeds', op
   await button('선택 생성 재시도').waitFor()
   assert.equal(attempts, 1)
   await button('전체 생성 재시도').click()
-  await page.getByText('생성한 초안을 가이드에 반영했어요.').waitFor()
+  await page.getByText(/생성 요청을 접수했어요/).waitFor()
+  await button('← 가이드 상세 닫기').click()
+  await button('테스트 가이드').click()
   await page.waitForSelector('button[value="ALL"]:enabled')
   assert.ok(await button('전체 생성').isEnabled())
   assert.equal(await page.getByText(/최근 생성 요청에서 ChatGPT 사용 한도/).count(), 0)

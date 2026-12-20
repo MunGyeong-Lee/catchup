@@ -397,6 +397,10 @@ public class GuidServiceImpl implements GuidService {
     public void delete(long guidId) {
         GuidEntity guid = this.guidRepository.findForUpdateByGuidId(guidId)
                 .orElseThrow(() -> new ApiException(ErrorCode.GUID_NOT_FOUND));
+        if (this.guidRepository.hasActiveGeneration(guidId)) {
+            throw new ApiException(ErrorCode.GUID_GENERATION_ACTIVE);
+        }
+        this.guidRepository.preserveGenerationTitle(guidId, guid.getTitle());
         List<UUID> imageIdList = new ArrayList<>(this.guidVersionRepository.getImageIds(guidId));
         GuidImageVo.restoreList(guid.getContent()).forEach(image -> imageIdList.add(image.getImageId()));
         List<String> keyList = imageIdList.stream().distinct().map(id -> GuidImageStorage.key(guidId, id)).toList();

@@ -104,7 +104,7 @@ public class GenerationJobIntegrationTest {
     @AfterEach
     public void cleanup() {
         this.providerGate.countDown();
-        this.jdbcTemplate.update("DELETE FROM generation_jobs WHERE document_id = ?", this.documentId);
+        this.jdbcTemplate.update("DELETE FROM generation_jobs WHERE guid_id = ?", this.documentId);
         this.jdbcTemplate.update("DELETE FROM guids WHERE guid_id = ?", this.documentId);
     }
 
@@ -316,7 +316,7 @@ public class GenerationJobIntegrationTest {
     }
 
     private void assertNoJobs() {
-        assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM generation_jobs WHERE document_id = ?",
+        assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM generation_jobs WHERE guid_id = ?",
                 Integer.class, this.documentId)).isZero();
     }
 

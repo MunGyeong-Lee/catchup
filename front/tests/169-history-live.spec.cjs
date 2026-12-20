@@ -3,6 +3,7 @@ const { randomUUID } = require('node:crypto')
 const { readFile, writeFile } = require('node:fs/promises')
 const { join } = require('node:path')
 const { test } = require('node:test')
+const { awaitAppliedJob } = require('./generationActivity.cjs')
 const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_BROWSER_URL, CATCHUP_EXPORT_ARTIFACTS } = process.env
 
 // Uses the connected plan. Run only on a disposable database and with synthetic inputs.
@@ -125,13 +126,7 @@ test('edits, exports and restores the actual two-page AI portfolio from the #168
       assert.equal(accepted.status(), 202, JSON.stringify(result))
       const jobId = result.response.job_id
       t.diagnostic(name + ' ' + jobId)
-      const final = await page.waitForResponse(async response => {
-        if (!response.url().endsWith('/generation-jobs/' + jobId)) return false
-        return ['SUCCEEDED', 'FAILED'].includes((await response.json()).response.status)
-      }, { timeout: 180000 })
-      const job = (await final.json()).response
-      assert.equal(job.status, 'SUCCEEDED', JSON.stringify(job.failure))
-      assert.equal(job.result.application_status, 'APPLIED')
+      await awaitAppliedJob(page, jobId, 180000)
       const saved = await get()
       assert.equal((await versions()).items[0].reason, 'REGENERATION')
       await page.goto('/')

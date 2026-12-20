@@ -36,6 +36,18 @@ public class GenerationJobEntityTest {
                 .isInstanceOf(IllegalStateException.class);
     }
 
+    /** 새 작업은 이벤트 번호 0부터 시작하며 같은 번호나 역순 갱신을 거부한다. */
+    @Test
+    public void requiresIncreasingEventIds() {
+        GenerationJobEntity job = this.createJob(List.of(GenerationTargetVo.ofParagraph(1, 2)));
+        assertThat(job.getEventId()).isZero();
+        job.assignEventId(15);
+        assertThatThrownBy(() -> job.assignEventId(15)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> job.assignEventId(14)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(job.getEventId()).isEqualTo(15);
+        assertThat(job.getGuidTitle()).isEqualTo("자기소개서");
+    }
+
     /** 대상 누락·중복이나 유형 불일치가 있는 작업을 거부한다. */
     @Test
     public void rejectsEmptyDuplicateOrInvalidTargets() {

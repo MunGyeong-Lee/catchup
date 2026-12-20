@@ -5,9 +5,12 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.moon.catchup.common.http.ApiException;
+import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.domain.ai.AiGeneratedParagraphVo;
 import com.moon.catchup.domain.generation.GenerationInputVo;
 import com.moon.catchup.domain.generation.GenerationJobApplicationStatus;
+import com.moon.catchup.domain.generation.GenerationJobChanged;
 import com.moon.catchup.domain.generation.GenerationJobEntity;
 import com.moon.catchup.domain.generation.GenerationJobFailureReason;
 import com.moon.catchup.domain.generation.GenerationJobStatus;
@@ -15,7 +18,9 @@ import com.moon.catchup.domain.generation.GenerationTargetInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetVo;
 import com.moon.catchup.domain.guid.GuidBodyVo;
 import com.moon.catchup.domain.guid.GuidDesignVo;
+import com.moon.catchup.repository.generation.GenerationEventRepository;
 import com.moon.catchup.repository.generation.GenerationJobRepository;
+import com.moon.catchup.repository.guid.GuidRepository;
 import com.moon.catchup.service.guid.GuidService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,6 +36,8 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class GenerationJobStorageService {
     private final GenerationJobRepository generationJobRepository;
+    private final GenerationEventRepository generationEventRepository;
+    private final GuidRepository guidRepository;
     private final GuidService guidService;
     private final ApplicationEventPublisher applicationEventPublisher;
 
@@ -45,14 +52,19 @@ public class GenerationJobStorageService {
      * @param connectionId 접수 시 고정한 연결 UUID
      * @param input 검증한 가이드 기준 시각과 대상별 입력 복사본
      * @return 새 대기 작업의 UUID
+     * @throws ApiException 삭제가 먼저 완료되어 가이드가 사라진 경우
      * @throws DataIntegrityViolationException 활성 중복 요청 등 DB 제약을 위반한 경우
      * @throws IllegalArgumentException 입력 가이드 식별자 또는 대상 목록이 올바르지 않은 경우
      * @throws NullPointerException 필수 식별자, 입력 또는 기준 수정 시각이 없는 경우
      */
     @Transactional
     public UUID create(UUID requesterId, UUID connectionId, GenerationInputVo input) {
-        UUID jobId = this.generationJobRepository.saveAndFlush(
-                new GenerationJobEntity(requesterId, connectionId, input)).getJobId();
+        this.guidRepository.findForShareByGuidId(input.getDocumentId())
+                .orElseThrow(() -> new ApiException(ErrorCode.GUID_NOT_FOUND));
+        GenerationJobEntity job = this.generationJobRepository.saveAndFlush(
+                new GenerationJobEntity(requesterId, connectionId, input));
+        this.publishChange(job);
+        UUID jobId = job.getJobId();
         this.applicationEventPublisher.publishEvent(new JobQueued(jobId));
         return jobId;
     }
@@ -65,7 +77,10 @@ public class GenerationJobStorageService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<GenerationJobEntity> claimNextQueued() {
         Optional<GenerationJobEntity> queuedJob = this.generationJobRepository.findNextQueuedForUpdate();
-        queuedJob.ifPresent(GenerationJobEntity::markRunning);
+        queuedJob.ifPresent(job -> {
+            job.markRunning();
+            this.publishChange(job);
+        });
         return queuedJob;
     }
 
@@ -89,6 +104,7 @@ public class GenerationJobStorageService {
         if (!event.matchesTargets(targetList.size())) {
             log.warn("Invalid generation result jobId={} stage=validate", event.jobId());
             job.markFailed(GenerationJobFailureReason.GENERATION_FAILED);
+            this.publishChange(job);
             return;
         }
 
@@ -99,13 +115,14 @@ public class GenerationJobStorageService {
             int targetId = position.getBlockId() == null ? position.getParagraphId() : position.getBlockId();
             bodyList.add(GuidBodyVo.of(position.getPageNumber(), targetId, draftList.get(index)));
         }
-        boolean applied = input.getRegenerationMode() == null
+        boolean applied = job.getGuidId() != null && (input.getRegenerationMode() == null
                 ? this.guidService.updateGeneratedBodies(job.getDocumentId(), input.getGuidType(),
                         job.getRequestedDocumentUpdatedAt(), bodyList)
                 : this.guidService.updateGeneratedBodies(job.getDocumentId(), input.getGuidType(),
-                        job.getRequestedDocumentUpdatedAt(), bodyList, true);
+                        job.getRequestedDocumentUpdatedAt(), bodyList, true));
         job.markSucceeded(applied ? GenerationJobApplicationStatus.APPLIED
                 : GenerationJobApplicationStatus.EDIT_CONFLICT, draftList);
+        this.publishChange(job);
     }
 
     /**
@@ -131,13 +148,14 @@ public class GenerationJobStorageService {
             }
         }
         List<UUID> referenceIdList = input.getPortfolio().getReferenceIdList();
-        boolean applied = input.getRegenerationMode() == null
+        boolean applied = job.getGuidId() != null && (input.getRegenerationMode() == null
                 ? this.guidService.updateGeneratedPortfolio(job.getDocumentId(), job.getRequestedDocumentUpdatedAt(),
                         referenceIdList, design, bodyList)
                 : this.guidService.updateGeneratedPortfolio(job.getDocumentId(), job.getRequestedDocumentUpdatedAt(),
-                        referenceIdList, design, bodyList, true);
+                        referenceIdList, design, bodyList, true));
         job.markSucceeded(applied ? GenerationJobApplicationStatus.APPLIED
                 : GenerationJobApplicationStatus.EDIT_CONFLICT, bodyList.stream().map(GuidBodyVo::getText).toList());
+        this.publishChange(job);
     }
 
     /**
@@ -150,7 +168,18 @@ public class GenerationJobStorageService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markFailed(UUID jobId, GenerationJobFailureReason failureReason) {
-        this.generationJobRepository.findById(jobId).orElseThrow().markFailed(failureReason);
+        GenerationJobEntity job = this.generationJobRepository.findById(jobId).orElseThrow();
+        job.markFailed(failureReason);
+        this.publishChange(job);
+    }
+
+    /**
+     * 작업 상태와 재접속 기준 번호를 같은 트랜잭션에 저장하고 커밋 후 알림을 예약한다.
+     * @param job 새 상태를 반영한 영속 작업
+     */
+    private void publishChange(GenerationJobEntity job) {
+        job.assignEventId(this.generationEventRepository.nextEventId(job.getRequesterId()));
+        this.applicationEventPublisher.publishEvent(new GenerationJobChanged(job.getRequesterId()));
     }
 
     /**

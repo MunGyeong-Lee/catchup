@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import SourceAttachments from './SourceAttachments.jsx'
 import SourceDetail from './SourceDetail.jsx'
 import SourceList from './SourceList.jsx'
@@ -6,6 +6,7 @@ import TemplateEditor from './TemplateEditor.jsx'
 import GuideEditor from './GuideEditor.jsx'
 import { deleteGuide } from './careerRequests.js'
 import GuideList from './GuideList.jsx'
+import { createGenerationFeed } from './generationJobRequests.js'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import { PageState } from './UiFeedback.jsx'
 import ToastBar from './ToastBar.jsx'
@@ -526,14 +527,19 @@ export default function App() {
   const detailTrigger = useRef(null)
   const guideTrigger = useRef(null)
   const [toasts, setToasts] = useState([])
-  const nextToastId = useRef(0)
 
-  const notify = useCallback((kind, text) => {
-    const toast = { id: ++nextToastId.current, kind, text }
-    setToasts(current => current.some(item => item.kind === kind && item.text === text)
+  const notify = useCallback((kind, text, jobId) => {
+    const toast = { id: crypto.randomUUID(), kind, text, jobId }
+    setToasts(current => current.some(item => jobId ? item.jobId === jobId : item.kind === kind && item.text === text)
       ? current
-      : [...current.slice(-2), toast])
+      : [...current, toast])
   }, [])
+
+  const [generationFeed] = useState(() => createGenerationFeed(notify))
+  const guideDetailOpen = guideEditor?.guideId != null
+  useLayoutEffect(() => {
+    if (!guideDetailOpen) return generationFeed.connect()
+  }, [generationFeed, guideDetailOpen])
 
   const dismissToast = useCallback(id => {
     setToasts(current => current.filter(toast => toast.id !== id))
@@ -643,7 +649,7 @@ export default function App() {
   return (
     <>
       <div className="toast-stack" aria-label="알림">
-        {toasts.map(toast => <ToastBar key={toast.id} {...toast} onDismiss={dismissToast} />)}
+        {toasts.slice(0, 3).map(toast => <ToastBar key={toast.id} {...toast} onDismiss={dismissToast} />)}
       </div>
       <div className="career-library career-editor" hidden={showList || Boolean(editingId)}>
         <CareerLibraryHeader />
@@ -658,7 +664,8 @@ export default function App() {
         </div>
       ) : showList && (
         <div hidden={detailId !== null || showTemplateEditor || templateId !== null || guideEditor !== null}>
-          <SourceList notify={notify} onDetail={openDetail} onEdit={setEditingId} templateEditorOpen={showTemplateEditor}
+          <SourceList generationFeed={generationFeed} onOpenGuide={openGuide} guideDetailOpen={guideDetailOpen}
+            notify={notify} onDetail={openDetail} onEdit={setEditingId} templateEditorOpen={showTemplateEditor}
             onRegister={() => setShowList(false)} onCreateTemplate={() => setShowTemplateEditor(true)}
             guideList={showGuideList && (
               <GuideList revision={guideListRevision} onRequestDelete={requestGuideDeletion}
@@ -675,7 +682,7 @@ export default function App() {
       )}
       {guideEditor && (
         <GuideEditor key={guideEditor.guideId ?? 'new'} guideId={guideEditor.guideId} sourceTypes={sourceTypes}
-          onRequestDelete={requestGuideDeletion} onOpenGuide={openGuide} onBack={() => setGuideEditor(null)} />
+          onJobAccepted={generationFeed.accept} onRequestDelete={requestGuideDeletion} onOpenGuide={openGuide} onBack={() => setGuideEditor(null)} />
       )}
       {showTemplateEditor && <TemplateEditor onBack={() => setShowTemplateEditor(false)} notify={notify} />}
       {templateId !== null && (

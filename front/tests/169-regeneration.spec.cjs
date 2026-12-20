@@ -2,7 +2,6 @@ const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { join } = require('node:path')
 const { test } = require('node:test')
-const examples = require('../../back/src/test/resources/contracts/generation-job-status-examples.json')
 const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
 
 // Persist test documents on the isolated server. Intercept every AI request before opening the guide.
@@ -64,8 +63,9 @@ test('controls regeneration scope, locks, failure and retry without calling an A
       if (requests.length !== 5) return route.fulfill({ status: 409, json: { error: 'GENERATION_JOB_DUPLICATE' } })
       return route.fulfill({ status: 202, json: { error: null, response: { job_id: jobId } } })
     }
-    return route.fulfill({ json: { error: null, response: { ...examples.connection_failure.body.response,
-      document_id: guide.guid_id, job_id: jobId } } })
+    if (path.endsWith('/events')) return route.fulfill({ status: 204 })
+    errors.push('Unexpected generation status request')
+    return route.abort()
   })
   await page.goto('/')
   await button('가이드 목록').click()
@@ -119,7 +119,7 @@ test('controls regeneration scope, locks, failure and retry without calling an A
     }
   }
   await dialog.waitFor({ state: 'hidden' })
-  await page.getByText(examples.connection_failure.body.response.failure.message).waitFor()
+  await page.getByText('작업 ID ' + jobId).waitFor()
   assert.deepEqual(requests.map(item => item.regeneration_mode), ['BODY', 'DESIGN', 'BLOCKS', 'ALL', 'BODY'])
   assert.deepEqual(requests[0].targets, [{ page_number: 1, block_id: 1, area_ids: ['a0', 'a1'] }])
   assert.deepEqual(requests[1].targets, [{ page_number: 1, block_id: 1 }])

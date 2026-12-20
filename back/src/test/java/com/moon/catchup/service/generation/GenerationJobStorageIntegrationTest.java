@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -17,6 +18,8 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import com.moon.catchup.common.http.ApiException;
+import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.domain.generation.GenerationInputVo;
 import com.moon.catchup.domain.generation.GenerationJobApplicationStatus;
 import com.moon.catchup.domain.generation.GenerationJobEntity;
@@ -26,6 +29,7 @@ import com.moon.catchup.domain.generation.GenerationTargetVo;
 import com.moon.catchup.domain.guid.GuidVo;
 import com.moon.catchup.repository.generation.GenerationJobRepository;
 import com.moon.catchup.service.guid.GuidService;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,6 +37,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -55,7 +60,10 @@ public class GenerationJobStorageIntegrationTest {
     @AfterEach
     public void deleteFixtures() {
         for (Long documentId : this.documentIdList) {
-            this.jdbcTemplate.update("DELETE FROM generation_jobs WHERE document_id = ?", documentId);
+            this.jdbcTemplate.update("""
+                    DELETE FROM generation_jobs WHERE guid_id = ? OR
+                        (guid_id IS NULL AND input_snapshot ->> 'documentId' = ?)
+                    """, documentId, documentId.toString());
             this.jdbcTemplate.update("DELETE FROM guids WHERE guid_id = ?", documentId);
         }
         for (Long sourceId : this.sourceIdList) {
@@ -83,16 +91,22 @@ public class GenerationJobStorageIntegrationTest {
         assertThat(persistedInput).doesNotContain("connectionId", "requesterId", "accessToken", "refreshToken",
                 "credential", "authorization");
 
+        assertThatThrownBy(() -> this.guidService.delete(documentId))
+                .isInstanceOfSatisfying(ApiException.class,
+                        failure -> assertThat(failure.getCode()).isEqualTo(ErrorCode.GUID_GENERATION_ACTIVE));
         this.markRunning(jobId);
         new TransactionTemplate(this.transactionManager).executeWithoutResult(transaction -> {
             GenerationJobEntity job = this.generationJobRepository.findById(jobId).orElseThrow();
             job.markSucceeded(GenerationJobApplicationStatus.EDIT_CONFLICT, List.of("  첫 번째 초안\n", "두 번째 초안"));
         });
-        this.jdbcTemplate.update("DELETE FROM guids WHERE guid_id = ?", documentId);
+        this.jdbcTemplate.update("UPDATE guids SET title = '새 제목' WHERE guid_id = ?", documentId);
+        this.guidService.delete(documentId);
         this.jdbcTemplate.update("DELETE FROM sources WHERE source_id = ?", this.sourceIdList.getFirst());
 
         GenerationJobEntity restored = this.generationJobRepository.findById(jobId).orElseThrow();
         assertThat(restored.getDocumentId()).isEqualTo(documentId);
+        assertThat(restored.getGuidId()).isNull();
+        assertThat(restored.getGuidTitle()).isEqualTo("새 제목");
         assertThat(restored.getRequesterId()).isEqualTo(requesterId);
         assertThat(restored.getConnectionId()).isEqualTo(connectionId);
         assertThat(restored.getRequestedDocumentUpdatedAt())
@@ -176,7 +190,7 @@ public class GenerationJobStorageIntegrationTest {
                     .containsExactlyInAnyOrder(true, false);
         }
         assertThat(this.jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM generation_jobs WHERE document_id = ? AND requester_id = ? AND status = 'QUEUED'",
+                "SELECT count(*) FROM generation_jobs WHERE guid_id = ? AND requester_id = ? AND status = 'QUEUED'",
                 Integer.class, documentId, requesterId)).isEqualTo(1);
     }
 
@@ -208,6 +222,61 @@ public class GenerationJobStorageIntegrationTest {
         assertThat(this.generationJobStorageService.claimNextQueued()).isEmpty();
     }
 
+    /**
+     * 접수가 먼저 잠근 가이드는 커밋까지 삭제를 대기하고 대기 작업이 확정되면 충돌을 반환한다.
+     * @throws Exception 동시 요청 실패 시
+     */
+    @Test
+    public void waitsForAcceptanceBeforeCheckingDeletion() throws Exception {
+        long guidId = this.insertGuide();
+        GenerationInputVo input = this.generationInputService.createForAll(guidId);
+        try (ExecutorService workers = Executors.newSingleThreadExecutor()) {
+            Future<?> pending = new TransactionTemplate(this.transactionManager).execute(transaction -> {
+                this.generationJobStorageService.create(UUID.randomUUID(), UUID.randomUUID(), input);
+                Future<?> deletion = workers.submit(() -> this.guidService.delete(guidId));
+                this.awaitBlockedRequest();
+                return deletion;
+            });
+            assertThatThrownBy(() -> pending.get(5, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
+                    .cause().isInstanceOfSatisfying(ApiException.class,
+                            failure -> assertThat(failure.getCode()).isEqualTo(ErrorCode.GUID_GENERATION_ACTIVE));
+        }
+    }
+
+    /**
+     * 삭제가 먼저 잠근 가이드는 이전에 읽은 입력으로 접수할 때 404가 되며 고아 작업을 생성하지 않는다.
+     * @throws Exception 동시 요청 실패 시
+     */
+    @Test
+    public void waitsForDeletionBeforeSubmittingSnapshot() throws Exception {
+        long guidId = this.insertGuide();
+        GenerationInputVo input = this.generationInputService.createForAll(guidId);
+        UUID requester = UUID.randomUUID();
+        try (ExecutorService workers = Executors.newSingleThreadExecutor()) {
+            Future<?> pending = new TransactionTemplate(this.transactionManager).execute(transaction -> {
+                this.guidService.delete(guidId);
+                Future<?> acceptance = workers.submit(() ->
+                        this.generationJobStorageService.create(requester, UUID.randomUUID(), input));
+                this.awaitBlockedRequest();
+                return acceptance;
+            });
+            assertThatThrownBy(() -> pending.get(5, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
+                    .cause().isInstanceOfSatisfying(ApiException.class,
+                            failure -> assertThat(failure.getCode()).isEqualTo(ErrorCode.GUID_NOT_FOUND));
+            assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM generation_jobs WHERE requester_id = ?",
+                    Integer.class, requester)).isZero();
+        }
+    }
+
+    /** 테스트 트랜잭션이 다른 가이드 요청을 실제로 차단한 상태에서만 커밋하도록 대기한다. */
+    private void awaitBlockedRequest() {
+        Awaitility.await().pollInSameThread().atMost(Duration.ofSeconds(5)).until(() ->
+                Boolean.TRUE.equals(this.jdbcTemplate.queryForObject("""
+                        SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                          WHERE datname = current_database() AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))
+                        """, Boolean.class)));
+    }
+
     /** 새 스키마와 기존 가이드 스키마의 초기화 및 재실행에서 데이터를 보존한다. */
     @Test
     public void initializesFreshAndExistingSchemasRepeatedly() throws Exception {
@@ -232,11 +301,17 @@ public class GenerationJobStorageIntegrationTest {
                             """);
                 }
                 this.jdbcTemplate.execute(schemaSql);
+                if (!existing) {
+                    this.jdbcTemplate.update("""
+                            INSERT INTO guids(guid_type, title, status, content)
+                            VALUES ('RESUME', '신규 가이드', 'DRAFT', '{}')
+                            """);
+                }
                 UUID jobId = UUID.randomUUID();
                 this.jdbcTemplate.update("""
-                        INSERT INTO generation_jobs(job_id, document_id, requester_id, connection_id,
+                        INSERT INTO generation_jobs(job_id, guid_id, guid_title, requester_id, connection_id,
                             requested_document_updated_at, input_snapshot, target_key, status, revision)
-                        VALUES (?, 1, ?, ?, CURRENT_TIMESTAMP, '{"snapshot":true}', '["1:block:1"]', 'QUEUED', 0)
+                        VALUES (?, 1, '가이드', ?, ?, CURRENT_TIMESTAMP, '{"snapshot":true}', '["1:block:1"]', 'QUEUED', 0)
                         """, jobId, UUID.randomUUID(), UUID.randomUUID());
                 this.jdbcTemplate.execute(schemaSql);
                 assertThat(this.jdbcTemplate.queryForObject(
@@ -249,6 +324,81 @@ public class GenerationJobStorageIntegrationTest {
                 transaction.setRollbackOnly();
             });
         }
+    }
+
+    /**
+     * 기존 document_id와 부분 유일 인덱스가 있는 스키마에 Spring의 초기화 경로를 두 번 적용한다.
+     * 원본 문서가 없는 이력은 FK를 비우면서 작업 ID, 입력, 초안과 충돌 상태를 유지해야 한다.
+     */
+    @Test
+    public void migratesExistingJobsAndKeepsActiveTargetIndex() {
+        String schema = "legacy_jobs_" + UUID.randomUUID().toString().replace("-", "");
+        new TransactionTemplate(this.transactionManager).executeWithoutResult(transaction -> {
+            this.jdbcTemplate.execute("CREATE SCHEMA " + schema);
+            this.jdbcTemplate.execute("SET LOCAL search_path TO " + schema);
+            this.jdbcTemplate.execute("""
+                    CREATE TABLE guids (
+                        guid_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, guid_type text NOT NULL,
+                        title text NOT NULL, status text NOT NULL, content jsonb NOT NULL,
+                        created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+                    )
+                    """);
+            this.jdbcTemplate.update("""
+                    INSERT INTO guids(guid_type, title, status, content) VALUES ('RESUME', '현재 가이드', 'DRAFT', '{}')
+                    """);
+            this.jdbcTemplate.execute("""
+                    CREATE TABLE generation_jobs (
+                        job_id uuid PRIMARY KEY, document_id bigint NOT NULL CHECK(document_id > 0),
+                        requester_id uuid NOT NULL, connection_id uuid NOT NULL, requested_document_updated_at timestamptz NOT NULL,
+                        input_snapshot jsonb NOT NULL, target_key jsonb NOT NULL, status text NOT NULL, application_status text,
+                        draft_contents jsonb, failure_reason text, revision bigint NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+                    )
+                    """);
+            this.jdbcTemplate.execute("""
+                    CREATE UNIQUE INDEX generation_jobs_active_target_unique
+                    ON generation_jobs (requester_id, document_id, sha256(target_key::text::bytea))
+                    WHERE status IN ('QUEUED', 'RUNNING')
+                    """);
+            long originalIndex = this.jdbcTemplate.queryForObject(
+                    "SELECT 'generation_jobs_active_target_unique'::regclass::oid", Long.class);
+            UUID queued = UUID.randomUUID();
+            UUID orphan = UUID.randomUUID();
+            UUID requester = UUID.randomUUID();
+            this.jdbcTemplate.update("""
+                    INSERT INTO generation_jobs(job_id, document_id, requester_id, connection_id, requested_document_updated_at,
+                        input_snapshot, target_key, status, application_status, draft_contents, revision)
+                    VALUES (?, 1, ?, ?, now(), '{"documentId":1}', '["1:block:1"]', 'QUEUED', NULL, NULL, 0),
+                           (?, 9, ?, ?, now(), '{"documentId":9}', '["1:block:1"]', 'SUCCEEDED', 'EDIT_CONFLICT', '["초안"]', 2)
+                    """, queued, requester, UUID.randomUUID(), orphan, requester, UUID.randomUUID());
+            ResourceDatabasePopulator migration = new ResourceDatabasePopulator(new ClassPathResource("schema.sql"));
+            migration.execute(this.jdbcTemplate.getDataSource());
+            assertThat(this.jdbcTemplate.queryForObject("SELECT nextval('generation_event_seq')", Long.class)).isOne();
+            migration.execute(this.jdbcTemplate.getDataSource());
+            assertThat(this.jdbcTemplate.queryForObject("SELECT nextval('generation_event_seq')", Long.class)).isEqualTo(2L);
+            assertThat(this.jdbcTemplate.queryForObject("""
+                    SELECT guid_id = 1 AND guid_title = '현재 가이드' AND status = 'QUEUED' AND event_id = 0
+                    FROM generation_jobs WHERE job_id = ?
+                    """, Boolean.class, queued)).isTrue();
+            assertThat(this.jdbcTemplate.queryForObject("""
+                    SELECT guid_id IS NULL AND guid_title = '삭제된 가이드' AND revision = 2 AND event_id = 0
+                        AND input_snapshot = '{"documentId":9}' AND application_status = 'EDIT_CONFLICT'
+                        AND draft_contents = '["초안"]'
+                    FROM generation_jobs WHERE job_id = ?
+                    """, Boolean.class, orphan)).isTrue();
+            assertThat(this.jdbcTemplate.queryForObject("SELECT 'generation_jobs_active_target_unique'::regclass::oid",
+                    Long.class)).isEqualTo(originalIndex);
+            assertThat(this.jdbcTemplate.queryForObject("""
+                    SELECT pg_get_indexdef('generation_jobs_active_target_unique'::regclass)
+                    """, String.class)).contains("guid_id", "UNIQUE", "QUEUED", "RUNNING").doesNotContain("document_id");
+            assertThat(this.jdbcTemplate.queryForObject("""
+                    SELECT confdeltype = 'n' AND convalidated FROM pg_constraint
+                    WHERE conrelid = 'generation_jobs'::regclass AND conname = 'generation_jobs_guid_fk'
+                    """, Boolean.class)).isTrue();
+            this.jdbcTemplate.update("DELETE FROM guids WHERE guid_id = 1");
+            assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM generation_jobs WHERE guid_id IS NULL",
+                    Long.class)).isEqualTo(2L);
+            transaction.setRollbackOnly();
+        });
     }
 
     private boolean submitConcurrently(CyclicBarrier startBarrier, UUID requesterId, GenerationInputVo input) {

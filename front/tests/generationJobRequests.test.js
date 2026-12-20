@@ -4,32 +4,12 @@ import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { setImmediate } from 'node:timers/promises'
 import test from 'node:test'
-import { createGenerationJobPoller, fetchGenerationJobStatus } from '../src/generationJobRequests.js'
+import { createGenerationFeed, describeJob, fetchGenerationJobStatus, mergeJob } from '../src/generationJobRequests.js'
 
 const examples = JSON.parse(readFileSync(new URL(
   '../../back/src/test/resources/contracts/generation-job-status-examples.json', import.meta.url,
 ), 'utf8'))
 const jobId = examples.queued.body.response.job_id
-const intervalMs = 2000
-
-function exampleResponse(name, requestedJobId = jobId) {
-  const { body, http_status: status } = structuredClone(examples[name])
-  if (body.response) body.response.job_id = requestedJobId
-  return Response.json(body, { status })
-}
-
-function setupPoller(t, fetchStatus) {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const fetch = t.mock.method(globalThis, 'fetch', fetchStatus)
-  const statuses = []
-  const errors = []
-  const poller = createGenerationJobPoller({
-    onStatus: status => statuses.push(status),
-    onError: error => errors.push(error),
-  })
-  t.after(poller.stop)
-  return { poller, fetch, statuses, errors }
-}
 
 test('GET reads the contract envelope and preserves HTTP error codes over loopback HTTP', async t => {
   const replies = ['queued', 'missing', 'outside_owner_scope', 'invalid_id']
@@ -63,104 +43,120 @@ test('GET reads the contract envelope and preserves HTTP error codes over loopba
   ])
 })
 
-for (const terminal of ['applied', 'edit_conflict', 'connection_failure', 'usage_limit_failure', 'generation_failure']) {
-  test(`polls queued and running jobs and stops after ${terminal}`, async t => {
-    let completeFirstRequest
-    const replies = ['running', terminal]
-    const { poller, fetch, statuses, errors } = setupPoller(t, () => {
-      if (replies.length < 2 || completeFirstRequest) return exampleResponse(replies.shift())
-      return new Promise(resolve => { completeFirstRequest = resolve })
-    })
-
-    poller.start(jobId)
-    poller.start(jobId)
-    poller.retry()
-    t.mock.timers.tick(intervalMs * 10)
-    assert.equal(fetch.mock.callCount(), 1)
-
-    completeFirstRequest(exampleResponse('queued'))
-    await setImmediate()
-    for (let step = 0; step < 2; step++) {
-      t.mock.timers.tick(intervalMs)
-      await setImmediate()
-    }
-    poller.start(jobId)
-    poller.retry()
-    t.mock.timers.tick(intervalMs * 10)
-    assert.equal(fetch.mock.callCount(), 3)
-    assert.deepEqual(statuses, ['queued', 'running', terminal].map(name => examples[name].body.response))
-    assert.deepEqual(errors, [])
-  })
+function summary(id, eventId, status, result = {}) {
+  return { job_id: id, event_id: eventId, status, created_at: '2026-12-14T10:00:00Z',
+    guid_title: '경력기술서', guid_id: 1, ...result }
 }
 
-test('stop clears a scheduled poll after leaving', async t => {
-  const { poller, fetch, statuses } = setupPoller(t, () => exampleResponse('queued'))
-  poller.start(jobId)
-  await setImmediate()
-  assert.equal(statuses.length, 1)
-  poller.stop()
-  t.mock.timers.tick(intervalMs)
-  assert.equal(fetch.mock.callCount(), 1)
-  assert.equal(fetch.mock.calls[0].arguments[1].signal.aborted, true)
+function pageOf(items) {
+  return { items, pageNumber: 1, pageSize: 20, totalElements: items.length, totalPages: items.length ? 1 : 0 }
+}
+
+function fakeFeed(t) {
+  const streams = []
+  const notices = []
+  class Stream extends EventTarget {
+    static CLOSED = 2
+    constructor(url) {
+      super()
+      this.url = url
+      streams.push(this)
+    }
+    send(type, data) {
+      this.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data), lastEventId: String(data.event_id ?? data) }))
+    }
+    close() { this.closed = true }
+  }
+  const original = globalThis.EventSource
+  globalThis.EventSource = Stream
+  t.after(() => { globalThis.EventSource = original })
+  return { streams, notices, feed: createGenerationFeed((...notice) => notices.push(notice)) }
+}
+
+test('uses one cursor across routes, ignores closed streams and reports each terminal job exactly once', t => {
+  const { streams, feed, notices } = fakeFeed(t)
+  const stop = feed.connect()
+  const [first] = streams
+  assert.equal(first.url, '/api/generation-jobs/events')
+  first.send('ready', 5)
+  first.send('job', summary('first', 6, 'RUNNING'))
+  stop()
+  assert.equal(first.closed, true)
+  const success = summary('first', 7, 'SUCCEEDED', { application_status: 'APPLIED' })
+  first.send('job', success)
+  assert.equal(notices.length, 0)
+  const close = feed.connect()
+  const stream = streams[1]
+  assert.equal(stream.url, '/api/generation-jobs/events?after=6')
+  stream.send('job', success)
+  stream.send('job', success)
+  stream.send('job', summary('second', 8, 'SUCCEEDED', { application_status: 'EDIT_CONFLICT' }))
+  stream.send('job', summary('third', 9, 'FAILED', { failure_reason: 'USAGE_LIMIT_REACHED' }))
+  assert.equal(notices.length, 3)
+  assert.match(notices[0][1], /경력기술서 · 생성 완료/)
+  assert.match(notices[1][1], /편집 충돌/)
+  assert.doesNotMatch(notices[1][1], /완료/)
+  assert.match(notices[2][1], /한도/)
+  close()
 })
 
-for (const lateOutcome of ['response', 'error']) {
-  test(`aborts abandoned requests and ignores a late ${lateOutcome}`, async t => {
-    const nextJobId = 'e90aca54-ca60-4b9a-ba54-512551c1cfcd'
-    let settleOldRequest
-    const { poller, fetch, statuses, errors } = setupPoller(t, path => {
-      if (path.endsWith(nextJobId)) return exampleResponse('applied', nextJobId)
-      return new Promise((resolve, reject) => {
-        settleOldRequest = lateOutcome === 'response'
-          ? () => resolve(exampleResponse('running'))
-          : () => reject(new Error('late network failure'))
-      })
-    })
-
-    poller.start(jobId)
-    poller.start(nextJobId)
-    assert.equal(fetch.mock.calls[0].arguments[1].signal.aborted, true)
-    settleOldRequest()
-    await setImmediate()
-    t.mock.timers.tick(intervalMs)
-    assert.equal(fetch.mock.callCount(), 2)
-    assert.deepEqual(statuses.map(status => status.job_id), [nextJobId])
-    assert.deepEqual(errors, [])
-  })
-}
-
-for (const failure of ['network', 'internal_error']) {
-  test(`pauses after ${failure} and retries the GET once per retry action`, async t => {
-    const replies = [failure, 'running', 'applied']
-    const { poller, fetch, statuses, errors } = setupPoller(t, () => {
-      const reply = replies.shift()
-      if (reply === 'network') throw new TypeError('Network error')
-      return exampleResponse(reply)
-    })
-    poller.start(jobId)
-    await setImmediate()
-    t.mock.timers.tick(intervalMs)
-    assert.equal(fetch.mock.callCount(), 1)
-    assert.equal(errors[0].retryable, true)
-
-    poller.retry()
-    poller.retry()
-    await setImmediate()
-    assert.equal(fetch.mock.callCount(), 2)
-    t.mock.timers.tick(intervalMs)
-    await setImmediate()
-    assert.deepEqual(statuses.map(status => status.status), ['RUNNING', 'SUCCEEDED'])
-    assert.equal(errors.length, 1)
-  })
-}
-
-test('a missing job stops polling and cannot be retried', async t => {
-  const { poller, fetch, statuses, errors } = setupPoller(t, () => exampleResponse('missing'))
-  poller.start(jobId)
+test('first ready reconciles missed receipts without announcing history or requesting current drafts', async t => {
+  const { streams, feed, notices } = fakeFeed(t)
+  const pending = summary('accepted', 3, 'FAILED', { failure_reason: 'CONNECTION_UNAVAILABLE' })
+  const history = summary('history', 1, 'SUCCEEDED', { application_status: 'APPLIED' })
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ error: null, response: pageOf([pending, history]) }))
+  feed.accept('accepted', '경력기술서')
+  const close = feed.connect()
+  streams[0].send('ready', 3)
   await setImmediate()
-  poller.retry()
-  t.mock.timers.tick(intervalMs)
-  assert.equal(fetch.mock.callCount(), 1)
-  assert.equal(errors[0].code, 'GENERATION_JOB_NOT_FOUND')
-  assert.deepEqual(statuses, [])
+  streams[0].send('job', pending)
+  streams[0].send('ready', 3)
+  await setImmediate()
+  assert.equal(fetch.mock.calls.length, 1)
+  assert.equal(notices.length, 1)
+  assert.match(notices[0][1], /ChatGPT 연결/)
+  close()
+})
+
+test('fresh events take precedence over delayed page responses and equal timestamps break by descending ID', () => {
+  const queued = summary('a', 1, 'QUEUED')
+  const done = summary('a', 5, 'SUCCEEDED', { application_status: 'APPLIED' })
+  const failed = summary('b', 6, 'FAILED', { failure_reason: 'unsanitized backend error' })
+  const page = [done, failed, queued].reduce(mergeJob, pageOf([queued]))
+  assert.deepEqual(page.items, [failed, done])
+  assert.equal(page.totalElements, 2)
+  assert.doesNotMatch(describeJob(failed).reason, /backend/)
+  assert.equal(mergeJob({ ...page, pageNumber: 2 }, summary('c', 7, 'QUEUED')).items.length, 2)
+})
+
+test('native reconnect keeps the stream and a closed stream retries from the cursor without polling', async t => {
+  const { streams, feed, notices } = fakeFeed(t)
+  const running = summary('receipt', 1, 'RUNNING')
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ error: null, response: pageOf([running]) }))
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  feed.accept('receipt', '경력기술서')
+  const stop = feed.connect()
+  const [initial] = streams
+  initial.send('ready', 1)
+  await setImmediate()
+  initial.readyState = 0
+  initial.onerror()
+  t.mock.timers.tick(10000)
+  assert.equal(streams.length, 1)
+  initial.send('ready', 1)
+  initial.readyState = EventSource.CLOSED
+  initial.onerror()
+  t.mock.timers.tick(2000)
+  assert.equal(streams[1].url, '/api/generation-jobs/events?after=1')
+  streams[1].send('job', summary('receipt', 2, 'SUCCEEDED', { application_status: 'APPLIED' }))
+  streams[1].send('ready', 2)
+  assert.equal(fetch.mock.calls.length, 1)
+  assert.equal(notices.length, 1)
+  streams[1].readyState = EventSource.CLOSED
+  streams[1].onerror()
+  stop()
+  t.mock.timers.tick(60000)
+  assert.equal(streams.length, 2)
 })
