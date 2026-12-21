@@ -71,7 +71,7 @@ public class SocialProviderClientTest {
                     "code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
         }
         if (provider == SocialProvider.GOOGLE) {
-            assertThat(url).contains("scope=openid%20email");
+            assertThat(url).contains("scope=openid%20email%20profile");
         }
     }
 
@@ -86,14 +86,25 @@ public class SocialProviderClientTest {
                 .andExpect(content().string(body))
                 .andRespond(withSuccess("{\"access_token\":\"test-token\"}", MediaType.APPLICATION_JSON));
         String profile = switch (provider) {
-            case GOOGLE -> "{\"sub\":\"123\",\"email_verified\":true,\"email\":\"test@example.org\"}";
-            case KAKAO -> "{\"id\":123,\"kakao_account\":{\"email\":\"unverified@example.org\"}}";
-            case NAVER -> "{\"resultcode\":\"00\",\"response\":{\"id\":\"123\"}}";
+            case GOOGLE -> """
+                    {"sub":"123","email_verified":true,"email":"test@example.org",
+                     "name":"달","picture":"https://lh3.googleusercontent.com/avatar"}
+                    """;
+            case KAKAO -> """
+                    {"id":123,"kakao_account":{"email":"unverified@example.org",
+                     "profile":{"nickname":"달","profile_image_url":"http://k.kakaocdn.net/avatar"}}}
+                    """;
+            case NAVER -> """
+                    {"resultcode":"00","response":{"id":"123","nickname":"달",
+                     "profile_image":"https://ssl.pstatic.net/avatar"}}
+                    """;
         };
         this.server.expect(requestTo(provider.getProfileEndpoint())).andExpect(method(HttpMethod.GET))
                 .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer test-token"))
                 .andRespond(withSuccess(profile, MediaType.APPLICATION_JSON));
         SocialProfileVo result = this.client.exchange(provider, REDIRECT, "state", VERIFIER, "a+b");
+        assertThat(result.getName()).isEqualTo("달");
+        assertThat(result.getProfileImageUrl()).startsWith("https://").endsWith("/avatar");
         assertThat(result.getSubject()).isEqualTo("123");
         assertThat(result.getEmail()).isEqualTo(provider == SocialProvider.GOOGLE ? "test@example.org" : null);
         this.server.verify();

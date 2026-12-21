@@ -2,7 +2,6 @@ package com.moon.catchup.service.auth;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -44,24 +43,35 @@ public class SocialAccountServiceImpl implements SocialAccountService {
             if (!this.socialAccountRepository.existsById(existing.getSocialAccountId())) {
                 throw new ApiException(ErrorCode.SOCIAL_NOT_LINKED);
             }
+            this.completeProfile(owner, profile);
             return this.sessionIssuer.issue(owner);
         }
-        String email = profile.getEmail();
-        if (email != null && this.accountRepository.findByEmail(email.strip().toLowerCase(Locale.ROOT)).isPresent()) {
+        UUID userId = UUID.randomUUID();
+        if (this.accountRepository.create(userId, profile.getEmail(), null, profile.getName()) == 0) {
             throw new ApiException(ErrorCode.SOCIAL_LINK_REQUIRED);
         }
-        AccountEntity account = this.accountRepository.saveAndFlush(
-                AccountEntity.builder().userId(UUID.randomUUID()).build());
-        this.createLink(account.getUserId(), provider, profile);
+        AccountEntity account = this.accountRepository.findById(userId).orElseThrow();
+        account.completeProfile(profile, null);
+        this.createLink(userId, provider, profile);
         return this.sessionIssuer.issue(account);
     }
 
     /** {@inheritDoc} */
     @Override
     @Transactional
-    public void link(UserSessionVo session, SocialProvider provider, SocialProfileVo profile) {
+    public UserSessionVo link(UserSessionVo session, SocialProvider provider, SocialProfileVo profile) {
         AccountEntity account = this.lockActiveAccount(session);
         this.createLink(account.getUserId(), provider, profile);
+        this.completeProfile(account, profile);
+        return UserSessionVo.from(account, session.getSessionId(), session.getExpiresAt());
+    }
+
+    /** 기존 계정에 비어 있는 정보만 보충하고 다른 회원과 같은 이메일은 복사하지 않는다. */
+    private void completeProfile(AccountEntity account, SocialProfileVo profile) {
+        String email = profile.getEmail();
+        boolean available = account.getEmail() == null && email != null
+                && this.accountRepository.findByEmail(email).isEmpty();
+        account.completeProfile(profile, available ? email : null);
     }
 
     /** {@inheritDoc} */

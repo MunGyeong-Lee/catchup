@@ -70,8 +70,7 @@ public class SocialAuthServiceImpl implements SocialAuthService {
         SocialProfileVo profile = this.socialProviderClient.exchange(provider, attempt.getRedirectUri(), state,
                 attempt.getVerifier(), code);
         if (session == null) return this.socialAccountService.login(provider, profile);
-        this.socialAccountService.link(session, provider, profile);
-        return session;
+        return this.socialAccountService.link(session, provider, profile);
     }
 
     /** @return URL과 쿠키에 사용할 수 있는 256비트 난수 */

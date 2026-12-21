@@ -18,8 +18,17 @@ public final class AccountResponse {
     private final UUID userId;
 
     /** 계정 이메일 */
-    @Schema(description = "정규화한 일반 계정 이메일. 소셜 전용 계정은 null", nullable = true)
+    @Schema(description = "계정 이메일. 소셜 제공자가 미제공하거나 다른 계정과 중복되면 null", nullable = true)
     private final String email;
+
+    /** 표시 이름 */
+    @Schema(description = "이름 또는 닉네임", nullable = true, maxLength = 50)
+    private final String name;
+
+    /** 프로필 사진 주소 */
+    @JsonProperty("profile_image_url")
+    @Schema(description = "제공자 HTTPS 이미지 주소", nullable = true)
+    private final String profileImageUrl;
 
     /** 세션 만료 시각 */
     @JsonProperty("expires_at")
@@ -33,6 +42,8 @@ public final class AccountResponse {
     private AccountResponse(UserSessionVo vo) {
         this.userId = vo.getUserId();
         this.email = vo.getEmail();
+        this.name = vo.getName();
+        this.profileImageUrl = vo.getProfileImageUrl();
         this.expiresAt = vo.getExpiresAt();
     }
 

@@ -5,6 +5,7 @@ import com.moon.catchup.common.security.CurrentUser;
 import com.moon.catchup.common.security.SessionToken;
 import com.moon.catchup.controller.auth.dto.AccountResponse;
 import com.moon.catchup.controller.auth.dto.CredentialsRequest;
+import com.moon.catchup.controller.auth.dto.SignupRequest;
 import com.moon.catchup.domain.auth.UserSessionVo;
 import com.moon.catchup.service.auth.AuthService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -33,8 +34,9 @@ public class AuthController implements AuthDocs {
     @Override
     @PostMapping(path = "/signup", consumes = MediaType.APPLICATION_JSON_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
-    public ResponseVo signup(@Valid @RequestBody CredentialsRequest req) {
-        return ResponseVo.buildResponse(AccountResponse.from(this.authService.signup(req.getEmail(), req.getPassword())));
+    public ResponseVo signup(@Valid @RequestBody SignupRequest req) {
+        return ResponseVo.buildResponse(AccountResponse.from(
+                this.authService.signup(req.getEmail(), req.getPassword(), req.getName())));
     }
 
     /** 로그인 */

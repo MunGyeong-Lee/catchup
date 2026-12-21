@@ -31,13 +31,14 @@ public class AuthServiceImpl implements AuthService {
     /** {@inheritDoc} */
     @Override
     @Transactional
-    public UserSessionVo signup(String email, String password) {
+    public UserSessionVo signup(String email, String password, String name) {
         String normalized = email.toLowerCase(Locale.ROOT);
         UUID id = UUID.randomUUID();
-        if (this.accountRepository.create(id, normalized, this.passwordEncoder.encode(password)) == 0) {
+        if (this.accountRepository.create(id, normalized, this.passwordEncoder.encode(password),
+                name == null || name.isBlank() ? null : name.strip()) == 0) {
             throw new ApiException(ErrorCode.EMAIL_ALREADY_REGISTERED);
         }
-        return UserSessionVo.of(id, normalized, null, null);
+        return UserSessionVo.from(this.accountRepository.findById(id).orElseThrow(), null, null);
     }
 
     /** {@inheritDoc} */
@@ -48,8 +49,8 @@ public class AuthServiceImpl implements AuthService {
             this.missingAccountHash = this.passwordEncoder.encode(UUID.randomUUID().toString());
         }
         AccountEntity account = this.accountRepository.findByEmail(email.toLowerCase(Locale.ROOT)).orElse(null);
-        String hash = account == null ? this.missingAccountHash : account.getPasswordHash();
-        if (!this.passwordEncoder.matches(password, hash) || account == null) {
+        String hash = account == null || account.getPasswordHash() == null ? this.missingAccountHash : account.getPasswordHash();
+        if (!this.passwordEncoder.matches(password, hash) || account == null || account.getPasswordHash() == null) {
             throw new ApiException(ErrorCode.INVALID_CREDENTIALS);
         }
         return this.sessionIssuer.issue(account);
@@ -61,7 +62,7 @@ public class AuthServiceImpl implements AuthService {
     public UserSessionVo findSession(UUID sessionId, UUID userId) {
         return this.sessionRepository.findBySessionIdAndUserIdAndExpiresAtAfter(sessionId, userId, Instant.now())
                 .flatMap(session -> this.accountRepository.findById(userId).map(account ->
-                        UserSessionVo.of(userId, account.getEmail(), sessionId, session.getExpiresAt())))
+                        UserSessionVo.from(account, sessionId, session.getExpiresAt())))
                 .orElse(null);
     }
 

@@ -25,9 +25,10 @@ public interface SocialAccountService {
      * @param session 인증을 시작한 세션
      * @param provider 인증한 제공자
      * @param profile 서버가 제공자에서 조회한 계정 정보
+     * @return 프로필을 보충한 현재 세션
      * @throws ApiException 세션이 만료됐거나 이미 사용 중인 연결인 경우
      */
-    public void link(UserSessionVo session, SocialProvider provider, SocialProfileVo profile);
+    public UserSessionVo link(UserSessionVo session, SocialProvider provider, SocialProfileVo profile);
 
     /**
      * 현재 회원에게 다른 로그인 수단이 있는 경우에만 연결을 제거한다.
