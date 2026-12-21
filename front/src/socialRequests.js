@@ -62,6 +62,10 @@ export async function finishSocial(callback, signal) {
     signal, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(callback.payload),
   })
   if (callback.payload.state.startsWith('withdraw.') && account?.token) return { token: account.token }
+  if (account?.merge_token && account.provider === callback.provider.toUpperCase() &&
+      account.current && account.incoming && Number.isFinite(Date.parse(account.expires_at))) {
+    return { merge: account }
+  }
   if (!isSessionAccount(account)) throw new Error(failed)
   return account
 }

@@ -211,3 +211,11 @@ CREATE TABLE IF NOT EXISTS withdrawal_cleanup (
     target text NOT NULL,
     PRIMARY KEY (user_id, target)
 );
+
+-- 유지된 회원이 탈퇴하면 통합 이력도 함께 삭제한다. 소셜 식별자와 인증값은 남기지 않는다.
+CREATE TABLE IF NOT EXISTS account_merge_history (
+    merge_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES catchup_users(user_id) ON DELETE CASCADE,
+    provider text NOT NULL,
+    merged_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

@@ -10,6 +10,7 @@ import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.common.http.ResponseVo;
 import com.moon.catchup.common.security.CurrentUser;
 import com.moon.catchup.common.security.SessionToken;
+import com.moon.catchup.controller.auth.dto.AccountMergeResponse;
 import com.moon.catchup.controller.auth.dto.AccountResponse;
 import com.moon.catchup.controller.auth.dto.SocialCallbackRequest;
 import com.moon.catchup.controller.auth.dto.SocialListResponse;
@@ -17,6 +18,7 @@ import com.moon.catchup.controller.auth.dto.SocialProviderResponse;
 import com.moon.catchup.controller.auth.dto.SocialStartResponse;
 import com.moon.catchup.controller.auth.dto.WithdrawalProofResponse;
 import com.moon.catchup.domain.auth.SocialAttemptVo;
+import com.moon.catchup.domain.auth.SocialAuthResultVo;
 import com.moon.catchup.domain.auth.SocialProvider;
 import com.moon.catchup.domain.auth.UserSessionVo;
 import com.moon.catchup.service.auth.SocialAccountService;
@@ -101,13 +103,14 @@ public class SocialAuthController implements SocialAuthDocs {
             response.addHeader(HttpHeaders.SET_COOKIE, browserCookie(provider, "", request.isSecure()));
             return ResponseVo.buildResponse(new WithdrawalProofResponse(token));
         }
-        UserSessionVo result = this.socialAuthService.complete(providerOf(provider), request.getHeader(HttpHeaders.ORIGIN),
+        SocialAuthResultVo result = this.socialAuthService.complete(providerOf(provider), request.getHeader(HttpHeaders.ORIGIN),
                 browserId, req.getState(), req.getCode(), req.getError() != null, current);
         if (current == null) {
-            response.addHeader(HttpHeaders.SET_COOKIE, SessionCookie.build(this.sessionToken.issue(result), request.isSecure()));
+            response.addHeader(HttpHeaders.SET_COOKIE, SessionCookie.build(this.sessionToken.issue(result.getAccount()), request.isSecure()));
         }
         response.addHeader(HttpHeaders.SET_COOKIE, browserCookie(provider, "", request.isSecure()));
-        return ResponseVo.buildResponse(AccountResponse.from(result));
+        if (result.getMerge() != null) return ResponseVo.buildResponse(AccountMergeResponse.from(result.getMerge()));
+        return ResponseVo.buildResponse(AccountResponse.from(result.getAccount()));
     }
 
     /** 소셜 계정 연동 해제 */
