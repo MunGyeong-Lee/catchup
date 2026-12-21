@@ -32,6 +32,6 @@ public class SessionIssuer {
         Instant expiresAt = now.plus(1, ChronoUnit.HOURS);
         this.sessionRepository.save(SessionEntity.builder().sessionId(sessionId).userId(account.getUserId())
                 .expiresAt(expiresAt).build());
-        return UserSessionVo.of(account.getUserId(), account.getEmail(), sessionId, expiresAt);
+        return UserSessionVo.from(account, sessionId, expiresAt);
     }
 }

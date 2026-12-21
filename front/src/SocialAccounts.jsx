@@ -92,7 +92,7 @@ export function SocialAccounts({ user, onClose }) {
   return <dialog ref={ref} className="social-dialog" aria-labelledby="social-account-title"
     onCancel={event => { event.preventDefault(); if (!busy) onClose() }}>
     <h2 id="social-account-title">소셜 계정 연동</h2>
-    <p className="social-owner">{user.email ?? '소셜 계정'}</p>
+    <p className="social-owner">{[user.name, user.email].filter(Boolean).join(' · ') || user.providerLabel || '내 계정'}</p>
     {confirm ? <>
       <p>{providerNames[confirm]} 연동을 해제할까요? 다시 연결하기 전까지 이 로그인 방법을 사용할 수 없어요.</p>
       <div className="social-actions">

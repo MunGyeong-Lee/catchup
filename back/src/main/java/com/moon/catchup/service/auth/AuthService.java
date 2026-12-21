@@ -11,10 +11,11 @@ public interface AuthService {
      * 이메일을 소문자로 정규화하고 단방향 비밀번호 해시만 저장한다.
      * @param email 입력 이메일
      * @param password 검증된 비밀번호
+     * @param name 선택한 이름 또는 닉네임
      * @return 세션 없는 신규 계정
      * @throws ApiException 이미 사용 중인 이메일인 경우
      */
-    public UserSessionVo signup(String email, String password);
+    public UserSessionVo signup(String email, String password, String name);
 
     /**
      * 자격 증명을 확인하고 재발급할 수 없는 새 세션을 연다.

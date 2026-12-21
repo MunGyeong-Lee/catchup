@@ -91,6 +91,8 @@
   font-size: 13px;
   color: var(--color-muted);
 }
+.account-identity { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.account-identity img { border-radius: 50%; object-fit: cover; flex: none; }
 .session-user span { overflow: hidden; max-width: min(16vw, 210px); white-space: nowrap; text-overflow: ellipsis; }
 .session-user button { font-size: 13px; }
 .session-user [role="alert"] { position: absolute; top: 100%; right: 0; padding: 10px; background: var(--color-surface); }
@@ -105,5 +107,5 @@
   .career-header-inner:has(.session-user) .career-nav-links { grid-column: 1 / -1; }
 }
 @media (width < 420px) {
-  .session-user span { display: none; }
+  .account-identity { display: none; }
 }

@@ -5,15 +5,16 @@ CREATE TABLE IF NOT EXISTS catchup_users (
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- 소셜 전용 계정은 일반 로그인 자격을 저장하지 않는다. 기존 계정의 데이터는 그대로 유지한다.
-ALTER TABLE catchup_users ALTER COLUMN email DROP NOT NULL, ALTER COLUMN password_hash DROP NOT NULL;
+-- 소셜 계정의 연락처와 일반 계정의 비밀번호를 구분한다.
+ALTER TABLE catchup_users ALTER COLUMN email DROP NOT NULL, ALTER COLUMN password_hash DROP NOT NULL,
+    ADD COLUMN IF NOT EXISTS name varchar(50), ADD COLUMN IF NOT EXISTS profile_image_url text;
 DO 'BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = ''catchup_users''::regclass AND conname = ''catchup_users_credentials_check''
+        WHERE conrelid = ''catchup_users''::regclass AND conname = ''catchup_users_password_email_check''
     ) THEN
-        ALTER TABLE catchup_users ADD CONSTRAINT catchup_users_credentials_check
-            CHECK ((email IS NULL) = (password_hash IS NULL));
+        ALTER TABLE catchup_users DROP CONSTRAINT IF EXISTS catchup_users_credentials_check,
+            ADD CONSTRAINT catchup_users_password_email_check CHECK (password_hash IS NULL OR email IS NOT NULL);
     END IF;
 END';
 

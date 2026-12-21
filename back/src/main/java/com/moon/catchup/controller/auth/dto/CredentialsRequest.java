@@ -9,7 +9,7 @@ import lombok.Getter;
 /** 회원가입과 로그인에 필요한 자격 증명을 받는다. */
 @Getter
 @Schema(description = "이메일 로그인 정보")
-public final class CredentialsRequest {
+public class CredentialsRequest {
     /** 계정 이메일 */
     @Schema(description = "대소문자를 구별하지 않는 계정 이메일", maxLength = 254)
     @NotBlank

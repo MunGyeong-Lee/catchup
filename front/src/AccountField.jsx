@@ -4,6 +4,7 @@ export default function AccountField({ name, label, value, onChange, signup, bus
   const input = useRef(null)
   const [visible, setVisible] = useState(false)
   const secret = name === 'password'
+  const nickname = name === 'name'
 
   function updateValue(next) {
     if (!next) setVisible(false)
@@ -11,10 +12,10 @@ export default function AccountField({ name, label, value, onChange, signup, bus
   }
 
   return <div className="account-field">
-    <input ref={input} id={'account-' + name} name={name} required disabled={busy}
-      type={secret ? (visible ? 'text' : 'password') : 'email'}
-      autoComplete={secret ? (signup ? 'new-password' : 'current-password') : 'username'}
-      autoCapitalize="none" spellCheck={false} maxLength={secret ? 128 : 254}
+    <input ref={input} id={'account-' + name} name={name} required={!nickname} disabled={busy}
+      type={secret ? (visible ? 'text' : 'password') : nickname ? 'text' : 'email'}
+      autoComplete={secret ? (signup ? 'new-password' : 'current-password') : nickname ? 'nickname' : 'username'}
+      autoCapitalize="none" spellCheck={false} maxLength={secret ? 128 : nickname ? 50 : 254}
       placeholder=" " value={value} onChange={event => updateValue(event.target.value)} />
     <label htmlFor={'account-' + name}>{label}</label>
     {value && <div className="field-actions">

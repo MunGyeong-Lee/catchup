@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { observeSession, requestAccount, resetSessionRevision } from './apiFetch.js'
 import { SessionContext } from './sessionContext.js'
 import { SocialAccounts, SocialLogin } from './SocialAccounts.jsx'
-import { finishSocial, providerNames, startSocial } from './socialRequests.js'
+import { fetchSocialProviders, finishSocial, providerNames, startSocial } from './socialRequests.js'
 import catchupBottle from './assets/catchup-bottle.png'
 import AccountField from './AccountField.jsx'
 import './SessionGate.css'
@@ -35,6 +35,7 @@ const accountErrors = {
 
 function AccountForm({ onLogin, message }) {
   const [signup, setSignup] = useState(false)
+  const [name, setName] = useState('')
   const [email, setEmail] = useState(readRememberedEmail)
   const [remember, setRemember] = useState(Boolean(email))
   const [password, setPassword] = useState('')
@@ -66,7 +67,9 @@ function AccountForm({ onLogin, message }) {
     }
     setBusy(true)
     try {
-      const account = await requestAccount(signup ? 'signup' : 'login', { email: email.trim(), password })
+      const credentials = { email: email.trim(), password }
+      if (signup && name.trim()) credentials.name = name.trim()
+      const account = await requestAccount(signup ? 'signup' : 'login', credentials)
       if (signup) {
         setNotice('가입이 완료됐어요. 새 계정으로 로그인해 주세요.')
         setSignup(false)
@@ -85,6 +88,7 @@ function AccountForm({ onLogin, message }) {
   return <form onSubmit={submit} className="session-form">
     <h1>{signup ? '회원가입' : '로그인'}</h1>
     <div className="account-fields" key={signup ? 'signup' : 'login'}>
+      {signup && <AccountField name="name" label="이름 또는 닉네임 (선택)" value={name} onChange={setName} busy={busy} />}
       <AccountField name="email" label="이메일" value={email} onChange={setEmail} busy={busy} />
       <AccountField name="password" label="비밀번호" value={password} onChange={setPassword}
         signup={signup} busy={busy} />
@@ -108,6 +112,7 @@ function AccountForm({ onLogin, message }) {
         setSignup(!signup)
         setError('')
         setNotice('')
+        setName('')
         setEmail(signup ? readRememberedEmail() : '')
         setRemember(signup && Boolean(readRememberedEmail()))
         setPassword('')
@@ -134,6 +139,20 @@ export default function SessionGate({ children, takeSocialCallback }) {
   }, [])
 
   const user = session?.user
+  useEffect(() => {
+    if (!user || user.name || user.email || user.providerLabel) return
+    const controller = new AbortController()
+    fetchSocialProviders(controller.signal).then(({ items }) => {
+      const linked = items.find(item => item.linked)
+      if (!linked || controller.signal.aborted) return
+      const providerLabel = providerNames[linked.provider] + ' 사용자'
+      setSession(current => current?.user === user ? { ...current, user: { ...user, providerLabel } } : current)
+    }).catch(() => {
+      // Keep the generic account label when provider settings are unavailable.
+    })
+    return () => controller.abort()
+  }, [user])
+
   const verify = useCallback(async () => {
     check.current?.abort()
     const controller = new AbortController()
