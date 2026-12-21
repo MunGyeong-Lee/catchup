@@ -10,6 +10,8 @@ import org.springframework.http.HttpStatus;
 public enum ErrorCode {
 
     // 4xx 요청 오류
+    WITHDRAWAL_INVALID(HttpStatus.FORBIDDEN, "본인 확인에 실패했거나 확인 시간이 지났어요. 다시 인증해 주세요."),
+    WITHDRAWAL_BUSY(HttpStatus.CONFLICT, "진행 중인 요청이나 작업이 끝난 후 다시 시도해 주세요."),
     UNAUTHENTICATED(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다."),
     INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "이메일 또는 비밀번호를 확인해 주세요."),
     EMAIL_ALREADY_REGISTERED(HttpStatus.CONFLICT, "이미 가입한 이메일입니다."),

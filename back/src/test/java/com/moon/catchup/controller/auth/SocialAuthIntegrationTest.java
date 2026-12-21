@@ -3,6 +3,9 @@ package com.moon.catchup.controller.auth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.net.URI;
@@ -14,6 +17,8 @@ import java.util.UUID;
 import com.moon.catchup.domain.auth.SocialProfileVo;
 import com.moon.catchup.domain.auth.SocialProvider;
 import com.moon.catchup.service.auth.SocialProviderClient;
+import com.moon.catchup.service.auth.WithdrawalCleanup;
+import com.moon.catchup.storage.source.SourceAttachmentStorage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,6 +34,8 @@ import tools.jackson.databind.json.JsonMapper;
 public class SocialAuthIntegrationTest {
     @LocalServerPort private int port;
     @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private WithdrawalCleanup withdrawalCleanup;
+    @MockitoBean private SourceAttachmentStorage attachmentStorage;
     @MockitoBean private SocialProviderClient socialProviderClient;
     private final HttpClient client = HttpClient.newHttpClient();
     private final String email = UUID.randomUUID() + "@example.test";
@@ -91,6 +98,153 @@ public class SocialAuthIntegrationTest {
         String cancel = "{\"state\":\"" + this.state(start) + "\",\"error\":\"access_denied\"}";
         assertThat(this.post("social/google/callback", cancel, this.cookie(start)).body()).contains("SOCIAL_CANCELLED");
         assertThat(this.complete(start, this.cookie(start)).body()).contains("SOCIAL_INVALID_STATE");
+    }
+
+    /**
+     * 다른 세션, 잘못된 동의, 만료, 업로드 진행을 거절하고 성공 후 모든 세션을 폐기한다.
+     * @throws Exception HTTP 요청 실패
+     */
+    @Test
+    public void withdrawsOnlyAfterPasswordAndConfirmation() throws Exception {
+        String password = UUID.randomUUID().toString();
+        String credentials = """
+                {"email":"%s","password":"%s"}
+                """.formatted(this.email, password);
+        this.post("signup", credentials, "");
+        String session = this.cookie(this.post("login", credentials, ""));
+        String other = this.cookie(this.post("login", credentials, ""));
+        String verify = "withdrawal/password";
+        String confirm = "withdrawal/confirm";
+        String body = "{\"password\":\"" + password + "\"}";
+        assertThat(this.post(verify, body, "").statusCode()).isEqualTo(401);
+        assertThat(this.post(verify, "{\"password\":\"wrong\"}", session).statusCode()).isEqualTo(403);
+        String expired = this.confirmation(this.post(verify, body, session));
+        this.jdbcTemplate.update("""
+                UPDATE withdrawal_proofs SET expires_at = now() - interval '1 second'
+                WHERE session_id IN (SELECT session_id FROM catchup_sessions JOIN catchup_users USING(user_id)
+                    WHERE email = ?)
+                """, this.email);
+        assertThat(this.post(confirm, expired, session).statusCode()).isEqualTo(403);
+        String proof = this.confirmation(this.post(verify, body, session));
+        assertThat(this.post(confirm, proof, other).statusCode()).isEqualTo(403);
+        assertThat(this.post(confirm, proof.replace("DELETE", "NO"), session).statusCode()).isEqualTo(400);
+        UUID requestId = UUID.randomUUID();
+        this.jdbcTemplate.update("""
+                INSERT INTO upload_attempts(request_id, object_keys, owner_id)
+                SELECT ?, 'pending', user_id FROM catchup_users WHERE email = ?
+                """, requestId, this.email);
+        try {
+            assertThat(this.post(confirm, proof, session).statusCode()).isEqualTo(409);
+        } finally {
+            this.jdbcTemplate.update("DELETE FROM upload_attempts WHERE request_id = ?", requestId);
+        }
+        assertThat(this.post(confirm, proof, session).statusCode()).isEqualTo(200);
+        assertThat(this.post(confirm, proof, session).statusCode()).isEqualTo(401);
+        assertThat(this.post(verify, body, other).statusCode()).isEqualTo(401);
+        assertThat(this.post("login", credentials, "").statusCode()).isEqualTo(401);
+    }
+
+    /**
+     * 동일 이메일인 다른 제공자 계정을 거부하고 원래 연동으로만 탈퇴한다.
+     * @throws Exception HTTP 요청 실패
+     */
+    @Test
+    public void requiresOriginalSocialSubject() throws Exception {
+        SocialProfileVo original = SocialProfileVo.of("original", this.email);
+        when(this.socialProviderClient.exchange(any(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(original, SocialProfileVo.of("other", this.email), original);
+        HttpResponse<String> login = this.post("social/google/login", "", "");
+        String session = this.cookie(this.complete(login, this.cookie(login)));
+        HttpResponse<String> mismatch = this.post("social/google/withdrawal", "", session);
+        assertThat(this.complete(mismatch, this.cookie(mismatch) + "; " + session).statusCode()).isEqualTo(403);
+        HttpResponse<String> start = this.post("social/google/withdrawal", "", session);
+        String cookies = this.cookie(start) + "; " + session;
+        String proof = this.confirmation(this.complete(start, cookies));
+        assertThat(this.complete(start, cookies).statusCode()).isEqualTo(400);
+        assertThat(this.post("withdrawal/confirm", proof, session).statusCode()).isEqualTo(200);
+        assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM catchup_users WHERE email = ?",
+                Integer.class, this.email)).isZero();
+    }
+
+    /**
+     * 실행 중인 생성 작업을 보호하고 완료 후 본인 자료만 삭제한다. 외부 저장소 실패는 커밋 뒤 재시도한다.
+     * @throws Exception HTTP 통신 실패
+     */
+    @Test
+    public void removesOwnedDataAndRetriesStorage() throws Exception {
+        String password = UUID.randomUUID().toString();
+        String credentials = """
+                {"email":"%s","password":"%s"}
+                """.formatted(this.email, password);
+        this.post("signup", credentials, "");
+        String session = this.cookie(this.post("login", credentials, ""));
+        String proof = this.confirmation(this.post("withdrawal/password",
+                "{\"password\":\"" + password + "\"}", session));
+        UUID owner = this.jdbcTemplate.queryForObject("SELECT user_id FROM catchup_users WHERE email = ?",
+                UUID.class, this.email);
+        UUID other = UUID.randomUUID();
+        String key = UUID.randomUUID().toString();
+        String otherKey = UUID.randomUUID().toString();
+        this.jdbcTemplate.update("INSERT INTO catchup_users(user_id) VALUES (?)", other);
+        try {
+            this.createAttachment(owner, key);
+            this.createAttachment(other, otherKey);
+            Long guidId = this.jdbcTemplate.queryForObject("""
+                    INSERT INTO guids(owner_id, guid_type, title, status, content)
+                    VALUES (?, 'RESUME', 'sample', 'DRAFT', '{}') RETURNING guid_id
+                    """, Long.class, owner);
+            UUID imageId = UUID.randomUUID();
+            this.jdbcTemplate.update("""
+                    INSERT INTO guid_versions(guid_id, title, content, reason, document_updated_at)
+                    VALUES (?, 'sample', CAST(? AS jsonb), 'INITIAL', now())
+                    """, guidId, "{\"images\":[{\"imageId\":\"" + imageId + "\"}]}");
+            this.jdbcTemplate.update("""
+                    INSERT INTO generation_jobs(job_id, guid_id, guid_title, requester_id, connection_id,
+                        requested_document_updated_at, input_snapshot, target_key, status, revision)
+                    VALUES (?, ?, 'sample', ?, ?, now(), '{}', '[1]', 'RUNNING', 1)
+                    """, UUID.randomUUID(), guidId, owner, UUID.randomUUID());
+            assertThat(this.post("withdrawal/confirm", proof, session).statusCode()).isEqualTo(409);
+            verify(this.attachmentStorage, never()).delete(anyString());
+            this.jdbcTemplate.update("""
+                    UPDATE generation_jobs SET status = 'FAILED', failure_reason = 'GENERATION_FAILED'
+                    WHERE requester_id = ?
+                    """, owner);
+            doThrow(new IllegalStateException()).doNothing().when(this.attachmentStorage).delete(key);
+            assertThat(this.post("withdrawal/confirm", proof, session).statusCode()).isEqualTo(202);
+            assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM generation_jobs WHERE requester_id = ?",
+                    Integer.class, owner)).isZero();
+            assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM guid_versions WHERE guid_id = ?",
+                    Integer.class, guidId)).isZero();
+            assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM attachments WHERE object_key = ?",
+                    Integer.class, otherKey)).isOne();
+            assertThat(this.withdrawalCleanup.clean(owner)).isTrue();
+            verify(this.attachmentStorage, never()).delete(otherKey);
+            verify(this.attachmentStorage).delete("guid-images/" + guidId + "/" + imageId + ".png");
+        } finally {
+            this.jdbcTemplate.update("DELETE FROM generation_jobs WHERE requester_id = ?", owner);
+            this.jdbcTemplate.update("DELETE FROM guids WHERE owner_id = ?", owner);
+            this.jdbcTemplate.update("DELETE FROM attachments WHERE object_key IN (?, ?)", key, otherKey);
+            this.jdbcTemplate.update("DELETE FROM sources WHERE owner_id IN (?, ?)", owner, other);
+            this.jdbcTemplate.update("DELETE FROM catchup_users WHERE user_id = ?", other);
+            this.jdbcTemplate.update("DELETE FROM withdrawal_cleanup WHERE user_id = ?", owner);
+        }
+    }
+
+    /** 검증용 소스에 소유자별 원본을 연결한다. */
+    private void createAttachment(UUID owner, String key) {
+        this.jdbcTemplate.update("""
+                WITH created AS (INSERT INTO sources(owner_id, source_type, name, details)
+                    VALUES (?, 'OTHER_TEXT', 'sample', '{}') RETURNING source_id)
+                INSERT INTO attachments(attachment_id, source_id, original_name, content_type, size_bytes, object_key)
+                SELECT ?, source_id, 'sample', 'text/plain', 1, ? FROM created
+                """, owner, UUID.randomUUID(), key);
+    }
+
+    /** @return 일회성 확인값과 별도의 최종 동의 */
+    private String confirmation(HttpResponse<String> result) {
+        assertThat(result.statusCode()).as(result.body()).isEqualTo(200);
+        String token = JsonMapper.shared().readTree(result.body()).at("/response/token").asString();
+        return "{\"token\":\"" + token + "\",\"confirmation\":\"DELETE\"}";
     }
 
     /** @return 첫 응답 쿠키의 이름과 값 */
