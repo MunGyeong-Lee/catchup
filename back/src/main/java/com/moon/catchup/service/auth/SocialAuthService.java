@@ -3,6 +3,7 @@ package com.moon.catchup.service.auth;
 import java.util.UUID;
 
 import com.moon.catchup.common.http.ApiException;
+import com.moon.catchup.domain.auth.SocialAuthResultVo;
 import com.moon.catchup.domain.auth.SocialProvider;
 import com.moon.catchup.domain.auth.UserSessionVo;
 
@@ -35,9 +36,9 @@ public interface SocialAuthService {
      * @param code 인증 코드. 취소 시 null
      * @param cancelled 사용자가 거절했거나 제공자 오류가 있는 경우
      * @param session 현재 로그인 세션 또는 null
-     * @return 로그인한 신규 세션 또는 연동한 기존 세션
+     * @return 로그인·연동 세션 또는 통합 동의 미리보기
      * @throws ApiException 인증 거절, 만료, 계정 충돌 또는 세션 변경
      */
-    public UserSessionVo complete(SocialProvider provider, String origin, String browserId, String state,
+    public SocialAuthResultVo complete(SocialProvider provider, String origin, String browserId, String state,
                                   String code, boolean cancelled, UserSessionVo session);
 }

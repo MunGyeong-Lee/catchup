@@ -1,0 +1,17 @@
+.account-merge { width: min(460px, calc(100% - 28px)); max-height: 92dvh; padding: clamp(18px, 5vw, 28px); }
+.account-merge form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; word-break: keep-all; font-size: 14px; }
+.account-merge h2, .account-merge p { margin: 0; }
+.account-merge h2 { font-size: 21px; letter-spacing: -.04em; }
+.account-merge p { color: var(--color-muted); line-height: 1.55; }
+.merge-owner { overflow-wrap: anywhere; margin-top: -8px; }
+.account-merge table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.account-merge th, .account-merge td { padding: 8px 4px; text-align: right; border-bottom: 1px solid var(--color-line); }
+.account-merge th:first-child { text-align: left; }
+.account-merge thead { background: var(--color-hover); }
+.account-merge tr > :last-child { font-weight: 700; color: var(--color-brand); padding-right: 8px; }
+.merge-password { display: grid; gap: 6px; font-weight: 600; }
+.merge-consent { display: flex; align-items: start; gap: 8px; cursor: pointer; line-height: 1.5; }
+.merge-consent input { flex: none; }
+.account-merge [role="alert"] { color: var(--color-danger); }
+.merge-actions { display: flex; gap: 8px; }
+.merge-actions button { flex: 1; padding-inline: 6px; }
