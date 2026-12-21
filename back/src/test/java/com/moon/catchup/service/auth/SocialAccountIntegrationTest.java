@@ -40,7 +40,7 @@ public class SocialAccountIntegrationTest {
     @Test
     @Transactional
     public void retainsAccountAndSourcesAfterExplicitLink() {
-        this.authService.signup(this.email, this.password);
+        this.authService.signup(this.email, this.password, "기존 이름");
         UserSessionVo original = this.authService.login(this.email, this.password);
         Long sourceId = this.jdbcTemplate.queryForObject("""
                 INSERT INTO sources(source_type, name, details, owner_id)
@@ -50,6 +50,7 @@ public class SocialAccountIntegrationTest {
         UserSessionVo linked = this.socialAccountService.login(SocialProvider.GOOGLE,
                 SocialProfileVo.of(this.profile.getSubject(), null));
         assertThat(linked.getUserId()).isEqualTo(original.getUserId());
+        assertThat(linked.getName()).isEqualTo("기존 이름");
         assertThat(linked.getEmail()).isEqualTo(this.email);
         assertThat(linked.getSessionId()).isNotEqualTo(original.getSessionId());
         assertThat(linked.getExpiresAt()).isBetween(Instant.now().plusSeconds(3500), Instant.now().plusSeconds(3601));
@@ -64,21 +65,24 @@ public class SocialAccountIntegrationTest {
     @Test
     @Transactional
     public void rejectsImplicitLinkByEmail() {
-        UserSessionVo account = this.authService.signup(this.email, this.password);
+        UserSessionVo account = this.authService.signup(this.email, this.password, "기존 이름");
         SocialProfileVo matching = SocialProfileVo.of(this.profile.getSubject(), this.email.toUpperCase(Locale.ROOT));
         assertThatThrownBy(() -> this.socialAccountService.login(SocialProvider.GOOGLE, matching))
                 .isInstanceOf(ApiException.class).hasMessage(ErrorCode.SOCIAL_LINK_REQUIRED.name());
         assertThat(this.socialAccountService.getLinkedProviders(account.getUserId())).isEmpty();
     }
 
-    /** 제공자 식별자가 같아도 제공자가 다르면 독립된 계정이며 이메일을 로그인 정보로 저장하지 않는다. */
+    /** 제공자 식별자가 같아도 제공자가 다르면 독립된 계정이며 비밀번호 없는 계정은 일반 로그인을 차단한다. */
     @Test
     @Transactional
     public void separatesProvidersAndRejectsDuplicateLinks() {
         UserSessionVo kakao = this.socialAccountService.login(SocialProvider.KAKAO, this.profile);
-        UserSessionVo naver = this.socialAccountService.login(SocialProvider.NAVER, this.profile);
+        UserSessionVo naver = this.socialAccountService.login(SocialProvider.NAVER,
+                SocialProfileVo.of(this.profile.getSubject(), null));
         assertThat(kakao.getUserId()).isNotEqualTo(naver.getUserId());
-        assertThat(this.authService.findSession(kakao.getSessionId(), kakao.getUserId()).getEmail()).isNull();
+        assertThat(this.authService.findSession(kakao.getSessionId(), kakao.getUserId()).getEmail()).isEqualTo(this.email);
+        assertThatThrownBy(() -> this.authService.login(this.email, this.password))
+                .isInstanceOf(ApiException.class).hasMessage(ErrorCode.INVALID_CREDENTIALS.name());
         assertThat(this.socialAccountService.hasPassword(kakao.getUserId())).isFalse();
         assertThatThrownBy(() -> this.socialAccountService.link(naver, SocialProvider.KAKAO, this.profile))
                 .isInstanceOf(ApiException.class).hasMessage(ErrorCode.SOCIAL_ALREADY_LINKED.name());
@@ -86,6 +90,24 @@ public class SocialAccountIntegrationTest {
                 SocialProfileVo.of(UUID.randomUUID().toString(), null)))
                 .isInstanceOf(ApiException.class).hasMessage(ErrorCode.SOCIAL_ALREADY_LINKED.name());
         assertThat(this.socialAccountService.getLinkedProviders(naver.getUserId())).containsExactly(SocialProvider.NAVER);
+    }
+
+    /** 기존 소셜 계정의 빈 정보는 다음 로그인 때 보충하되 다른 계정의 이메일은 가져오지 않는다. */
+    @Test
+    @Transactional
+    public void fillsMissingProfileWithoutMergingAccounts() {
+        this.authService.signup(this.email, this.password, null);
+        String subject = this.profile.getSubject();
+        UserSessionVo initial = this.socialAccountService.login(SocialProvider.KAKAO, SocialProfileVo.of(subject, null));
+        String image = "https://k.kakaocdn.net/profile.jpg";
+        UserSessionVo updated = this.socialAccountService.login(SocialProvider.KAKAO,
+                SocialProfileVo.of(subject, this.email, "달", image));
+        assertThat(updated.getUserId()).isEqualTo(initial.getUserId());
+        assertThat(updated.getEmail()).isNull();
+        assertThat(updated.getName()).isEqualTo("달");
+        assertThat(this.authService.findSession(initial.getSessionId(), initial.getUserId()).getProfileImageUrl())
+                .isEqualTo(image);
+        assertThat(SocialProfileVo.of(subject, null, null, "https://example.org/image").getProfileImageUrl()).isNull();
     }
 
     /** 로그인 중 폐기된 세션으로는 연결을 변경할 수 없다. */

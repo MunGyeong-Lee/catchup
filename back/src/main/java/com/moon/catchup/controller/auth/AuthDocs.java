@@ -2,6 +2,7 @@ package com.moon.catchup.controller.auth;
 
 import com.moon.catchup.common.http.ResponseVo;
 import com.moon.catchup.controller.auth.dto.CredentialsRequest;
+import com.moon.catchup.controller.auth.dto.SignupRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -18,10 +19,10 @@ public interface AuthDocs {
      * @param req 이메일과 비밀번호
      * @return 등록된 계정
      */
-    @Operation(summary = "회원가입", description = "계정만 등록한다. 로그인과 기존 자료 이관은 별도 절차다.")
+    @Operation(summary = "회원가입", description = "선택한 이름을 포함해 계정만 등록한다. 로그인과 기존 자료 이관은 별도 절차다.")
     @ApiResponse(responseCode = "201", description = "등록한 계정")
     @ApiResponse(responseCode = "409", description = "이메일 중복")
-    public ResponseVo signup(CredentialsRequest req);
+    public ResponseVo signup(SignupRequest req);
 
     /**
      * 한 시간 세션을 연다.
