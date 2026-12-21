@@ -4,6 +4,7 @@ import { SessionContext } from './sessionContext.js'
 import { SocialAccounts, SocialLogin } from './SocialAccounts.jsx'
 import { fetchSocialProviders, finishSocial, providerNames, startSocial } from './socialRequests.js'
 import catchupBottle from './assets/catchup-bottle.png'
+import AccountMerge from './AccountMerge.jsx'
 import AccountField from './AccountField.jsx'
 import './SessionGate.css'
 
@@ -163,11 +164,11 @@ export default function SessionGate({ children, takeSocialCallback }) {
       try {
         const account = await finishSocial(callback, controller.signal)
         if (controller.signal.aborted) return
-        if (account.token) {
+        if (account.token || account.merge) {
           const current = await requestAccount('me', null, controller.signal)
           if (controller.signal.aborted) return
           replaceSession(current ? { user: current } : { message: expiredMessage })
-          if (current) setShowSocial({ token: account.token })
+          if (current) setShowSocial(account)
           return
         }
         const text = providerNames[callback.provider.toUpperCase()] + ' 인증을 완료했어요.'
@@ -238,11 +239,18 @@ export default function SessionGate({ children, takeSocialCallback }) {
   }
 
   if (user) {
-    return <SessionContext.Provider key={user.user_id} value={{
+    return <SessionContext.Provider key={user.user_id + (session.merged ? '-merged' : '')} value={{
       user, logout, loggingOut, logoutFailed, initialToast: session.initialToast, openSocial: () => setShowSocial(true),
     }}>
       {children}
-      {showSocial && <SocialAccounts user={user} initialToken={showSocial.token} onClose={() => setShowSocial(false)}
+      {showSocial?.merge && <AccountMerge preview={showSocial.merge} email={user.email}
+        onClose={() => setShowSocial(false)} onMerged={provider => {
+          replaceSession({ user, merged: true, initialToast: {
+            id: 'merged', kind: 'success', text: provider + ' 계정을 통합했어요.',
+          } })
+          channel.current.postMessage('changed')
+        }} />}
+      {showSocial && !showSocial.merge && <SocialAccounts user={user} initialToken={showSocial.token} onClose={() => setShowSocial(false)}
         onWithdrawn={pending => {
           if (user.email && readRememberedEmail() === user.email) rememberEmail('')
           replaceSession({ message: pending ? '탈퇴했어요. 남은 파일은 자동으로 다시 정리해요.' : '계정과 자료를 영구 삭제했어요.' })

@@ -31,15 +31,16 @@ public class SecurityConfiguration {
      * 가입과 로그인, 소셜 제공자 조회 및 인증 완료 외의 요청에 검증된 계정을 요구한다.
      * @param http 보안 체인 구성기
      * @param sessionToken JWT 발급 및 검증
+     * @param gate 계정 삭제와 자료 이전 요청의 동시 실행 제어
      * @param frontendPort 허용할 로컬 프론트 포트
      * @param jsonMapper 공통 오류 응답 직렬화
      * @return 서블릿 세션을 만들지 않는 보안 체인
      * @throws Exception 보안 구성에 실패한 경우
      */
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http, SessionToken sessionToken,
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, SessionToken sessionToken, AccountRequestGate gate,
             @Value("${catchup.ai.management.frontend-port}") int frontendPort, JsonMapper jsonMapper) throws Exception {
-        SessionAuthenticationFilter filter = new SessionAuthenticationFilter(sessionToken, frontendPort, jsonMapper);
+        SessionAuthenticationFilter filter = new SessionAuthenticationFilter(gate, sessionToken, frontendPort, jsonMapper);
         return http.csrf(csrf -> csrf.disable()).cors(cors -> cors.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .requestCache(cache -> cache.disable()).logout(logout -> logout.disable())

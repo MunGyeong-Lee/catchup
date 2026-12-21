@@ -10,8 +10,10 @@ import java.util.UUID;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
+import com.moon.catchup.domain.auth.AccountMergeVo;
 import com.moon.catchup.domain.auth.SocialAttemptVo;
 import com.moon.catchup.domain.auth.SocialProfileVo;
+import com.moon.catchup.domain.auth.SocialAuthResultVo;
 import com.moon.catchup.domain.auth.SocialProvider;
 import com.moon.catchup.domain.auth.UserSessionVo;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +28,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class SocialAuthServiceImpl implements SocialAuthService {
     private static final SecureRandom RANDOM = new SecureRandom();
+    private final AccountMergeService accountMergeService;
     private final WithdrawalService withdrawalService;
     private final SocialProviderClient socialProviderClient;
     private final SocialAccountService socialAccountService;
@@ -46,7 +49,7 @@ public class SocialAuthServiceImpl implements SocialAuthService {
     /** 서버가 보관한 전체 state에 인증 목적과 최초 연동을 고정한다. */
     private String startAttempt(SocialProvider provider, String origin, String browserId, UserSessionVo session, UUID link) {
         if (!this.socialProviderClient.isConfigured(provider)) throw new ApiException(ErrorCode.SOCIAL_DISABLED);
-        String state = link == null ? nonce() : "withdraw." + nonce();
+        String state = (link != null ? "withdraw." : session == null ? "" : "link.") + nonce();
         String redirectUri = origin + "/oauth/" + provider.getSlug() + "/callback";
         SocialAttemptVo attempt = SocialAttemptVo.of(provider, redirectUri, browserId, nonce(),
                 session == null ? null : session.getSessionId(), link);
@@ -62,14 +65,16 @@ public class SocialAuthServiceImpl implements SocialAuthService {
 
     /** {@inheritDoc} */
     @Override
-    public UserSessionVo complete(SocialProvider provider, String origin, String browserId, String state,
+    public SocialAuthResultVo complete(SocialProvider provider, String origin, String browserId, String state,
                                   String code, boolean cancelled, UserSessionVo session) {
         if (state.startsWith("withdraw.")) throw new ApiException(ErrorCode.SOCIAL_INVALID_STATE);
         SocialAttemptVo attempt = this.consume(provider, origin, browserId, state, code, cancelled, session);
         SocialProfileVo profile = this.socialProviderClient.exchange(provider, attempt.getRedirectUri(), state,
                 attempt.getVerifier(), code);
-        if (session == null) return this.socialAccountService.login(provider, profile);
-        return this.socialAccountService.link(session, provider, profile);
+        if (session == null) return SocialAuthResultVo.of(this.socialAccountService.login(provider, profile));
+        AccountMergeVo merge = this.accountMergeService.preview(session, provider, profile);
+        if (merge != null) return SocialAuthResultVo.of(merge);
+        return SocialAuthResultVo.of(this.socialAccountService.link(session, provider, profile));
     }
 
     /** {@inheritDoc} */

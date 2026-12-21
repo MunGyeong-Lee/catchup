@@ -77,7 +77,7 @@ public class SocialProviderClientImpl implements SocialProviderClient {
         if (provider == SocialProvider.GOOGLE) {
             url.queryParam("scope", "openid email profile");
         }
-        if (state.startsWith("withdraw.")) {
+        if (state.startsWith("withdraw.") || state.startsWith("link.")) {
             switch (provider) {
                 case GOOGLE -> url.queryParam("prompt", "select_account").queryParam("max_age", "0");
                 case KAKAO -> url.queryParam("prompt", "login");
