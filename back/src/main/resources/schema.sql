@@ -196,3 +196,18 @@ ALTER TABLE upload_attempts ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES ca
 CREATE INDEX IF NOT EXISTS sources_owner_order_idx ON sources(owner_id, created_at DESC, source_id DESC);
 CREATE INDEX IF NOT EXISTS templates_owner_order_idx ON templates(owner_id, created_at DESC, template_id DESC);
 CREATE INDEX IF NOT EXISTS guids_owner_order_idx ON guids(owner_id, created_at DESC, guid_id DESC);
+
+-- 세션 종료와 연동 해제 시 해당 탈퇴 확인도 함께 폐기한다.
+CREATE TABLE IF NOT EXISTS withdrawal_proofs (
+    session_id uuid PRIMARY KEY REFERENCES catchup_sessions(session_id) ON DELETE CASCADE,
+    token uuid NOT NULL,
+    social_account_id uuid REFERENCES catchup_social_accounts(social_account_id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL
+);
+
+-- 계정 삭제 커밋 후에도 외부 저장소 정리 대상만 보존한다.
+CREATE TABLE IF NOT EXISTS withdrawal_cleanup (
+    user_id uuid NOT NULL,
+    target text NOT NULL,
+    PRIMARY KEY (user_id, target)
+);

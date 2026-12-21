@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -43,6 +44,30 @@ public class AiUserIsolationTest {
     @AfterEach
     public void clearUser() {
         SecurityContextHolder.clearContext();
+    }
+
+    /**
+     * 탈퇴한 사용자의 인증 파일만 지우고 반복 정리할 수 있다.
+     * @throws IOException 임시 디렉터리 정리 실패
+     */
+    @Test
+    public void deletesOnlyWithdrawnCredentials() throws IOException {
+        LocalAiConnectionCredentialRepository repository =
+                new LocalAiConnectionCredentialRepository(this.temporaryDirectory.resolve("connections"));
+        this.login(this.first);
+        try (LockedInstallation lock = repository.tryLockInstallation().orElseThrow()) {
+            lock.getOrCreate();
+            assertThat(repository.isManaging(this.first)).isTrue();
+        }
+        this.login(this.second);
+        try (LockedInstallation lock = repository.tryLockInstallation().orElseThrow()) {
+            lock.getOrCreate();
+        }
+        repository.deleteCredentials(this.first);
+        repository.deleteCredentials(this.first);
+        assertThat(repository.loadInstallation()).isPresent();
+        this.login(this.first);
+        assertThat(repository.loadInstallation()).isEmpty();
     }
 
     /** 이전 설치를 승계하지 않고 다른 사용자와 같은 UUID의 연결을 사용해도 각자의 자격만 읽는다. */

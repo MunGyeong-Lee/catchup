@@ -61,6 +61,7 @@ export async function finishSocial(callback, signal) {
   const account = await requestSocial('/' + callback.provider + '/callback', {
     signal, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(callback.payload),
   })
+  if (callback.payload.state.startsWith('withdraw.') && account?.token) return { token: account.token }
   if (!isSessionAccount(account)) throw new Error(failed)
   return account
 }

@@ -163,6 +163,13 @@ export default function SessionGate({ children, takeSocialCallback }) {
       try {
         const account = await finishSocial(callback, controller.signal)
         if (controller.signal.aborted) return
+        if (account.token) {
+          const current = await requestAccount('me', null, controller.signal)
+          if (controller.signal.aborted) return
+          replaceSession(current ? { user: current } : { message: expiredMessage })
+          if (current) setShowSocial({ token: account.token })
+          return
+        }
         const text = providerNames[callback.provider.toUpperCase()] + ' 인증을 완료했어요.'
         replaceSession({ user: account, initialToast: { id: 'social', kind: 'success', text } })
         channel.current.postMessage('changed')
@@ -235,7 +242,12 @@ export default function SessionGate({ children, takeSocialCallback }) {
       user, logout, loggingOut, logoutFailed, initialToast: session.initialToast, openSocial: () => setShowSocial(true),
     }}>
       {children}
-      {showSocial && <SocialAccounts user={user} onClose={() => setShowSocial(false)} />}
+      {showSocial && <SocialAccounts user={user} initialToken={showSocial.token} onClose={() => setShowSocial(false)}
+        onWithdrawn={pending => {
+          if (user.email && readRememberedEmail() === user.email) rememberEmail('')
+          replaceSession({ message: pending ? '탈퇴했어요. 남은 파일은 자동으로 다시 정리해요.' : '계정과 자료를 영구 삭제했어요.' })
+          channel.current.postMessage('changed')
+        }} />}
     </SessionContext.Provider>
   }
   return <main className="session-page">
