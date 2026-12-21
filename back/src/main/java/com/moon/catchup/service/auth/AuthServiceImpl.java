@@ -1,14 +1,12 @@
 package com.moon.catchup.service.auth;
 
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.Locale;
 import java.util.UUID;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.domain.auth.AccountEntity;
-import com.moon.catchup.domain.auth.SessionEntity;
 import com.moon.catchup.domain.auth.SessionRevoked;
 import com.moon.catchup.domain.auth.UserSessionVo;
 import com.moon.catchup.repository.auth.AccountRepository;
@@ -25,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class AuthServiceImpl implements AuthService {
     private final AccountRepository accountRepository;
     private final SessionRepository sessionRepository;
+    private final SessionIssuer sessionIssuer;
     private final PasswordEncoder passwordEncoder;
     private final ApplicationEventPublisher applicationEventPublisher;
     private volatile String missingAccountHash;
@@ -53,13 +52,7 @@ public class AuthServiceImpl implements AuthService {
         if (!this.passwordEncoder.matches(password, hash) || account == null) {
             throw new ApiException(ErrorCode.INVALID_CREDENTIALS);
         }
-        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
-        this.sessionRepository.deleteExpired(now);
-        UUID sessionId = UUID.randomUUID();
-        Instant expiresAt = now.plus(1, ChronoUnit.HOURS);
-        this.sessionRepository.save(SessionEntity.builder().sessionId(sessionId).userId(account.getUserId())
-                .expiresAt(expiresAt).build());
-        return UserSessionVo.of(account.getUserId(), account.getEmail(), sessionId, expiresAt);
+        return this.sessionIssuer.issue(account);
     }
 
     /** {@inheritDoc} */

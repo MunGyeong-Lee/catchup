@@ -4,7 +4,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.moon.catchup.domain.auth.AccountEntity;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.NativeQuery;
 
@@ -31,4 +33,12 @@ public interface AccountRepository extends JpaRepository<AccountEntity, UUID> {
      * @return 일치하는 계정
      */
     public Optional<AccountEntity> findByEmail(String email);
+
+    /**
+     * 한 계정에서 여러 제공자를 동시에 연결하거나 해제할 때 로그인 수단 검사를 직렬화한다.
+     * @param userId 로그인 계정 식별자
+     * @return 변경을 위해 잠근 계정
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    public Optional<AccountEntity> findForUpdateByUserId(UUID userId);
 }

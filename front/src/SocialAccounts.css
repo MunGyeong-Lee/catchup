@@ -1,0 +1,35 @@
+.social-login { display: grid; gap: 10px; }
+.provider-divider { display: flex; gap: 14px; align-items: center; color: var(--color-muted); font-size: 13px; }
+.provider-divider::before, .provider-divider::after { content: ""; flex: 1; height: 1px; background: var(--color-line); }
+.social-login button { position: relative; min-height: 44px; color: var(--color-strong); }
+.social-login button:not(:disabled):hover { box-shadow: inset 0 0 0 100vmax rgb(0 0 0 / 5%); }
+.social-login button:disabled { color: var(--color-muted); }
+.social-login button:has(small) { padding-inline: 40px 8px; }
+.provider-load { display: flex; align-items: center; gap: 8px; }
+.provider-load button { flex: none; padding-inline: 10px; }
+.social-login button[data-provider="KAKAO"]:enabled { background: #fee500; border-color: transparent; }
+.social-login button[data-provider="NAVER"]:enabled { background: #03c75a; color: white; border-color: transparent; }
+.social-login button small { font-size: 12px; }
+.social-login > small { font-size: 13px; word-break: keep-all; }
+.provider-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  font: 1000 17px Arial, sans-serif;
+}
+.provider-mark[data-provider="GOOGLE"] { color: #1967d2; }
+.social-login .provider-mark { position: absolute; left: 10px; }
+.social-dialog .provider-mark[data-provider="KAKAO"] { background: #fee500; }
+.social-dialog .provider-mark[data-provider="NAVER"] { background: #03c75a; color: white; }
+.social-dialog .provider-mark[data-provider="GOOGLE"] { border: 1px solid var(--color-line); }
+.social-dialog[open] { display: grid; gap: 16px; word-break: keep-all; }
+.social-dialog h2, .social-dialog p { margin: 0; }
+.social-dialog p, .social-dialog small { color: var(--color-muted); font-size: 14px; }
+.social-dialog .social-owner { overflow-wrap: anywhere; margin-top: -12px; }
+.social-dialog [role="alert"] { color: var(--color-danger); }
+.social-actions, .social-row { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.social-row { border-top: 1px solid var(--color-line); padding-top: 12px; }
+.social-row div { flex: 1; display: grid; }
+.social-row button, .social-actions button { padding-inline: 12px; }

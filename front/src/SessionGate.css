@@ -43,3 +43,6 @@
   .career-header-inner:has(.session-user) { grid-template-columns: auto minmax(0, 1fr); gap: 0 12px; }
   .career-header-inner:has(.session-user) .career-nav-links { grid-column: 1 / -1; }
 }
+@media (width < 420px) {
+  .session-user span { display: none; }
+}

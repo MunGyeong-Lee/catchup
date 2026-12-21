@@ -18,7 +18,7 @@ public final class AccountResponse {
     private final UUID userId;
 
     /** 계정 이메일 */
-    @Schema(description = "정규화한 이메일")
+    @Schema(description = "정규화한 일반 계정 이메일. 소셜 전용 계정은 null", nullable = true)
     private final String email;
 
     /** 세션 만료 시각 */

@@ -6,7 +6,8 @@ export default function CareerLibraryHeader({ children, filters }) {
   const session = useContext(SessionContext)
   const account = session && (
     <div className="session-user">
-      <span title={session.user.email}>{session.user.email}</span>
+      <span title={session.user.email}>{session.user.email ?? '소셜 계정'}</span>
+      <button type="button" onClick={session.openSocial} disabled={session.loggingOut}>계정 연동</button>
       <button type="button" onClick={session.logout} disabled={session.loggingOut}>
         {session.loggingOut ? '로그아웃 중…' : '로그아웃'}
       </button>

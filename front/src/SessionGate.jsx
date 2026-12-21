@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { observeSession, requestAccount, resetSessionRevision } from './apiFetch.js'
 import { SessionContext } from './sessionContext.js'
+import { SocialAccounts, SocialLogin } from './SocialAccounts.jsx'
+import { finishSocial, providerNames, startSocial } from './socialRequests.js'
 import catchupBottle from './assets/catchup-bottle.png'
 import './SessionGate.css'
 
@@ -18,6 +20,19 @@ function AccountForm({ onLogin, message }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState(message)
+
+  async function loginWithSocial(provider) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      await startSocial(provider, 'login')
+    } catch (failure) {
+      setError(failure.message)
+      setBusy(false)
+    }
+  }
 
   async function submit(event) {
     event.preventDefault()
@@ -64,13 +79,15 @@ function AccountForm({ onLogin, message }) {
       setNotice('')
       setPassword('')
     }}>{signup ? '로그인으로 돌아가기' : '회원가입'}</button>
+    {!signup && <SocialLogin busy={busy} onStart={loginWithSocial} />}
   </form>
 }
 
-export default function SessionGate({ children }) {
+export default function SessionGate({ children, takeSocialCallback }) {
   const [session, setSession] = useState(null)
   const [loggingOut, setLoggingOut] = useState(false)
   const [logoutFailed, setLogoutFailed] = useState(false)
+  const [showSocial, setShowSocial] = useState(false)
   const check = useRef(null)
   const channel = useRef(null)
 
@@ -78,6 +95,7 @@ export default function SessionGate({ children }) {
     check.current?.abort()
     resetSessionRevision()
     setSession(next)
+    setShowSocial(false)
     setLogoutFailed(false)
   }, [])
 
@@ -86,15 +104,31 @@ export default function SessionGate({ children }) {
     check.current?.abort()
     const controller = new AbortController()
     check.current = controller
+    const callback = takeSocialCallback()
+    let message = ''
+    if (callback) {
+      try {
+        const account = await finishSocial(callback, controller.signal)
+        if (controller.signal.aborted) return
+        const text = providerNames[callback.provider.toUpperCase()] + ' 인증을 완료했어요.'
+        replaceSession({ user: account, initialToast: { id: 'social', kind: 'success', text } })
+        channel.current.postMessage('changed')
+        return
+      } catch (failure) {
+        if (controller.signal.aborted) return
+        message = failure.message
+      }
+    }
     try {
       const current = await requestAccount('me', null, controller.signal)
       if (controller.signal.aborted) return
       if (user && current?.user_id === user.user_id && current.expires_at === user.expires_at) return
-      replaceSession(current ? { user: current } : { message: user ? expiredMessage : '' })
+      const initialToast = message ? { id: 'social', kind: 'error', text: message } : null
+      replaceSession(current ? { user: current, initialToast } : { message: user ? expiredMessage : message })
     } catch {
       if (!controller.signal.aborted && !user) setSession({ error: true })
     }
-  }, [replaceSession, user])
+  }, [replaceSession, takeSocialCallback, user])
 
   useEffect(() => {
     const broadcast = new BroadcastChannel('catchup-session')
@@ -112,15 +146,18 @@ export default function SessionGate({ children }) {
   }, [session, verify])
 
   useEffect(() => {
+    const restore = event => { if (event.persisted) replaceSession(null) }
+    window.addEventListener('pageshow', restore)
+    return () => window.removeEventListener('pageshow', restore)
+  }, [replaceSession])
+
+  useEffect(() => {
     if (!user) return
     const expire = () => replaceSession({ message: expiredMessage })
     const unsubscribe = observeSession(expire, verify)
     const timer = setTimeout(expire, Math.max(0, Date.parse(user.expires_at) - Date.now()))
-    const restore = event => { if (event.persisted) replaceSession(null) }
-    window.addEventListener('pageshow', restore)
     return () => {
       clearTimeout(timer)
-      window.removeEventListener('pageshow', restore)
       unsubscribe()
     }
   }, [user, replaceSession, verify])
@@ -141,8 +178,11 @@ export default function SessionGate({ children }) {
   }
 
   if (user) {
-    return <SessionContext.Provider key={user.user_id} value={{ user, logout, loggingOut, logoutFailed }}>
+    return <SessionContext.Provider key={user.user_id} value={{
+      user, logout, loggingOut, logoutFailed, initialToast: session.initialToast, openSocial: () => setShowSocial(true),
+    }}>
       {children}
+      {showSocial && <SocialAccounts user={user} onClose={() => setShowSocial(false)} />}
     </SessionContext.Provider>
   }
   return <main className="session-page">

@@ -14,7 +14,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseCookie;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -44,7 +43,7 @@ public class AuthController implements AuthDocs {
     public ResponseVo login(@Valid @RequestBody CredentialsRequest req, HttpServletRequest request,
                             HttpServletResponse response) {
         UserSessionVo user = this.authService.login(req.getEmail(), req.getPassword());
-        response.setHeader(HttpHeaders.SET_COOKIE, cookie(this.sessionToken.issue(user), request.isSecure()));
+        response.setHeader(HttpHeaders.SET_COOKIE, SessionCookie.build(this.sessionToken.issue(user), request.isSecure()));
         return ResponseVo.buildResponse(AccountResponse.from(user));
     }
 
@@ -60,18 +59,7 @@ public class AuthController implements AuthDocs {
     @PostMapping("/logout")
     public ResponseVo logout(HttpServletRequest request, HttpServletResponse response) {
         this.authService.logout(CurrentUser.session());
-        response.setHeader(HttpHeaders.SET_COOKIE, cookie("", request.isSecure()));
+        response.setHeader(HttpHeaders.SET_COOKIE, SessionCookie.build("", request.isSecure()));
         return ResponseVo.buildResponse();
-    }
-
-    /**
-     * 자바스크립트에서 읽을 수 없는 호스트 전용 쿠키를 설정한다.
-     * @param token 서명된 토큰 또는 삭제할 때 빈 값
-     * @param secure HTTPS 요청 여부
-     * @return Set-Cookie 헤더
-     */
-    private static String cookie(String token, boolean secure) {
-        return ResponseCookie.from(SessionToken.COOKIE, token).httpOnly(true).secure(secure)
-                .sameSite("Strict").path("/api").maxAge(token.isEmpty() ? 0 : 3600).build().toString();
     }
 }
