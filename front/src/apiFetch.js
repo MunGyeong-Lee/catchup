@@ -35,6 +35,11 @@ export async function apiFetch(path, options = {}) {
   return response
 }
 
+export function isSessionAccount(account) {
+  return Boolean(account?.user_id && (account.email === null || (typeof account.email === 'string' && account.email.trim()))
+    && Number.isFinite(Date.parse(account.expires_at)))
+}
+
 export async function requestAccount(action, credentials, signal) {
   const options = { method: action === 'me' ? 'GET' : 'POST', cache: 'no-store', signal }
   if (credentials) {
@@ -49,7 +54,7 @@ export async function requestAccount(action, credentials, signal) {
   }
   if (action === 'logout' && payload.response === null) return null
   const account = payload.response
-  if (!account?.user_id || !account.email || (action !== 'signup' && !Number.isFinite(Date.parse(account.expires_at)))) {
+  if (action === 'signup' ? !account?.user_id || !account.email : !isSessionAccount(account)) {
     throw new Error('Invalid account response')
   }
   return account

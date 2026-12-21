@@ -28,7 +28,7 @@ public class SecurityConfiguration {
     }
 
     /**
-     * 가입과 로그인 외의 요청에 검증된 계정을 요구한다.
+     * 가입과 로그인, 소셜 제공자 조회 및 인증 완료 외의 요청에 검증된 계정을 요구한다.
      * @param http 보안 체인 구성기
      * @param sessionToken JWT 발급 및 검증
      * @param frontendPort 허용할 로컬 프론트 포트
@@ -50,7 +50,9 @@ public class SecurityConfiguration {
                         .accessDeniedHandler((request, response, cause) -> filter.reject(response, ErrorCode.ACCESS_DENIED)))
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.ASYNC).permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/auth/social").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login",
+                                "/api/auth/social/*/login", "/api/auth/social/*/callback").permitAll()
                         .anyRequest().authenticated()).build();
     }
 }

@@ -5,7 +5,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.moon.catchup.domain.auth.SessionEntity;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
@@ -27,4 +29,15 @@ public interface SessionRepository extends JpaRepository<SessionEntity, UUID> {
     @Modifying
     @Query("DELETE FROM SessionEntity s WHERE s.expiresAt <= :now")
     public void deleteExpired(Instant now);
+
+    /**
+     * 외부 인증 중 로그아웃됐는지 다시 확인하고 연결 변경을 마칠 때까지 세션 삭제를 막는다.
+     * @param sessionId 인증 시작 시의 세션
+     * @param userId 요청자
+     * @param now 만료 기준 시각
+     * @return 잠근 유효 세션
+     */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    public Optional<SessionEntity> findForShareBySessionIdAndUserIdAndExpiresAtAfter(
+            UUID sessionId, UUID userId, Instant now);
 }

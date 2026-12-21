@@ -25,7 +25,8 @@ public class AuthOpenApi {
                     .type(SecurityScheme.Type.APIKEY).in(SecurityScheme.In.COOKIE).name(SessionToken.COOKIE)
                     .description("로그인 후 1시간 동안 유효한 HttpOnly JWT. 로그아웃하면 즉시 폐기됩니다."));
             api.getPaths().forEach((path, item) -> item.readOperationsMap().forEach((method, operation) -> {
-                if (!Set.of("/api/auth/signup", "/api/auth/login").contains(path)) {
+                if (!Set.of("/api/auth/signup", "/api/auth/login", "/api/auth/social",
+                        "/api/auth/social/{provider}/login", "/api/auth/social/{provider}/callback").contains(path)) {
                     operation.addSecurityItem(new SecurityRequirement().addList("CatchupSession"));
                     operation.getResponses().putIfAbsent("401", new ApiResponse().description("인증 누락, 폐기 또는 만료"));
                 }

@@ -1,5 +1,5 @@
 import { apiFetch } from './apiFetch.js'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import SourceAttachments from './SourceAttachments.jsx'
 import SourceDetail from './SourceDetail.jsx'
 import SourceList from './SourceList.jsx'
@@ -10,6 +10,7 @@ import GuideList from './GuideList.jsx'
 import { createGenerationFeed } from './generationJobRequests.js'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import { PageState } from './UiFeedback.jsx'
+import { SessionContext } from './sessionContext.js'
 import ToastBar from './ToastBar.jsx'
 import { sourceTypeLabels } from './sourceTypeLabels.js'
 
@@ -527,7 +528,8 @@ export default function App() {
   const templateTrigger = useRef(null)
   const detailTrigger = useRef(null)
   const guideTrigger = useRef(null)
-  const [toasts, setToasts] = useState([])
+  const session = useContext(SessionContext)
+  const [toasts, setToasts] = useState(() => session?.initialToast ? [session.initialToast] : [])
 
   const notify = useCallback((kind, text, jobId) => {
     const toast = { id: crypto.randomUUID(), kind, text, jobId }

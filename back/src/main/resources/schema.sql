@@ -1,8 +1,30 @@
 CREATE TABLE IF NOT EXISTS catchup_users (
     user_id uuid PRIMARY KEY,
-    email text NOT NULL UNIQUE CHECK (email = lower(email)),
-    password_hash text NOT NULL,
+    email text UNIQUE CHECK (email = lower(email)),
+    password_hash text,
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 소셜 전용 계정은 일반 로그인 자격을 저장하지 않는다. 기존 계정의 데이터는 그대로 유지한다.
+ALTER TABLE catchup_users ALTER COLUMN email DROP NOT NULL, ALTER COLUMN password_hash DROP NOT NULL;
+DO 'BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = ''catchup_users''::regclass AND conname = ''catchup_users_credentials_check''
+    ) THEN
+        ALTER TABLE catchup_users ADD CONSTRAINT catchup_users_credentials_check
+            CHECK ((email IS NULL) = (password_hash IS NULL));
+    END IF;
+END';
+
+CREATE TABLE IF NOT EXISTS catchup_social_accounts (
+    social_account_id uuid PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES catchup_users(user_id) ON DELETE CASCADE,
+    provider text NOT NULL CHECK (provider IN ('GOOGLE', 'KAKAO', 'NAVER')),
+    subject text NOT NULL CHECK (btrim(subject) <> ''),
+    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (provider, subject),
+    UNIQUE (user_id, provider)
 );
 
 CREATE TABLE IF NOT EXISTS catchup_sessions (
