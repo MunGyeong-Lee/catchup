@@ -39,16 +39,21 @@ export function SocialLogin({ busy, onStart }) {
   const [settings, retry] = useProviders()
   if (!settings?.items) return <LoadingProviders failed={settings?.failed} retry={retry} />
   return <section className="social-login" aria-label="소셜 로그인">
-    <div className="provider-divider">또는</div>
-    <small>기존 회원은 로그인 후 ‘계정 연동’에서 연결하세요. 소셜 로그인으로 새 계정이 생겨도 기존 계정과 자동으로 합쳐지지 않아요.</small>
-    {settings.items.map(({ provider, configured }) => (
-      <button key={provider} type="button" data-provider={provider} disabled={!configured || busy}
-        aria-label={providerNames[provider] + '로 계속하기'} onClick={() => onStart(provider)}>
-        <ProviderMark provider={provider} />
-        {providerNames[provider]}로 계속하기
-        {!configured && <small>설정 필요</small>}
-      </button>
-    ))}
+    <div className="provider-divider">소셜 계정으로 계속하기</div>
+    {settings.items.some(item => item.configured) &&
+      <small>기존 회원은 로그인 후 ‘계정 연동’에서 연결하세요.<br />처음 이용하면 별도 계정이 만들어져요.</small>}
+    <div className="provider-options">
+      {settings.items.map(({ provider, configured }) => (
+        <button key={provider} type="button" data-provider={provider} disabled={!configured || busy}
+          aria-label={providerNames[provider] + '로 계속하기'} onClick={() => onStart(provider)}>
+          <ProviderMark provider={provider} />
+          <span>{providerNames[provider]}</span>
+          {!configured && <small>준비 중</small>}
+        </button>
+      ))}
+    </div>
+    {settings.items.every(item => !item.configured) &&
+      <small>아직 소셜 로그인을 사용할 수 없어요. 이메일로 로그인해 주세요.</small>}
   </section>
 }
 
