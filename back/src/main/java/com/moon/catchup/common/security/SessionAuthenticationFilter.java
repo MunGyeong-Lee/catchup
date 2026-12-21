@@ -1,7 +1,11 @@
 package com.moon.catchup.common.security;
 
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
@@ -20,6 +24,8 @@ import tools.jackson.databind.json.JsonMapper;
 /** Spring Security에서 인증 쿠키를 읽기 전에 로컬 요청 출처와 CSRF 조건을 검사한다. */
 @RequiredArgsConstructor
 public final class SessionAuthenticationFilter extends OncePerRequestFilter {
+    private final Map<UUID, ReentrantReadWriteLock> requests = new HashMap<>();
+    private volatile long withdrawalRevision;
     private final SessionToken sessionToken;
     private final int frontendPort;
     private final JsonMapper jsonMapper;
@@ -38,8 +44,40 @@ public final class SessionAuthenticationFilter extends OncePerRequestFilter {
         }
         String token = readCookie(request.getCookies());
         if (token != null) {
+            long revision = this.withdrawalRevision;
             UserSessionVo session = this.sessionToken.verify(token);
-            if (session != null) CurrentUser.authenticate(session);
+            if (session != null) {
+                UUID owner = session.getUserId();
+                // 진행 중인 업로드와 생성 접수까지 종료된 뒤에만 탈퇴 요청을 단독 실행한다.
+                boolean withdrawing = "/api/auth/withdrawal/confirm".equals(request.getServletPath());
+                Lock lock;
+                synchronized (this.requests) {
+                    ReentrantReadWriteLock gate = this.requests.computeIfAbsent(owner, id -> new ReentrantReadWriteLock());
+                    lock = withdrawing ? gate.writeLock() : gate.readLock();
+                    if (!lock.tryLock()) lock = null;
+                }
+                if (lock == null) {
+                    this.reject(response, ErrorCode.WITHDRAWAL_BUSY);
+                    return;
+                }
+                try {
+                    // 최초 검증과 잠금 사이에 완료된 탈퇴를 반영한다.
+                    if (revision != this.withdrawalRevision && this.sessionToken.verify(token) == null) {
+                        this.reject(response, ErrorCode.UNAUTHENTICATED);
+                        return;
+                    }
+                    CurrentUser.authenticate(session);
+                    chain.doFilter(request, response);
+                } finally {
+                    synchronized (this.requests) {
+                        if (withdrawing) this.withdrawalRevision++;
+                        lock.unlock();
+                        ReentrantReadWriteLock gate = this.requests.get(owner);
+                        if (!gate.isWriteLocked() && gate.getReadLockCount() == 0) this.requests.remove(owner);
+                    }
+                }
+                return;
+            }
         }
         chain.doFilter(request, response);
     }

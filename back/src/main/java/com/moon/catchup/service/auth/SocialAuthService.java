@@ -1,11 +1,20 @@
 package com.moon.catchup.service.auth;
 
+import java.util.UUID;
+
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.domain.auth.SocialProvider;
 import com.moon.catchup.domain.auth.UserSessionVo;
 
 /** 소셜 로그인과 현재 계정 연동을 시작하고 완료한다. */
 public interface SocialAuthService {
+    /** @return 이미 연결된 소셜 전용 계정의 탈퇴 재인증 주소 */
+    public String startWithdrawal(SocialProvider provider, String origin, String browserId, UserSessionVo session);
+
+    /** @return 탈퇴 전용 시도를 한 번 소비해 발급한 세션별 확인값 */
+    public UUID completeWithdrawal(SocialProvider provider, String origin, String browserId, String state,
+                                   String code, boolean cancelled, UserSessionVo session);
+
     /**
      * 인증 요청을 등록하고 해당 제공자의 동의 주소를 만든다.
      * @param provider 인증 제공자

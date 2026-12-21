@@ -26,7 +26,9 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
@@ -62,6 +64,46 @@ public class LocalAiConnectionCredentialRepository implements AiConnectionCreden
     private final Path existingParent;
     private final UUID userId;
     private final boolean requireUser;
+
+    /**
+     * 로컬 AI 로그인 작업이 설치 잠금을 보유 중인지 확인한다.
+     * @param userId 탈퇴 계정
+     * @return 진행 중인 설치 관리 작업 여부
+     */
+    @Override
+    public boolean isManaging(UUID userId) {
+        return LOCKED_INSTALLATIONS.contains(this.directory.resolve("users").resolve(userId.toString()));
+    }
+
+    /**
+     * 탈퇴 커밋 후 해당 UUID 디렉터리의 보호된 인증 파일만 제거한다.
+     * @param userId 삭제가 확정된 계정
+     * @throws IOException 경로 검증 또는 삭제 실패 시 재시도하도록 전파
+     */
+    @Override
+    public void deleteCredentials(UUID userId) throws IOException {
+        Path path = this.directory.resolve("users").resolve(userId.toString());
+        LocalAiConnectionCredentialRepository account =
+                new LocalAiConnectionCredentialRepository(path, this.existingParent, userId, true);
+        UserPrincipal owner;
+        try {
+            owner = account.prepareDirectory(false);
+        } catch (NoSuchFileException absent) {
+            return;
+        }
+        try (LockedInstallation lock = account.lockInstallation().orElseThrow();
+                Stream<Path> files = Files.list(path)) {
+            List<Path> fileList = files.toList();
+            for (Path file : fileList) {
+                checkPermissions(file, owner, false);
+                if (!file.getFileName().toString().matches("(installation|[0-9a-f-]{36})[.](properties|pending|lock)")) {
+                    throw storageFailure();
+                }
+            }
+            for (Path file : fileList) Files.deleteIfExists(file);
+        }
+        Files.deleteIfExists(path);
+    }
 
     /** 현재 OS 사용자의 기본 자격 저장 경로를 사용한다. */
     public LocalAiConnectionCredentialRepository() {

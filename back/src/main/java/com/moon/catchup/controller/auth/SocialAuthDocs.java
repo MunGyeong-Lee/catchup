@@ -39,6 +39,11 @@ public interface SocialAuthDocs {
     @ApiResponse(responseCode = "503", description = "제공자 앱 키 미설정")
     public ResponseVo link(String provider, HttpServletRequest request, HttpServletResponse response);
 
+    /** @return 소셜 전용 회원이 연결한 동일 계정의 재인증 주소 */
+    @Operation(summary = "탈퇴 소셜 재인증 시작", description = "기존 연동과 현재 세션에 고정된 5분짜리 인증 요청입니다.")
+    @ApiResponse(responseCode = "403", description = "비밀번호 회원 또는 미연동 제공자")
+    public ResponseVo withdrawal(String provider, HttpServletRequest request, HttpServletResponse response);
+
     /**
      * 브라우저와 인증 시도를 확인하고 로그인 또는 연동을 마친다.
      * @param provider 시작한 제공자 코드
@@ -48,8 +53,9 @@ public interface SocialAuthDocs {
      * @param response 로그인에 성공한 경우 새 JWT 쿠키를 포함하는 응답
      * @return 계정과 세션 만료 시각
      */
-    @Operation(summary = "소셜 인증 완료", description = "신규 소셜 계정은 일반 회원과 자동 병합하지 않습니다. 연동은 현재 세션을 유지합니다.")
+    @Operation(summary = "소셜 인증 완료", description = "신규 소셜 계정은 일반 회원과 자동 병합하지 않습니다. 탈퇴 재인증은 로그인·연동 없이 5분짜리 response.token만 반환합니다.")
     @ApiResponse(responseCode = "409", description = "기존 계정에서 연동 필요 또는 이미 다른 계정과 연결됨")
+    @ApiResponse(responseCode = "403", description = "탈퇴 재인증 계정 불일치")
     @ApiResponse(responseCode = "502", description = "제공자 토큰 교환 또는 사용자 조회 실패")
     public ResponseVo callback(String provider, SocialCallbackRequest req, @Parameter(hidden = true) String browserId,
                                HttpServletRequest request, HttpServletResponse response);
