@@ -160,7 +160,7 @@ public interface GuidService {
                                          List<GuidBodyVo> bodyList, boolean regeneration);
 
     /**
-     * 포트폴리오 생성 결과의 디자인과 본문을 동일한 잠금 안에서 교체한다.
+     * 자유 배치 가이드 생성 결과의 디자인과 본문을 동일한 잠금 안에서 교체한다.
      * @param guidId 대상 가이드
      * @param expectedUpdatedAt 접수 시점의 저장 버전
      * @param referenceIdList 접수한 첨부 버전 목록
@@ -173,7 +173,7 @@ public interface GuidService {
                                             GuidDesignVo design, List<GuidBodyVo> bodyList);
 
     /**
-     * 포트폴리오 생성 결과의 디자인과 본문을 동일한 잠금 안에서 교체한다.
+     * 자유 배치 가이드 생성 결과의 디자인과 본문을 동일한 잠금 안에서 교체한다.
      * @param guidId 대상 가이드
      * @param expectedUpdatedAt 접수 시점의 저장 버전
      * @param referenceIdList 접수한 첨부 버전 목록

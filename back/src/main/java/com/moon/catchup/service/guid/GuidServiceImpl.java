@@ -277,7 +277,7 @@ public class GuidServiceImpl implements GuidService {
     public boolean updateGeneratedPortfolio(long guidId, Instant expectedUpdatedAt, List<UUID> referenceIdList,
                                              GuidDesignVo design, List<GuidBodyVo> bodyList, boolean regeneration) {
         GuidEntity guid = this.guidRepository.findForUpdateByGuidId(guidId).orElse(null);
-        if (guid == null || guid.getGuidType() != GuidType.PORTFOLIO || !guid.getUpdatedAt().equals(expectedUpdatedAt)
+        if (guid == null || guid.getGuidType() == GuidType.COVER_LETTER || !guid.getUpdatedAt().equals(expectedUpdatedAt)
                 || !this.portfolioReferenceRepository.getReferenceIds(guidId).equals(referenceIdList)) {
             return false;
         }

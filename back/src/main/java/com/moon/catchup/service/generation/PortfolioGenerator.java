@@ -28,7 +28,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 접수 시점의 포트폴리오를 문서당 한 번 설계하고 AI 블록을 순서대로 생성한다. */
+/** 접수 시점의 자유 배치 가이드를 문서당 한 번 설계하고 AI 블록을 순서대로 생성한다. */
 @Service
 @RequiredArgsConstructor
 public class PortfolioGenerator {
@@ -115,7 +115,7 @@ public class PortfolioGenerator {
         List<String> imageList = this.portfolioReferenceService.getAnalysisImages(
                 job.getDocumentId(), portfolio.getReferenceIdList());
         String prompt = """
-                문서 구조와 요청에 맞는 포트폴리오 디자인을 한 번 설계한다. 참조의 정렬, 색상, 글자 비율과 굵기,
+                문서 구조와 요청에 맞는 %s 디자인을 한 번 설계한다. 참조의 정렬, 색상, 글자 비율과 굵기,
                 여백, 카드와 구분선, 이미지 배치와 정보 표현만 한국어로 요약한다. 개인정보와 본문은 인용하지 않는다.
                 다음 형태의 JSON만 반환한다. 각 글자 크기는 6~72pt, radius와 gap은 mm, 색은 #RRGGBB이다.
                 {"designAnalysis":"시각적 특징 요약","commonStyle":{
@@ -126,7 +126,7 @@ public class PortfolioGenerator {
                 제목: %s
                 문서 요청: %s
                 페이지:블록 순서와 역할 및 지침: %s
-                """.formatted(input.getTitle(), portfolio.getDesignBrief(), JSON.writeValueAsString(portfolio.getBlockList()));
+                """.formatted(input.getGuidType(), input.getTitle(), portfolio.getDesignBrief(), JSON.writeValueAsString(portfolio.getBlockList()));
         if (!input.getInstructions().isBlank()) prompt += "\n전체 재생성 추가 요청: " + input.getInstructions();
         return PortfolioComponents.plan(this.aiParagraphGenerationProvider.generatePortfolio(job.getRequesterId(),
                 job.getConnectionId(), prompt, imageList, true));
@@ -157,7 +157,7 @@ public class PortfolioGenerator {
                 블록별 명시적 색상 요청이 있을 때만 TEXT에 color 속성(#RRGGBB)을 추가할 수 있다.
                 """;
         return """
-                포트폴리오에서 현재 블록의 지정한 영역만 한국어로 작성한다. 프로젝트별 기간·역할·기술·성과 수치,
+                %s 문서에서 현재 블록의 지정한 영역만 한국어로 작성한다. 프로젝트별 기간·역할·기술·성과 수치,
                 용어와 문체를 통일하고 다른 프로젝트의 사실이나 수치를 섞지 않는다. 기존 소개를 반복하지 말고
                 다른 블록과의 흐름을 잇는다. 영역 소재와 현재 블록의 소재만 근거로 하며 문맥·예시는 사실 근거가 아니다.
                 고정 문구와 유지할 영역은 출력하지 않는다. 작성 영역마다 권장 분량 안에서 짧고 구체적으로 작성한다.
@@ -171,7 +171,7 @@ public class PortfolioGenerator {
                 블록 소재와 설정: %s
                 권장 분량: %s
                 선택 ID: %s
-                """.formatted(contract, input.getTitle(), input.getPortfolio().getDesignBrief(), JSON.writeValueAsString(common),
+                """.formatted(input.getGuidType(), contract, input.getTitle(), input.getPortfolio().getDesignBrief(), JSON.writeValueAsString(common),
                 JSON.writeValueAsString(input.getPortfolio().getBlockList()), JSON.writeValueAsString(previous), key,
                 JSON.writeValueAsString(target), JSON.writeValueAsString(capacity), JSON.writeValueAsString(selected));
     }
