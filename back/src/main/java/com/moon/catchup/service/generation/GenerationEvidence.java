@@ -36,6 +36,13 @@ public final class GenerationEvidence {
         for (GenerationSourceInputVo source : target.getMaterialList()) {
             Map<String, Object> details = source.getDetails();
             String prefix = source.getSourceId() + ":";
+            if (target.getPreferences().get("writingPlan") instanceof Map<?, ?> plan
+                    && plan.get("factIds") instanceof List<?> ids
+                    && ids.stream().anyMatch(id -> ((Number) id).longValue() == source.getSourceId())) {
+                String field = GenerationTargetInputVo.factField(plan.get("direction").toString());
+                this.facts.put(prefix + "experience." + field, details.get(field).toString().strip());
+                continue;
+            }
             switch (source.getSourceType()) {
                 case CERTIFICATION -> {
                     if (details.get("name") instanceof String name && details.get("issuedOn") instanceof String date) {
@@ -106,6 +113,8 @@ public final class GenerationEvidence {
     /** @return 문장별 인용 규칙과 이 위치에 허용한 사실 */
     public String instructions() {
         return """
+                writingPlan이 있으면 flow를 따라 해당 위치의 방향, 문체, 분량을 적용한다.
+                missing은 확인이 필요한 정보다. 계획 자체를 사실로 쓰거나 부족한 내용을 지어내지 않는다.
                 서술형 본문은 한국어로 직접 작성한다. 문장마다 맨 앞에 [근거 키]를 붙이고 문장 사이는 |로 구분한다.
                 형식 예시 [12:experience]저는 중복 조회를 제거했습니다.|[12:experience]그 결과 응답 시간을 줄였습니다.
                 한 문장에는 한 키의 사실만 담고 원문의 핵심어, 회사, 기술, 숫자와 단위를 지킨다. 키만 나열하지 않는다.

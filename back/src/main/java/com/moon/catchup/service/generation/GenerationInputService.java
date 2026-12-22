@@ -134,16 +134,16 @@ public class GenerationInputService {
         }
         inputsByContext.entrySet().removeIf(entry ->
                 Boolean.FALSE.equals(preferences(guid, entry.getKey().getPosition()).get("ai")));
-        inputsByContext.replaceAll((context, input) ->
-                () -> input.get().withPreferences(preferences(guid, context.getPosition())));
+        inputsByContext.replaceAll((context, input) -> () -> {
+            GenerationTargetInputVo target = input.get().withPreferences(preferences(guid, context.getPosition()));
+            return target.withPlan(guid.getWritingPlan());
+        });
         if (guid.getContent() instanceof GridGuidContentVo grid
                 && grid.getTemplateStructure().getPages().stream().anyMatch(page -> !page.getDesign().isEmpty())) {
             Map<String, Object> first = grid.getTemplateStructure().getPages().getFirst().getDesign();
             List<UUID> referenceIdList = this.portfolioReferenceService.getReferenceIds(documentId);
             // 기존 이력서와 경력기술서는 디자인을 요청한 경우에만 AI 작성 영역을 사용한다.
-            if (guid.getGuidType() == GuidType.PORTFOLIO || !referenceIdList.isEmpty()
-                    || !Objects.toString(first.get("designBrief"), "").isBlank()
-                    || !Objects.toString(first.get("designAnalysis"), "").isBlank()) {
+            if (usesDesignPlan(guid, first, referenceIdList)) {
                 return this.createPortfolio(guid, grid, requestedTargets, inputsByContext, bodyByPosition, mode, referenceIdList);
             }
         }
@@ -168,6 +168,44 @@ public class GenerationInputService {
             }
         });
         return GenerationInputVo.of(guid, targetList, contextList, !requestedTargets.isEmpty());
+    }
+
+    /**
+     * 본문, 디자인 요청 및 기존 계획에 의존하지 않고 작성 가능한 위치와 허용 소재를 읽는다.
+     * @param guid 소유자 확인을 마친 문서
+     * @return 문서 순서의 작성 대상
+     */
+    public List<GenerationTargetInputVo> planningTargets(GuidVo guid) {
+        Map<GenerationContextVo, Supplier<GenerationTargetInputVo>> inputs = new LinkedHashMap<>();
+        switch (guid.getContent()) {
+            case GridGuidContentVo grid -> this.addGridInputs(grid, Map.of(), inputs);
+            case CoverLetterGuidContentVo letter -> this.addCoverLetterInputs(letter, Map.of(), inputs);
+        }
+        boolean designMode = guid.getContent() instanceof GridGuidContentVo grid
+                && grid.getTemplateStructure().getPages().stream().anyMatch(page -> !page.getDesign().isEmpty())
+                && usesDesignPlan(guid, grid.getTemplateStructure().getPages().getFirst().getDesign(),
+                        this.portfolioReferenceService.getReferenceIds(guid.getGuidId()));
+        List<GenerationTargetInputVo> targetList = new ArrayList<>();
+        inputs.forEach((context, input) -> {
+            GenerationTargetVo position = context.getPosition();
+            Map<String, Object> settings = preferences(guid, position);
+            if (Boolean.FALSE.equals(settings.get("ai"))) return;
+            if (designMode && guid.getContent() instanceof GridGuidContentVo grid && !settings.containsKey("ai")) {
+                Map<String, Object> design = grid.getTemplateStructure().getPages()
+                        .get(position.getPageNumber() - 1).getDesign();
+                if (!(design.get("blocks") instanceof Map<?, ?> blocks)
+                        || !(blocks.get(position.getBlockId().toString()) instanceof Map<?, ?> layout)
+                        || !"AI".equals(layout.get("mode"))) return;
+            }
+            targetList.add(input.get().withPreferences(settings));
+        });
+        return targetList;
+    }
+
+    private static boolean usesDesignPlan(GuidVo guid, Map<String, Object> first, List<UUID> referenceIdList) {
+        return guid.getGuidType() == GuidType.PORTFOLIO || !referenceIdList.isEmpty()
+                || !Objects.toString(first.get("designBrief"), "").isBlank()
+                || !Objects.toString(first.get("designAnalysis"), "").isBlank();
     }
 
     /**
@@ -327,6 +365,7 @@ public class GenerationInputService {
                                                GuidWritingStyleVo writingStyle, String example,
                                                String pageGuidelines, String paragraphGuidelines) {
         List<GenerationSourceInputVo> selectedSourceList = materials == null ? List.of() : materials.getSourceIdList().stream()
+                .filter(id -> !materials.getExcludedIds().contains(id))
                 .map(this::getSource).map(GenerationSourceInputVo::from).toList();
         // 저장 후 유형이 바뀐 추천과 다른 회사의 공고가 생성 요청에 섞이지 않도록 다시 확인한다.
         if (materials != null && materials.getCompanyId() != null) {

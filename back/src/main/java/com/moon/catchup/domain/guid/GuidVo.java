@@ -16,6 +16,7 @@ public final class GuidVo {
     private final GuidType guidType;
     private final String title;
     private final Map<String, Object> writingSettings;
+    private final Map<?, ?> writingPlan;
     private final GuidStatus status;
     private final Instant createdAt;
     private final Instant updatedAt;
@@ -34,6 +35,7 @@ public final class GuidVo {
         this.guidType = guidType;
         this.title = title;
         this.writingSettings = Map.of();
+        this.writingPlan = Map.of();
         this.status = GuidStatus.DRAFT;
         this.createdAt = null;
         this.updatedAt = null;
@@ -53,6 +55,7 @@ public final class GuidVo {
         this.guidId = guid.getGuidId();
         this.guidType = guid.getGuidType();
         this.title = guid.getTitle();
+        this.writingPlan = guid.getContent().get("writingPlan") instanceof Map<?, ?> plan ? plan : Map.of();
         this.status = guid.getStatus();
         this.createdAt = guid.getCreatedAt();
         this.updatedAt = guid.getUpdatedAt();
@@ -70,6 +73,7 @@ public final class GuidVo {
         this.guidId = guid.getGuidId();
         this.guidType = guid.getGuidType();
         this.title = version.getTitle();
+        this.writingPlan = version.getContent().get("writingPlan") instanceof Map<?, ?> plan ? plan : Map.of();
         this.writingSettings = version.getContent().get("writingSettings") instanceof Map<?, ?> stored
                 ? stored.entrySet().stream().collect(Collectors.toMap(
                         entry -> entry.getKey().toString(), Map.Entry::getValue)) : Map.of();

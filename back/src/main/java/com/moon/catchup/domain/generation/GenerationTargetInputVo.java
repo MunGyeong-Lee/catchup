@@ -6,6 +6,7 @@ import java.util.Map;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.moon.catchup.domain.source.SourceType;
 import lombok.Getter;
 
 /** 생성 대상의 현재 본문, 선택 소스와 작성 설정을 담는다. */
@@ -73,6 +74,80 @@ public final class GenerationTargetInputVo {
         }
         if (this.paragraphGuidelines != null && !this.paragraphGuidelines.isBlank()) effective.remove("rules");
         return new GenerationTargetInputVo(effective, this.current, this.materialList, this.referenceList,
+                this.directMaterial, this.writingStyle, this.directWritingStyle, this.example,
+                this.pageGuidelines, this.paragraphGuidelines);
+    }
+
+    /**
+     * 페이지 내 블록 또는 문단 ID로 위치를 구분한다.
+     * @return 문서 안에서 고유한 계획 키
+     */
+    public String planKey() {
+        GenerationTargetVo position = this.current.getPosition();
+        return position.getPageNumber() + ":" + (position.getBlockId() == null
+                ? "p" + position.getParagraphId() : "b" + position.getBlockId());
+    }
+
+    /**
+     * 행동과 결과가 모두 기록된 경험인지 확인한다. 같은 사실을 두 칸에 복사한 경우는 제외한다.
+     * @param source 현재 문항에 선택된 소재
+     * @return 두 문단에 구분해 인용할 수 있는지 여부
+     */
+    public static boolean hasSeparateFacts(GenerationSourceInputVo source) {
+        return source.getSourceType() == SourceType.EXPERIENCE
+                && source.getDetails().get("contribution") instanceof String action && !action.isBlank()
+                && source.getDetails().get("outcome") instanceof String result && !result.isBlank()
+                && !action.replaceAll("[\\s\\p{P}]", "").equalsIgnoreCase(result.replaceAll("[\\s\\p{P}]", ""));
+    }
+
+    /**
+     * 문단 방향에 대응하는 사실 필드를 찾는다.
+     * @param direction 검토한 작성 방향
+     * @return 역할·실행 또는 성과 필드. 자유 입력 등은 빈 문자열
+     */
+    public static String factField(String direction) {
+        return switch (direction) {
+            case "담당 역할 구체화", "해결 과정 설명" -> "contribution";
+            case "성과와 근거 제시" -> "outcome";
+            default -> "";
+        };
+    }
+
+    /**
+     * 현재 선택에도 남은 계획 소재만 근거로 허용한다. 계획이 없는 기존 위치는 그대로 둔다.
+     * @param plan 문서 이력에 저장된 계획
+     * @return 전체 흐름과 현재 위치의 지침을 포함한 생성 입력
+     */
+    public GenerationTargetInputVo withPlan(Map<?, ?> plan) {
+        if (!(plan.get("sections") instanceof Map<?, ?> sections)
+                || !(sections.get(this.planKey()) instanceof Map<?, ?> section)
+                || !(section.get("sourceIds") instanceof List<?> ids)) return this;
+        List<Long> plannedIds = ids.stream().map(Number.class::cast).map(Number::longValue).toList();
+        List<GenerationSourceInputVo> selectedList = this.materialList.stream()
+                .filter(source -> plannedIds.contains(source.getSourceId())).toList();
+        Map<String, Object> settings = new LinkedHashMap<>(this.preferences);
+        settings.put("flow", plan.get("flow"));
+        Map<String, Object> guidance = new LinkedHashMap<>();
+        section.forEach((key, value) -> guidance.put(key.toString(), value));
+        guidance.put("sourceIds", selectedList.stream().map(GenerationSourceInputVo::getSourceId).toList());
+        // 같은 문항의 상호 보완적인 두 문단만 사실 필드를 한정한다. 선택 재생성도 전체 계획으로 판정한다.
+        String field = factField(section.get("direction").toString());
+        if (this.current.getPosition().getParagraphId() != null && !field.isEmpty()) {
+            String prefix = this.current.getPosition().getPageNumber() + ":p";
+            String otherField = field.equals("contribution") ? "outcome" : "contribution";
+            List<Long> sharedList = selectedList.stream().filter(GenerationTargetInputVo::hasSeparateFacts)
+                    .map(GenerationSourceInputVo::getSourceId)
+                    .filter(id -> sections.entrySet().stream().anyMatch(entry ->
+                            entry.getKey().toString().startsWith(prefix)
+                            && entry.getValue() instanceof Map<?, ?> other
+                            && otherField.equals(factField(other.get("direction").toString()))
+                            && other.get("sourceIds") instanceof List<?> otherIds
+                            && otherIds.stream().anyMatch(value -> ((Number) value).longValue() == id)))
+                    .toList();
+            if (!sharedList.isEmpty()) guidance.put("factIds", sharedList);
+        }
+        settings.put("writingPlan", guidance);
+        return new GenerationTargetInputVo(settings, this.current, selectedList, this.referenceList,
                 this.directMaterial, this.writingStyle, this.directWritingStyle, this.example,
                 this.pageGuidelines, this.paragraphGuidelines);
     }

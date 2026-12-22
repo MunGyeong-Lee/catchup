@@ -197,4 +197,30 @@ public class GuidVersionIntegrationTest {
         assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
         return this.jsonMapper.readTree(response.body()).path("response");
     }
+
+    /** 계획만 변경해도 한 버전을 기록하며 이전 버전과 계획 버전을 양방향으로 복원한다. */
+    @Test
+    public void recordsOnlyPlanAndRejectsStaleWrites() throws Exception {
+        JsonNode initial = this.detail();
+        String section = """
+                {"sourceIds":[],"direction":"역할","tone":"간결","length":"두 줄","missing":"근거"}
+                """;
+        String body = """
+                {"expectedUpdatedAt":"%s","flow":"요약 후 역할","sections":{"1:b1":%s,"2:b1":%s}}
+                """.formatted(initial.path("updated_at").asString(), section, section);
+        this.request(this.guidId, "PUT", "/writing-plan", body.replace("2:b1", "1:p1"), 400);
+        this.request(this.guidId, "PUT", "/writing-plan", body.replace("[]", "[123]"), 400);
+        this.request(this.guidId, "PUT", "/writing-plan", body, 200);
+        this.request(this.guidId, "PUT", "/writing-plan", body, 409);
+        JsonNode saved = this.detail();
+        assertThat(saved.at("/writing_plan/sections/2:b1/direction").asString()).isEqualTo("역할");
+        assertThat(saved.path("bodies")).isEqualTo(initial.path("bodies"));
+        assertThat(saved.path("template_structure")).isEqualTo(initial.path("template_structure"));
+        JsonNode versions = this.list();
+        assertThat(versions.path("totalElements").asInt()).isEqualTo(2);
+        JsonNode restored = this.restore(versions.at("/items/1/version_id").asLong(), saved);
+        assertThat(restored.has("writing_plan")).isFalse();
+        assertThat(this.restore(versions.at("/items/0/version_id").asLong(), restored).path("writing_plan"))
+                .isEqualTo(saved.path("writing_plan"));
+    }
 }

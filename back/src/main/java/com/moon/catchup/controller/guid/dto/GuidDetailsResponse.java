@@ -46,6 +46,12 @@ public abstract sealed class GuidDetailsResponse permits GridGuidDetailsResponse
     @Schema(description = "defaults는 템플릿 사본, overrides는 문서 설정, copies는 표현 참고 분석, changed는 변경 ID, detached는 해제된 자료 이름")
     private final Map<String, Object> writingSettings;
 
+    /** 검토 후 저장한 문서 작성 계획 */
+    @JsonProperty("writing_plan")
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    @Schema(description = "flow와 위치별 sections. 작성 계획 저장 전에는 생략")
+    private final Map<?, ?> writingPlan;
+
     /** 저장된 가이드 상태 */
     @Schema(description = "저장된 가이드 상태", requiredMode = Schema.RequiredMode.REQUIRED)
     private final GuidStatus status;
@@ -76,6 +82,7 @@ public abstract sealed class GuidDetailsResponse permits GridGuidDetailsResponse
         this.guidId = guid.getGuidId();
         this.guidType = guid.getGuidType();
         this.title = guid.getTitle();
+        this.writingPlan = guid.getWritingPlan();
         this.writingSettings = guid.getWritingSettings();
         this.status = guid.getStatus();
         this.createdAt = guid.getCreatedAt();
