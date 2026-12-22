@@ -46,7 +46,7 @@ public final class GenerationJobSummaryResponse {
 
     /** 초안 반영 결과 */
     @JsonProperty("application_status")
-    @Schema(description = "성공한 작업의 반영 결과. 그 외에는 null", nullable = true)
+    @Schema(description = "성공한 작업의 반영 결과. 근거 부족으로 전부 생략하면 OMITTED, 성공 전에는 null", nullable = true)
     private final GenerationJobApplicationStatus applicationStatus;
 
     /** 작업 상태 변경 순번 */

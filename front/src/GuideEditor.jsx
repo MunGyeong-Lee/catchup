@@ -185,6 +185,7 @@ function MaterialsSettings({ settings, update, sourceTypes }) {
   return (
     <fieldset className="guid-settings-group">
       <legend>소재</legend>
+      <p>선택한 이력·경험·자격증만 사실로 사용해요. 직접 입력과 나머지 자료는 표현만 참고하며 근거가 없는 항목은 생략해요.</p>
       <SourcePicker mode="materials" sourceTypes={sourceTypes} selected={materialList} onSelect={toggleSource} />
       <TextArea label="직접 입력 소재" value={settings.directMaterial}
         onChange={update && (directMaterial => update({ directMaterial }))} />

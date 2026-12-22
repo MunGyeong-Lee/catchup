@@ -11,6 +11,7 @@ import lombok.Getter;
 public final class GenerationTargetInputVo {
     private final GenerationContextVo current;
     private final List<GenerationSourceInputVo> materialList;
+    private final List<GenerationSourceInputVo> referenceList;
     private final String directMaterial;
     private final GenerationSourceInputVo writingStyle;
     private final String directWritingStyle;
@@ -22,6 +23,7 @@ public final class GenerationTargetInputVo {
      * 대상 문맥과 해당 위치에 적용할 불변 작성 입력을 초기화한다.
      * @param current 대상의 현재 본문과 위치
      * @param materialList 선택한 소재 소스
+     * @param referenceList 분리된 참고 자료. 구형 입력은 소재에서 분리한다
      * @param directMaterial 직접 입력한 소재
      * @param writingStyle 선택한 문체 소스
      * @param directWritingStyle 직접 입력한 문체
@@ -33,6 +35,7 @@ public final class GenerationTargetInputVo {
     private GenerationTargetInputVo(
             @JsonProperty("current") GenerationContextVo current,
             @JsonProperty("materialList") List<GenerationSourceInputVo> materialList,
+            @JsonProperty("referenceList") List<GenerationSourceInputVo> referenceList,
             @JsonProperty("directMaterial") String directMaterial,
             @JsonProperty("writingStyle") GenerationSourceInputVo writingStyle,
             @JsonProperty("directWritingStyle") String directWritingStyle,
@@ -40,7 +43,9 @@ public final class GenerationTargetInputVo {
             @JsonProperty("pageGuidelines") String pageGuidelines,
             @JsonProperty("paragraphGuidelines") String paragraphGuidelines) {
         this.current = current;
-        this.materialList = List.copyOf(materialList);
+        this.materialList = materialList.stream().filter(GenerationSourceInputVo::isFactSource).toList();
+        this.referenceList = referenceList == null
+                ? materialList.stream().filter(source -> !source.isFactSource()).toList() : List.copyOf(referenceList);
         this.directMaterial = directMaterial;
         this.writingStyle = writingStyle;
         this.directWritingStyle = directWritingStyle;
@@ -65,7 +70,7 @@ public final class GenerationTargetInputVo {
                                              String directMaterial, GenerationSourceInputVo writingStyle,
                                              String directWritingStyle, String example, String pageGuidelines,
                                              String paragraphGuidelines) {
-        return new GenerationTargetInputVo(current, materialList, directMaterial, writingStyle, directWritingStyle,
+        return new GenerationTargetInputVo(current, materialList, null, directMaterial, writingStyle, directWritingStyle,
                 example, pageGuidelines, paragraphGuidelines);
     }
 }

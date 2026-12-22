@@ -20,7 +20,10 @@ import static org.mockito.Mockito.when;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ExecutorService;
@@ -87,6 +90,54 @@ public class GenerationJobExecutionIntegrationTest {
     private final UUID connectionId = UUID.randomUUID();
 
     private Long guidId;
+    private final List<Long> sourceIdList = new ArrayList<>();
+    private final Map<String, Long> sourceByContribution = new LinkedHashMap<>();
+
+    /**
+     * 모의 제공자가 해당 경험의 기여 문구를 인용한 응답을 만든다.
+     * @param text 응답에 사용할 기여
+     * @return 근거 키가 포함된 문구
+     */
+    private String cited(String text) {
+        return "[" + this.sourceByContribution.get(text) + ":experience.contribution]" + text;
+    }
+
+    /**
+     * 응답 JSON의 기여 문구에 테스트 소스의 키를 붙인다.
+     * @param response 제공자 응답
+     * @return 근거를 포함한 응답
+     */
+    private String citeResponse(String response) {
+        String result = response;
+        for (String text : this.sourceByContribution.keySet()) {
+            result = result.replace("\"" + text + "\"", "\"" + this.cited(text) + "\"");
+        }
+        return result;
+    }
+
+    /**
+     * 각 모의 응답과 일치하는 본인 경험을 등록한다.
+     * @param contributions 실제 기여 내용
+     * @return 가이드 소재 배열에 넣을 ID 목록
+     */
+    private String insertFacts(String... contributions) {
+        List<Long> selectedIdList = new ArrayList<>();
+        for (String contribution : contributions) {
+            if (this.sourceByContribution.containsKey(contribution)) {
+                selectedIdList.add(this.sourceByContribution.get(contribution));
+                continue;
+            }
+            Long id = this.jdbcTemplate.queryForObject("""
+                    INSERT INTO sources (source_type, name, details)
+                    VALUES ('EXPERIENCE', '경험', jsonb_build_object('title', '활동', 'contribution', ?::text))
+                    RETURNING source_id
+                    """, Long.class, contribution);
+            this.sourceByContribution.put(contribution, id);
+            this.sourceIdList.add(id);
+            selectedIdList.add(id);
+        }
+        return selectedIdList.toString();
+    }
 
     @MockitoSpyBean private GenerationJobStorageService generationJobStorageService;
     @Autowired private GenerationJobRepository generationJobRepository;
@@ -109,7 +160,8 @@ public class GenerationJobExecutionIntegrationTest {
                     assertThat(this.jdbcTemplate.queryForObject("""
                             SELECT status FROM generation_jobs WHERE requester_id = ?
                             """, String.class, this.requesterId)).isEqualTo("RUNNING");
-                    return AiGeneratedParagraphVo.of(invocation.getArgument(2), "생성 초안");
+                    return AiGeneratedParagraphVo.of(invocation.getArgument(2),
+                            this.sourceIdList.isEmpty() ? "생성 초안" : this.cited("생성 초안"));
                 });
     }
 
@@ -120,6 +172,7 @@ public class GenerationJobExecutionIntegrationTest {
             this.jdbcTemplate.update("DELETE FROM guids WHERE guid_id = ?", this.guidId);
         }
         this.jdbcTemplate.update("DELETE FROM generation_jobs WHERE requester_id = ?", this.requesterId);
+        for (Long id : this.sourceIdList) this.jdbcTemplate.update("DELETE FROM sources WHERE source_id = ?", id);
     }
 
     /** 커밋하기 전에는 실행하지 않으며 커밋 후 저장한 입력의 결과를 내부 이벤트로 전달한다. */
@@ -225,7 +278,7 @@ public class GenerationJobExecutionIntegrationTest {
         when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of(image)), eq(true)))
                 .thenReturn(PortfolioComponentsTest.PLAN, PortfolioComponentsTest.PLAN.replace("간결한 네이비", "새 공통 스타일"));
         when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
-                .thenReturn(PortfolioComponentsTest.BODY);
+                .thenReturn(this.citeResponse(PortfolioComponentsTest.BODY));
         this.runGeneration(this.generationInputService.createForAll(this.guidId));
         JsonNode before = JsonMapper.shared().readTree(this.portfolioDesign()).get("pages");
         JsonNode firstBlock = before.get(0).at("/design/blocks/1");
@@ -244,7 +297,7 @@ public class GenerationJobExecutionIntegrationTest {
             case BLOCKS, ALL -> PortfolioComponentsTest.BODY.replace("새 본문", "재작성한 문구");
         };
         when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
-                .thenReturn(response);
+                .thenReturn(this.citeResponse(response));
         List<GenerationTargetVo> targetList = switch (mode) {
             case ALL -> List.of();
             case BODY -> List.of(GenerationTargetVo.ofBlock(1, 1, List.of("body")));
@@ -316,8 +369,8 @@ public class GenerationJobExecutionIntegrationTest {
         when(this.aiParagraphGenerationProvider.generatePortfolio(eq(this.requesterId), eq(this.connectionId),
                 anyString(), eq(List.of()), eq(true))).thenReturn(PortfolioComponentsTest.PLAN);
         when(this.aiParagraphGenerationProvider.generatePortfolio(eq(this.requesterId), eq(this.connectionId),
-                anyString(), eq(List.of()), eq(false))).thenReturn(PortfolioComponentsTest.BODY,
-                        PortfolioComponentsTest.BODY.replace("새 본문", "처리량 증가"));
+                anyString(), eq(List.of()), eq(false))).thenReturn(this.citeResponse(PortfolioComponentsTest.BODY),
+                        this.citeResponse(PortfolioComponentsTest.BODY.replace("새 본문", "처리량 증가")));
         UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId, input);
         Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
             GenerationJobEntity job = this.generationJobRepository.findById(jobId).orElseThrow();
@@ -353,7 +406,7 @@ public class GenerationJobExecutionIntegrationTest {
         when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of(image)), eq(true)))
                 .thenReturn(PortfolioComponentsTest.PLAN);
         when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
-                .thenReturn(PortfolioComponentsTest.BODY);
+                .thenReturn(this.citeResponse(PortfolioComponentsTest.BODY));
         UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId, input);
         Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
                 assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getApplicationStatus())
@@ -363,6 +416,39 @@ public class GenerationJobExecutionIntegrationTest {
         verify(this.aiParagraphGenerationProvider).generatePortfolio(any(), any(), prompt.capture(), eq(List.of()), eq(false));
         assertThat(prompt.getValue()).contains("수동 내용").doesNotContain(image, "private.jpg", "간결한 네이비");
         assertThat(this.guidService.getBodyList(this.guidId)).hasSize(1);
+    }
+
+    /** 이미지의 자격증 세 개와 타인 취득일이 응답에 섞여도 본인 자격증만 한 번 저장한다. */
+    @Test
+    public void appliesOnlyVerifiedCertificateFromMixedReferenceComponents() {
+        this.insertPortfolio("");
+        String image = "data:image/jpeg;base64,ZmFrZQ==";
+        this.insertReference(image);
+        Long certificateId = this.jdbcTemplate.queryForObject("""
+                INSERT INTO sources(source_type, name, details)
+                VALUES ('CERTIFICATION', '내 자격증', '{"name":"SQLD","issuedOn":"2024-06-21"}')
+                RETURNING source_id
+                """, Long.class);
+        this.sourceIdList.add(certificateId);
+        this.jdbcTemplate.update("""
+                UPDATE guids SET content = jsonb_set(content, '{pages,0,blocks,0,materials,sourceIds}',
+                    jsonb_build_array(?::bigint)) WHERE guid_id = ?
+                """, certificateId, this.guidId);
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of(image)), eq(true)))
+                .thenReturn(PortfolioComponentsTest.PLAN.replace("간결한 네이비", "정보처리기사 ADsP SQLD 2024.09.20"));
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
+                .thenReturn("""
+                        {"areas":[{"areaId":"body","components":[
+                          {"type":"TEXT","role":"body","text":"정보처리기사"},
+                          {"type":"TEXT","role":"body","text":"ADsP"},
+                          {"type":"TEXT","role":"body","text":"SQLD 2024.09.20"},
+                          {"type":"TEXT","role":"body","text":"%d:certificate"},
+                          {"type":"TEXT","role":"body","text":"외부회사 React 80%%"}]}]}
+                        """.formatted(certificateId));
+        this.runGeneration(this.generationInputService.createForSelected(this.guidId,
+                List.of(GenerationTargetVo.ofBlock(1, 1))));
+        assertThat(this.guidService.getBodyList(this.guidId)).extracting(GuidBodyVo::getText)
+                .containsExactly("고정 문구\nSQLD 2024.06.21");
     }
 
     /** 공통 설계 직후 참조 파일이 바뀌면 기존 문서에 결과를 덮어쓰지 않는다. */
@@ -376,7 +462,7 @@ public class GenerationJobExecutionIntegrationTest {
                     return PortfolioComponentsTest.PLAN;
                 });
         when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
-                .thenReturn(PortfolioComponentsTest.BODY);
+                .thenReturn(this.citeResponse(PortfolioComponentsTest.BODY));
         UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId,
                 this.generationInputService.createForAll(this.guidId));
         Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
@@ -405,7 +491,7 @@ public class GenerationJobExecutionIntegrationTest {
         when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(true)))
                 .thenReturn(PortfolioComponentsTest.PLAN);
         when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
-                .thenReturn(PortfolioComponentsTest.BODY, PortfolioComponentsTest.BODY.replace("body", "other"));
+                .thenReturn(this.citeResponse(PortfolioComponentsTest.BODY), this.citeResponse(PortfolioComponentsTest.BODY.replace("body", "other")));
         UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId,
                 this.generationInputService.createForAll(this.guidId));
         Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
@@ -449,10 +535,11 @@ public class GenerationJobExecutionIntegrationTest {
                 {"orientation":"PORTRAIT","blocks":[
                 {"id":1,"type":"TEXT","title":"성과","placement":{"row":1,"column":1,"columnSpan":12,"rowSpan":1}}],
                 "design":{"blocks":{"1":{"x":0,"y":0,"width":110,"height":60,"zIndex":1,"mode":"AI"}}}}]},
-                "pages":[{"pageNumber":1,"blocks":[{"blockId":1},{"blockId":2}]},{"pageNumber":2,"blocks":[
-                {"blockId":1,"materials":{"directInput":"프로젝트 B 처리량"},"writingStyle":{"directInput":"간단한 문장"},
+                "pages":[{"pageNumber":1,"blocks":[{"blockId":1,"materials":{"sourceIds":%s}},{"blockId":2}]},{"pageNumber":2,"blocks":[
+                {"blockId":1,"materials":{"sourceIds":%s,"directInput":"프로젝트 B 처리량"},"writingStyle":{"directInput":"간단한 문장"},
                 "example":"성과를 마지막에"}]}]}
-                """.formatted(brief));
+                """.formatted(brief, this.insertFacts("새 본문", "재작성한 문구"),
+                        this.insertFacts("새 본문", "재작성한 문구", "처리량 증가")));
     }
 
     /** @return 저장된 포트폴리오의 템플릿 복사본 */
@@ -472,10 +559,10 @@ public class GenerationJobExecutionIntegrationTest {
                          "placement":{"row":1,"column":1,"columnSpan":12,"rowSpan":1}},
                         {"id":2,"type":"TEXT","title":"둘째",
                          "placement":{"row":2,"column":1,"columnSpan":12,"rowSpan":1}}]}]},
-                    "pages":[{"pageNumber":1,"blocks":[{"blockId":8},{"blockId":2}]}],
+                    "pages":[{"pageNumber":1,"blocks":[{"blockId":8,"materials":{"sourceIds":%s}},{"blockId":2}]}],
                     "bodies":[{"pageNumber":1,"targetId":2,"text":"유지"}]}')
                 RETURNING guid_id
-                """, Long.class);
+                """.formatted(this.insertFacts("생성 초안")), Long.class);
         GenerationInputVo input = this.generationInputService.createForSelected(this.guidId,
                 List.of(GenerationTargetVo.ofBlock(1, 8)));
         UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId, input);
@@ -510,18 +597,100 @@ public class GenerationJobExecutionIntegrationTest {
         assertThat(this.guidService.getBodyList(this.guidId)).usingRecursiveComparison().isEqualTo(originalBodyList);
     }
 
+    /** 모든 문장이 근거 부족으로 빠지면 기존 본문과 수정 시각을 유지하고 미반영을 기록한다. */
+    @Test
+    public void preservesExistingBodyWhenAllClaimsAreOmitted() {
+        this.insertCoverLetter();
+        Instant before = this.guidService.get(this.guidId).getUpdatedAt();
+        List<GuidBodyVo> original = this.guidService.getBodyList(this.guidId);
+        when(this.aiParagraphGenerationProvider.generateCoverLetterAnswer(any(), any(), anyString())).thenReturn("""
+                {"paragraphs":[{"paragraphId":9,"content":"[%d:experience]외부회사에서 매출을 80%% 늘렸습니다."}]}
+                """.formatted(this.sourceIdList.getFirst()));
+        GenerationInputVo input = this.generationInputService.createForRegeneration(this.guidId, RegenerationMode.BODY,
+                "", List.of(GenerationTargetVo.ofParagraph(1, 9)));
+        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId, input);
+        Awaitility.await().atMost(Duration.ofSeconds(8)).untilAsserted(() ->
+                assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getApplicationStatus())
+                        .isEqualTo(GenerationJobApplicationStatus.OMITTED));
+        assertThat(this.guidService.get(this.guidId).getUpdatedAt()).isEqualTo(before);
+        assertThat(this.guidService.getBodyList(this.guidId)).usingRecursiveComparison().isEqualTo(original);
+    }
+
+    /** 포트폴리오 한 영역에서 정상 의역과 위조된 별도 문장을 구분한다. */
+    @Test
+    public void keepsVerifiedPortfolioSentenceWhenAnotherClaimIsFalse() {
+        this.insertPortfolio("간단한 구성");
+        String ids = this.insertFacts("중복 조회 제거");
+        this.jdbcTemplate.update("""
+                UPDATE guids SET content = jsonb_set(content, '{pages,0,blocks,0,materials,sourceIds}', ?::jsonb)
+                WHERE guid_id = ?
+                """, ids, this.guidId);
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(true)))
+                .thenReturn(PortfolioComponentsTest.PLAN);
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
+                .thenReturn("""
+                        {"areas":[{"areaId":"body","components":[
+                         {"type":"TEXT","role":"body","text":"[%1$d:experience]저는 중복 조회를 없앴습니다."},
+                         {"type":"METRIC_CARD","title":"성과","direction":"ROW",
+                          "items":[{"label":"항목","value":"[%1$d:experience]매출 80%% 증가"}]}]}]}
+                        """.formatted(this.sourceIdList.getLast()));
+        this.runGeneration(this.generationInputService.createForSelected(this.guidId,
+                List.of(GenerationTargetVo.ofBlock(1, 1))));
+        assertThat(this.guidService.getBodyList(this.guidId)).extracting(GuidBodyVo::getText)
+                .containsExactly("고정 문구\n저는 중복 조회를 없앴습니다.");
+    }
+
+    /** 한 경험을 자연스럽게 의역한 두 문단은 보존하고 같은 키로 위조한 문장만 생략한다. */
+    @Test
+    public void persistsCitedParaphrasesAndRejectsFalseClaims() {
+        this.insertCoverLetter();
+        String fact = "주문 처리 중복 조회 제거 후 응답 시간 30% 단축";
+        String ids = this.insertFacts(fact);
+        Long sourceId = this.sourceByContribution.get(fact);
+        this.jdbcTemplate.update("""
+                UPDATE guids SET content = jsonb_set(content, '{pages,0,materials,sourceIds}', ?::jsonb)
+                WHERE guid_id = ?
+                """, ids, this.guidId);
+        String first = "저는 주문 처리 과정에서 중복 조회를 없앴습니다.";
+        String second = "그 결과 응답 시간을 30% 줄였습니다.";
+        when(this.aiParagraphGenerationProvider.generateCoverLetterAnswer(any(), any(), anyString())).thenReturn("""
+                {"paragraphs":[
+                  {"paragraphId":2,"content":"[%1$d:experience.contribution]%2$s|[%1$d:experience]응답 시간을 80%% 줄였습니다."},
+                  {"paragraphId":9,"content":"[%1$d:experience.contribution]%3$s|[%1$d:experience]외부회사에서 React를 사용했습니다."}]}
+                """.formatted(sourceId, second, first));
+        GenerationInputVo input = this.generationInputService.createForSelected(this.guidId,
+                List.of(GenerationTargetVo.ofParagraph(1, 9), GenerationTargetVo.ofParagraph(1, 2)));
+        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId, input);
+        Awaitility.await().atMost(Duration.ofSeconds(8)).untilAsserted(() ->
+                assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getApplicationStatus())
+                        .isEqualTo(GenerationJobApplicationStatus.APPLIED));
+        GenerationJobEntity saved = this.generationJobRepository.findById(jobId).orElseThrow();
+        assertThat(saved.getDraftContentList()).containsExactly(first, second);
+        assertThat(saved.getEvidenceList()).hasSize(2).allSatisfy(evidence -> {
+            assertThat(evidence.getSourceFacts()).containsExactlyEntriesOf(Map.of(sourceId, fact));
+            assertThat(evidence.isOmitted()).isTrue();
+        });
+        assertThat(this.guidService.getBodyList(this.guidId)).extracting(GuidBodyVo::getText)
+                .contains(first, second, "기존 결과");
+        ArgumentCaptor<String> request = ArgumentCaptor.forClass(String.class);
+        verify(this.aiParagraphGenerationProvider).generateCoverLetterAnswer(any(), any(), request.capture());
+        JsonNode evidence = JsonMapper.shared().readTree(request.getValue()).path("evidenceByParagraph");
+        assertThat(evidence.propertyNames()).containsExactlyInAnyOrder("9", "2");
+        assertThat(evidence.path("2").asString()).contains(fact);
+    }
+
     /** 문항별로 한 번 요청하고 역순으로 반환된 문단을 각 페이지의 ID에 맞춰 저장한다. */
     @Test
     public void generatesTwoAnswersForSixParagraphs() {
         this.insertCoverLetter();
         when(this.aiParagraphGenerationProvider.generateCoverLetterAnswer(eq(this.requesterId),
-                eq(this.connectionId), anyString())).thenReturn("""
+                eq(this.connectionId), anyString())).thenReturn(this.citeResponse("""
                 {"paragraphs":[{"paragraphId":3,"content":"성과"},{"paragraphId":2,"content":"행동"},
                                {"paragraphId":9,"content":"상황"}]}
-                """, """
+                """), this.citeResponse("""
                 {"paragraphs":[{"paragraphId":7,"content":"계획"},{"paragraphId":4,"content":"동기"},
                                {"paragraphId":6,"content":"경험"}]}
-                """);
+                """));
 
         List<JsonNode> requestList = this.generateAnswers(this.generationInputService.createForAll(this.guidId));
         JsonNode first = requestList.getFirst();
@@ -564,9 +733,9 @@ public class GenerationJobExecutionIntegrationTest {
         List<GenerationTargetVo> selected = List.of(GenerationTargetVo.ofParagraph(1, 9));
         assertThatThrownBy(() -> this.generationInputService.createForRegeneration(this.guidId, RegenerationMode.DESIGN,
                 "정렬 변경", selected)).isInstanceOf(ApiException.class);
-        when(this.aiParagraphGenerationProvider.generateCoverLetterAnswer(any(), any(), anyString())).thenReturn("""
+        when(this.aiParagraphGenerationProvider.generateCoverLetterAnswer(any(), any(), anyString())).thenReturn(this.citeResponse("""
                 {"paragraphs":[{"paragraphId":9,"content":"성과 먼저"}]}
-                """);
+                """));
         this.runGeneration(this.generationInputService.createForRegeneration(this.guidId, RegenerationMode.BODY,
                 "성과 강조", selected));
         verify(this.aiParagraphGenerationProvider).generateCoverLetterAnswer(any(), any(), contains("성과 강조"));
@@ -577,11 +746,11 @@ public class GenerationJobExecutionIntegrationTest {
     public void regeneratesSelectedParagraphsWithTheirOwnQuestionContext() {
         this.insertCoverLetter();
         when(this.aiParagraphGenerationProvider.generateCoverLetterAnswer(eq(this.requesterId),
-                eq(this.connectionId), anyString())).thenReturn("""
+                eq(this.connectionId), anyString())).thenReturn(this.citeResponse("""
                 {"paragraphs":[{"paragraphId":3,"content":"성과"},{"paragraphId":9,"content":"상황"}]}
-                """, """
+                """), this.citeResponse("""
                 {"paragraphs":[{"paragraphId":4,"content":"동기"}]}
-                """);
+                """));
 
         List<JsonNode> requestList = this.generateAnswers(this.generationInputService.createForSelected(this.guidId,
                 List.of(GenerationTargetVo.ofParagraph(2, 4), GenerationTargetVo.ofParagraph(1, 3),
@@ -628,9 +797,9 @@ public class GenerationJobExecutionIntegrationTest {
         Instant updatedAt = this.guidService.get(this.guidId).getUpdatedAt();
         List<GuidBodyVo> originalBodyList = this.guidService.getBodyList(this.guidId);
         when(this.aiParagraphGenerationProvider.generateCoverLetterAnswer(eq(this.requesterId),
-                eq(this.connectionId), anyString())).thenReturn("""
+                eq(this.connectionId), anyString())).thenReturn(this.citeResponse("""
                 {"paragraphs":[{"paragraphId":9,"content":"상황"}]}
-                """, "{\"paragraphs\":" + paragraphs.replace("초과", "가".repeat(2001)) + "}");
+                """), "{\"paragraphs\":" + paragraphs.replace("초과", "가".repeat(2001)) + "}");
         GenerationInputVo input = this.generationInputService.createForSelected(this.guidId,
                 List.of(GenerationTargetVo.ofParagraph(1, 9), GenerationTargetVo.ofParagraph(2, 4)));
         UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId, input);
@@ -666,11 +835,11 @@ public class GenerationJobExecutionIntegrationTest {
                     "templateStructure":{"pages":[{"headingId":1,"paragraphIds":[9,2,3]},
                                                   {"headingId":5,"paragraphIds":[4,6,7]}]},
                     "pages":[{"pageNumber":1,"question":"문제 해결","guidelines":"하나의 경험",
-                              "materials":{"directInput":"배송 오류, 재고 조사"},
+                              "materials":{"sourceIds":%s,"directInput":"배송 오류, 재고 조사"},
                               "paragraphs":[{"paragraphId":9,"guidelines":"문제"},
                                             {"paragraphId":2,"guidelines":"해결"},
                                             {"paragraphId":3,"guidelines":"결과"}]},
-                             {"pageNumber":2,"question":"지원 동기",
+                             {"pageNumber":2,"question":"지원 동기","materials":{"sourceIds":%s},
                               "paragraphs":[{"paragraphId":4,"guidelines":"동기"},
                                             {"paragraphId":6,"guidelines":"경험"},
                                             {"paragraphId":7,"guidelines":"계획"}]}],
@@ -679,7 +848,8 @@ public class GenerationJobExecutionIntegrationTest {
                               {"pageNumber":1,"targetId":3,"text":"기존 결과"},
                               {"pageNumber":2,"targetId":6,"text":"기존 경험"}]}')
                 RETURNING guid_id
-                """, Long.class);
+                """.formatted(this.insertFacts("상황", "행동", "성과", "성과 먼저"),
+                        this.insertFacts("동기", "경험", "계획")), Long.class);
     }
 
     /** 선택한 문단만 반영하고 중복 이벤트가 최종 상태와 다른 문단을 바꾸지 않는다. */
@@ -785,19 +955,19 @@ public class GenerationJobExecutionIntegrationTest {
                 INSERT INTO guids (guid_type, title, status, content)
                 VALUES ('COVER_LETTER', '가이드', 'DRAFT', '{
                     "templateStructure":{"pages":[{"headingId":1,"paragraphIds":[9,2,3]}]},
-                    "pages":[{"pageNumber":1,"question":"질문","paragraphs":[
+                    "pages":[{"pageNumber":1,"question":"질문","materials":{"sourceIds":%s},"paragraphs":[
                         {"paragraphId":9,"guidelines":""},{"paragraphId":2,"guidelines":""},{"paragraphId":3,"guidelines":""}]}],
                     "bodies":[{"pageNumber":1,"targetId":3,"text":"유지"}]}')
                 RETURNING guid_id
-                """, Long.class);
+                """.formatted(this.insertFacts("첫째", "둘째")), Long.class);
         GenerationInputVo input = this.generationInputService.createForSelected(this.guidId,
                 List.of(GenerationTargetVo.ofParagraph(1, 9), GenerationTargetVo.ofParagraph(1, 2)));
         GenerationJobEntity job = new GenerationJobEntity(this.requesterId, this.connectionId, input);
         job.markRunning();
         UUID jobId = this.generationJobRepository.saveAndFlush(job).getJobId();
         return new DraftGenerated(jobId, List.of(
-                AiGeneratedParagraphVo.of(UUID.nameUUIDFromBytes((jobId + ":0").getBytes(StandardCharsets.UTF_8)), "첫째"),
-                AiGeneratedParagraphVo.of(UUID.nameUUIDFromBytes((jobId + ":1").getBytes(StandardCharsets.UTF_8)), "둘째")));
+                AiGeneratedParagraphVo.of(UUID.nameUUIDFromBytes((jobId + ":0").getBytes(StandardCharsets.UTF_8)), this.cited("첫째")),
+                AiGeneratedParagraphVo.of(UUID.nameUUIDFromBytes((jobId + ":1").getBytes(StandardCharsets.UTF_8)), this.cited("둘째"))));
     }
 
     /**

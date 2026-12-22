@@ -81,6 +81,10 @@ public class GenerationJobEntity extends BaseEntity {
     @Column(name = "application_status")
     private GenerationJobApplicationStatus applicationStatus;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "draft_evidence")
+    private List<GenerationEvidenceVo> evidenceList;
+
     @Getter(AccessLevel.NONE)
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "draft_contents")
@@ -166,6 +170,20 @@ public class GenerationJobEntity extends BaseEntity {
     public void markRunning() {
         this.requireStatus(GenerationJobStatus.QUEUED);
         this.status = GenerationJobStatus.RUNNING;
+    }
+
+    /**
+     * 성공 결과와 같은 트랜잭션에서 대상별 출처를 보관한다.
+     * @param evidenceList 대상 순서의 근거
+     * @throws IllegalArgumentException 근거 수가 대상 수와 다른 경우
+     * @throws IllegalStateException 실행 중인 작업이 아닌 경우
+     */
+    public void recordEvidence(List<GenerationEvidenceVo> evidenceList) {
+        this.requireStatus(GenerationJobStatus.RUNNING);
+        if (evidenceList.size() != this.getInput().getTargetList().size()) {
+            throw new IllegalArgumentException("Evidence count must match the generation targets.");
+        }
+        this.evidenceList = List.copyOf(evidenceList);
     }
 
     /**

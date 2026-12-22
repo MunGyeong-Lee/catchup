@@ -8,6 +8,7 @@ import java.util.Map;
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.domain.export.BlockCapacityVo;
+import com.moon.catchup.domain.generation.GenerationEvidenceVo;
 import com.moon.catchup.domain.generation.GenerationInputVo;
 import com.moon.catchup.domain.generation.GenerationJobEntity;
 import com.moon.catchup.domain.generation.GenerationTargetInputVo;
@@ -26,13 +27,19 @@ import com.moon.catchup.service.guid.GuidService;
 import com.moon.catchup.service.guid.PortfolioReferenceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /** 접수 시점의 자유 배치 가이드를 문서당 한 번 설계하고 AI 블록을 순서대로 생성한다. */
 @Service
 @RequiredArgsConstructor
 public class PortfolioGenerator {
-    private static final JsonMapper JSON = JsonMapper.shared();
+    private static final JsonMapper JSON = JsonMapper.builder()
+            .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
     private final GuidService guidService;
     private final PortfolioReferenceService portfolioReferenceService;
     private final AiParagraphGenerationProvider aiParagraphGenerationProvider;
@@ -70,6 +77,7 @@ public class PortfolioGenerator {
             designs.put(index + 1, page);
         }
         List<GuidBodyVo> bodyList = new ArrayList<>();
+        List<GenerationEvidenceVo> evidenceList = new ArrayList<>();
         Map<String, String> previous = new LinkedHashMap<>();
         for (GenerationTargetInputVo target : input.getTargetList()) {
             GenerationTargetVo position = target.getCurrent().getPosition();
@@ -88,8 +96,27 @@ public class PortfolioGenerator {
                         + "\n현재 구성: " + PortfolioRegeneration.describe(block, selected, mode);
                 if (reusePlan) prompt += "\n기존 디자인 분석: " + first.get("designAnalysis");
             }
+            GenerationEvidence evidence = new GenerationEvidence(target);
+            if (mode != RegenerationMode.DESIGN) {
+                prompt += "\n" + evidence.instructions() + "\nTEXT의 text와 카드 value는 문장별 근거를 붙여 작성하고 카드 제목은 성과, label은 항목으로 쓴다.";
+            }
             String response = this.aiParagraphGenerationProvider.generatePortfolio(job.getRequesterId(),
                     job.getConnectionId(), prompt, List.of(), false);
+            if (mode != RegenerationMode.DESIGN) {
+                ObjectNode answer = (ObjectNode) JSON.readTree(response);
+                if (restricted) {
+                    resolveChanges(answer.path("components"), evidence, block);
+                } else {
+                    selected = resolveAreas(answer, selected, evidence);
+                }
+                if (evidence.isFullyOmitted()) {
+                    evidenceList.add(GenerationEvidenceVo.of(Map.of(), true));
+                    bodyList.add(GuidBodyVo.of(position.getPageNumber(), position.getBlockId(), ""));
+                    continue;
+                }
+                response = JSON.writeValueAsString(answer);
+            }
+            evidenceList.add(evidence.result());
             Map<String, Object> updated = restricted
                     ? PortfolioRegeneration.apply(response, block, selected, mode, common)
                     : PortfolioComponents.replace(response, block, selected, common);
@@ -101,7 +128,102 @@ public class PortfolioGenerator {
             previous.put(key, body);
             bodyList.add(GuidBodyVo.of(position.getPageNumber(), position.getBlockId(), body));
         }
-        this.generationJobStorageService.applyPortfolio(job.getJobId(), GuidDesignVo.of(designs), bodyList);
+        this.generationJobStorageService.applyPortfolio(job.getJobId(), GuidDesignVo.of(designs), bodyList, evidenceList);
+    }
+
+    /**
+     * 응답의 영역 ID를 먼저 대조하고 근거가 전혀 없는 영역은 기존 내용을 유지한다.
+     * @param answer 블록 응답
+     * @param selected 요청 영역
+     * @param evidence 블록별 사실 목록
+     * @return 반영할 영역 ID
+     */
+    private static List<String> resolveAreas(ObjectNode answer, List<String> selected, GenerationEvidence evidence) {
+        ArrayNode verified = JSON.createArrayNode();
+        List<String> remaining = new ArrayList<>(selected);
+        List<String> resolved = new ArrayList<>();
+        for (JsonNode area : answer.path("areas")) {
+            String id = area.path("areaId").asString();
+            if (!remaining.remove(id)) throw new ApiException(ErrorCode.AI_GENERATION_INVALID_RESPONSE);
+            if (resolveArea(area, evidence)) {
+                verified.add(area);
+                resolved.add(id);
+            }
+        }
+        if (!remaining.isEmpty()) throw new ApiException(ErrorCode.AI_GENERATION_INVALID_RESPONSE);
+        answer.set("areas", verified);
+        return resolved;
+    }
+
+    /**
+     * 새 영역에서는 근거가 없는 본문 요소만 빼고 남은 구분선을 정리한다.
+     * @param area 제공자가 반환한 영역
+     * @param evidence 블록별 사실 목록
+     * @return 작성할 본문 요소가 남았는지 여부
+     */
+    private static boolean resolveArea(JsonNode area, GenerationEvidence evidence) {
+        ArrayNode components = (ArrayNode) area.path("components");
+        ArrayNode verified = JSON.createArrayNode();
+        boolean removed = false;
+        for (JsonNode component : components) {
+            if ("TEXT".equals(component.path("type").asString()) && component.path("text").isString()) {
+                String text = evidence.resolve(component.get("text").asString());
+                if (text.isEmpty()) {
+                    removed = true;
+                    continue;
+                }
+                ((ObjectNode) component).put("text", text);
+            } else if ("METRIC_CARD".equals(component.path("type").asString())) {
+                ArrayNode itemList = JSON.createArrayNode();
+                for (JsonNode item : component.path("items")) {
+                    String value = evidence.resolve(item.path("value").asString());
+                    if (!value.isEmpty()) itemList.addObject().put("label", "항목").put("value", value);
+                }
+                if (itemList.isEmpty()) {
+                    removed = true;
+                    continue;
+                }
+                ((ObjectNode) component).put("title", "성과").set("items", itemList);
+            }
+            verified.add(component);
+        }
+        if (!removed) return true;
+        for (int index = verified.size() - 1; index >= 0; index--) {
+            if ("DIVIDER".equals(verified.get(index).path("type").asString())
+                    && (index == 0 || index == verified.size() - 1
+                    || "DIVIDER".equals(verified.get(index - 1).path("type").asString()))) {
+                verified.remove(index);
+            }
+        }
+        ((ObjectNode) area).set("components", verified);
+        return !verified.isEmpty();
+    }
+
+    /**
+     * 본문 재생성은 기존 ID와 카드 개수를 유지하고 생략한 값만 저장된 문구로 돌린다.
+     * @param components 본문 교체 목록
+     * @param evidence 해당 블록의 근거
+     * @param block 기존 블록
+     */
+    private static void resolveChanges(JsonNode components, GenerationEvidence evidence, Map<String, Object> block) {
+        Map<String, JsonNode> original = new LinkedHashMap<>();
+        JsonNode layout = JSON.valueToTree(block);
+        for (JsonNode item : layout.path("content")) original.put(item.path("id").asString(), item);
+        for (JsonNode component : components) {
+            JsonNode previous = original.get(component.path("id").asString());
+            if (previous == null) throw new ApiException(ErrorCode.AI_GENERATION_INVALID_RESPONSE);
+            if (component.has("text")) {
+                String text = evidence.resolve(component.path("text").asString());
+                ((ObjectNode) component).put("text", text.isEmpty() ? previous.path("text").asString() : text);
+            }
+            int index = 0;
+            for (JsonNode item : component.path("items")) {
+                JsonNode old = previous.path("items").path(index++);
+                String value = evidence.resolve(item.path("value").asString());
+                ((ObjectNode) item).put("label", old.path("label").asString())
+                        .put("value", value.isEmpty() ? old.path("value").asString() : value);
+            }
+        }
     }
 
     /**
@@ -159,7 +281,7 @@ public class PortfolioGenerator {
         return """
                 %s 문서에서 현재 블록의 지정한 영역만 한국어로 작성한다. 프로젝트별 기간·역할·기술·성과 수치,
                 용어와 문체를 통일하고 다른 프로젝트의 사실이나 수치를 섞지 않는다. 기존 소개를 반복하지 말고
-                다른 블록과의 흐름을 잇는다. 영역 소재와 현재 블록의 소재만 근거로 하며 문맥·예시는 사실 근거가 아니다.
+                다른 블록과의 흐름을 잇는다. 현재 블록에 허용한 사실만 근거로 하며 영역 지침과 문맥·예시는 표현만 참고한다.
                 고정 문구와 유지할 영역은 출력하지 않는다. 작성 영역마다 권장 분량 안에서 짧고 구체적으로 작성한다.
                 %s
                 제목: %s
@@ -173,7 +295,7 @@ public class PortfolioGenerator {
                 선택 ID: %s
                 """.formatted(input.getGuidType(), contract, input.getTitle(), input.getPortfolio().getDesignBrief(), JSON.writeValueAsString(common),
                 JSON.writeValueAsString(input.getPortfolio().getBlockList()), JSON.writeValueAsString(previous), key,
-                JSON.writeValueAsString(target), JSON.writeValueAsString(capacity), JSON.writeValueAsString(selected));
+                JSON.writeValueAsString(GenerationEvidence.writingContext(target)), JSON.writeValueAsString(capacity), JSON.writeValueAsString(selected));
     }
 
     /**

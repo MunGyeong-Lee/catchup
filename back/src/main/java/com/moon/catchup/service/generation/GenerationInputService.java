@@ -299,7 +299,7 @@ public class GenerationInputService {
     }
 
     /**
-     * 저장된 대상의 직접 입력과 선택한 소재 및 문체를 복사한다.
+     * 소유자를 확인한 뒤 대상별로 이력·경험·자격증과 표현용 참고 자료를 분리해 복사한다.
      * @param context 대상의 현재 문맥
      * @param materials 소재 설정
      * @param writingStyle 문체 설정
@@ -312,7 +312,7 @@ public class GenerationInputService {
     private GenerationTargetInputVo copyTarget(GenerationContextVo context, GuidMaterialsVo materials,
                                                GuidWritingStyleVo writingStyle, String example,
                                                String pageGuidelines, String paragraphGuidelines) {
-        List<GenerationSourceInputVo> materialList = materials == null ? List.of() : materials.getSourceIdList().stream()
+        List<GenerationSourceInputVo> selectedSourceList = materials == null ? List.of() : materials.getSourceIdList().stream()
                 .map(this::getSource).map(GenerationSourceInputVo::from).toList();
         GenerationSourceInputVo styleSource = null;
         if (writingStyle != null && writingStyle.getSourceId() != null) {
@@ -323,7 +323,7 @@ public class GenerationInputService {
             }
             styleSource = GenerationSourceInputVo.from(source);
         }
-        return GenerationTargetInputVo.of(context, materialList, materials == null ? null : materials.getDirectInput(),
+        return GenerationTargetInputVo.of(context, selectedSourceList, materials == null ? null : materials.getDirectInput(),
                 styleSource, writingStyle == null ? null : writingStyle.getDirectInput(), example,
                 pageGuidelines, paragraphGuidelines);
     }

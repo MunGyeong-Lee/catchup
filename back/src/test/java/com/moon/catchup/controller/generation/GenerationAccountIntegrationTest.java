@@ -96,16 +96,45 @@ public class GenerationAccountIntegrationTest {
         this.client.shutdownNow();
         this.jdbcTemplate.update("DELETE FROM generation_jobs WHERE requester_id IN (?, ?)", this.ownerId, this.otherId);
         this.jdbcTemplate.update("DELETE FROM guids WHERE guid_id = ?", this.guidId);
+        this.jdbcTemplate.update("DELETE FROM sources WHERE owner_id IN (?, ?)", this.ownerId, this.otherId);
         this.jdbcTemplate.update("DELETE FROM catchup_users WHERE user_id IN (?, ?)", this.ownerId, this.otherId);
+    }
+
+    /** 저장된 가이드에 타인 소스 ID가 남아 있어도 접수 단계에서 소스 존재를 숨긴다. */
+    @Test
+    public void rejectsForeignSourceBeforeQueueing() throws Exception {
+        Long sourceId = this.jdbcTemplate.queryForObject("""
+                INSERT INTO sources(owner_id, source_type, name, details)
+                VALUES (?, 'CERTIFICATION', '타인 자격증', '{"name":"ADsP","issuedOn":"2024-09-20"}')
+                RETURNING source_id
+                """, Long.class, this.otherId);
+        this.jdbcTemplate.update("""
+                UPDATE guids SET content = jsonb_set(content, '{pages,0,blocks,0,materials}',
+                    jsonb_build_object('sourceIds', jsonb_build_array(?::bigint))) WHERE guid_id = ?
+                """, sourceId, this.guidId);
+        HttpResponse<String> response = this.generate(this.owner);
+        assertThat(response.statusCode()).isEqualTo(404);
+        assertThat(response.body()).contains("SOURCE_NOT_FOUND").doesNotContain("ADsP");
+        assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM generation_jobs WHERE guid_id = ?",
+                Integer.class, this.guidId)).isZero();
     }
 
     /** 타인의 문서 존재를 숨기고 유효한 소유자의 생성·반영·조회만 허용한다. */
     @Test
     public void isolatesGenerationAndRunsWorkerAsOwner() throws Exception {
+        Long sourceId = this.jdbcTemplate.queryForObject("""
+                INSERT INTO sources(owner_id, source_type, name, details)
+                VALUES (?, 'CERTIFICATION', '나의 SQLD', '{"name":"SQLD","issuedOn":"2024-06-21"}')
+                RETURNING source_id
+                """, Long.class, this.ownerId);
+        this.jdbcTemplate.update("""
+                UPDATE guids SET content = jsonb_set(content, '{pages,0,blocks,0,materials}',
+                    jsonb_build_object('sourceIds', jsonb_build_array(?::bigint))) WHERE guid_id = ?
+                """, sourceId, this.guidId);
         AtomicReference<UUID> worker = new AtomicReference<>();
         when(this.provider.generate(any(), any(), any(), anyString())).thenAnswer(invocation -> {
             worker.set(CurrentUser.id());
-            return AiGeneratedParagraphVo.of(invocation.getArgument(2), "계정별 초안");
+            return AiGeneratedParagraphVo.of(invocation.getArgument(2), sourceId + ":certificate|999999:certificate|외부회사 React 80%");
         });
         assertThat(this.generate(this.other).statusCode()).isEqualTo(404);
         assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM generation_jobs WHERE guid_id = ?",
@@ -119,9 +148,14 @@ public class GenerationAccountIntegrationTest {
                         """, String.class, UUID.fromString(jobId), this.ownerId)).isEqualTo("APPLIED"));
         assertThat(worker.get()).isEqualTo(this.ownerId);
         when(this.credentials.loadInstallation()).thenReturn(Optional.empty());
-        assertThat(this.get(this.owner, "/" + jobId).body()).contains("계정별 초안");
+        this.jdbcTemplate.update("DELETE FROM sources WHERE source_id = ?", sourceId);
+        String result = this.get(this.owner, "/" + jobId).body();
+        assertThat(result).contains("SQLD 2024.06.21", "source_ids", "omitted").doesNotContain("외부회사", "React", "80%");
+        assertThat(this.jsonMapper.readTree(result).at("/response/result/drafts/0/source_ids/0").asLong())
+                .isEqualTo(sourceId);
+        assertThat(this.get(this.owner, "/" + jobId).body()).isEqualTo(result);
         assertThat(this.get(this.other, "/" + jobId).statusCode()).isEqualTo(404);
-        assertThat(this.get(this.owner, "").body()).contains(jobId, "계정 전용 문서").doesNotContain("계정별 초안");
+        assertThat(this.get(this.owner, "").body()).contains(jobId, "계정 전용 문서").doesNotContain("SQLD");
         assertThat(this.get(this.other, "").body()).doesNotContain(jobId, "계정 전용 문서");
         try (Stream<String> stream = this.events(this.other)) {
             assertThat(ready(stream.iterator())).contains("id:0");

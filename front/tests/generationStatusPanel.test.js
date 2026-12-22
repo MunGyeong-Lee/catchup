@@ -86,3 +86,17 @@ test('preserves conflict draft order and renders draft text as text', () => {
   assert.match(renderPanel(job),
     /1페이지 블록 7.*2페이지 블록 9.*첫 줄\n&lt;strong&gt;둘째 줄&lt;\/strong&gt;/s)
 })
+
+test('shows only used source IDs and asks for missing facts without filling the block', () => {
+  const job = structuredClone(examples.applied.body.response)
+  job.result.drafts = [
+    { target: { page_number: 1, block_id: 1 }, content: 'SQLD 2024.06.21', source_ids: [17], omitted: true },
+    { target: { page_number: 1, block_id: 2 }, content: '', source_ids: [], omitted: true },
+  ]
+  const markup = renderPanel(job)
+  assert.match(markup, /SQLD 2024.06.21.*사용한 소스 #17/)
+  assert.match(markup, /1페이지 블록 2.*근거가 부족한 항목은 생략/)
+  job.result.drafts.shift()
+  job.result.application_status = 'OMITTED'
+  assert.match(renderPanel(job), /기존 내용을 유지/)
+})

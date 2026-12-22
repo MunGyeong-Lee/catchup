@@ -8,7 +8,7 @@ import java.util.UUID;
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.common.security.CurrentUser;
-import com.moon.catchup.domain.ai.AiGeneratedParagraphVo;
+import com.moon.catchup.domain.generation.GenerationEvidenceVo;
 import com.moon.catchup.domain.generation.GenerationInputVo;
 import com.moon.catchup.domain.generation.GenerationJobApplicationStatus;
 import com.moon.catchup.domain.generation.GenerationJobChanged;
@@ -91,7 +91,8 @@ public class GenerationJobStorageService {
     /**
      * 실행 중인 작업의 전체 결과를 검증하고 선택 본문과 완료 상태를 한 번에 커밋한다.
      *
-     * <p>잘못된 응답은 작업만 실패 처리한다. 잠근 가이드의 DB 수정 시각이 접수 시각과
+     * <p>구조 오류는 작업만 실패 처리한다. 사실 키를 접수한 소스와 대조해 근거가 없는 항목은 생략한다.
+     * 비어 있는 결과는 기존 본문을 변경하지 않는다. 잠근 가이드의 DB 수정 시각이 접수 시각과
      * 다르거나 가이드가 삭제되면 초안만 보존한다. 중복 완료 시 작업의 버전 충돌로
      * 뒤늦은 트랜잭션의 본문 변경도 함께 롤백한다.
      *
@@ -112,20 +113,28 @@ public class GenerationJobStorageService {
             return;
         }
 
-        List<String> draftList = event.paragraphList().stream().map(AiGeneratedParagraphVo::getParagraph).toList();
+        List<String> draftList = new ArrayList<>();
+        List<GenerationEvidenceVo> evidenceList = new ArrayList<>();
         List<GuidBodyVo> bodyList = new ArrayList<>();
         for (int index = 0; index < targetList.size(); index++) {
             GenerationTargetVo position = targetList.get(index).getCurrent().getPosition();
             int targetId = position.getBlockId() == null ? position.getParagraphId() : position.getBlockId();
-            bodyList.add(GuidBodyVo.of(position.getPageNumber(), targetId, draftList.get(index)));
+            GenerationEvidence evidence = new GenerationEvidence(targetList.get(index));
+            String text = evidence.resolve(event.paragraphList().get(index).getParagraph());
+            if (text.codePointCount(0, text.length()) > GenerationJobExecutor.DraftGenerated.MAX_CODE_POINTS) {
+                throw new ApiException(ErrorCode.AI_GENERATION_INVALID_RESPONSE);
+            }
+            draftList.add(text);
+            evidenceList.add(evidence.result());
+            if (!text.isBlank()) bodyList.add(GuidBodyVo.of(position.getPageNumber(), targetId, text));
         }
-        boolean applied = job.getGuidId() != null && (input.getRegenerationMode() == null
+        job.recordEvidence(evidenceList);
+        boolean applied = !bodyList.isEmpty() && job.getGuidId() != null && (input.getRegenerationMode() == null
                 ? this.guidService.updateGeneratedBodies(job.getDocumentId(), input.getGuidType(),
                         job.getRequestedDocumentUpdatedAt(), bodyList)
                 : this.guidService.updateGeneratedBodies(job.getDocumentId(), input.getGuidType(),
                         job.getRequestedDocumentUpdatedAt(), bodyList, true));
-        job.markSucceeded(applied ? GenerationJobApplicationStatus.APPLIED
-                : GenerationJobApplicationStatus.EDIT_CONFLICT, draftList);
+        job.markSucceeded(applicationStatus(bodyList, applied), draftList);
         this.publishChange(job);
     }
 
@@ -134,10 +143,12 @@ public class GenerationJobStorageService {
      * @param jobId 실행 작업
      * @param design 검증을 거친 페이지 변경 사항
      * @param bodyList 입력 순서로 정렬한 블록별 본문
+     * @param evidenceList 블록별 출처와 생략 여부
      * @throws IllegalArgumentException 결과와 접수 대상이 일치하지 않는 경우
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void applyPortfolio(UUID jobId, GuidDesignVo design, List<GuidBodyVo> bodyList) {
+    public void applyPortfolio(UUID jobId, GuidDesignVo design, List<GuidBodyVo> bodyList,
+                               List<GenerationEvidenceVo> evidenceList) {
         GenerationJobEntity job = this.findOwnedJob(jobId).orElse(null);
         if (job == null || job.getStatus() != GenerationJobStatus.RUNNING) return;
         GenerationInputVo input = job.getInput();
@@ -151,15 +162,27 @@ public class GenerationJobStorageService {
                 throw new IllegalArgumentException("Unexpected portfolio target");
             }
         }
+        List<GuidBodyVo> changedBodyList = bodyList.stream().filter(body -> !body.getText().isBlank()).toList();
         List<UUID> referenceIdList = input.getPortfolio().getReferenceIdList();
-        boolean applied = job.getGuidId() != null && (input.getRegenerationMode() == null
+        job.recordEvidence(evidenceList);
+        boolean applied = !changedBodyList.isEmpty() && job.getGuidId() != null && (input.getRegenerationMode() == null
                 ? this.guidService.updateGeneratedPortfolio(job.getDocumentId(), job.getRequestedDocumentUpdatedAt(),
-                        referenceIdList, design, bodyList)
+                        referenceIdList, design, changedBodyList)
                 : this.guidService.updateGeneratedPortfolio(job.getDocumentId(), job.getRequestedDocumentUpdatedAt(),
-                        referenceIdList, design, bodyList, true));
-        job.markSucceeded(applied ? GenerationJobApplicationStatus.APPLIED
-                : GenerationJobApplicationStatus.EDIT_CONFLICT, bodyList.stream().map(GuidBodyVo::getText).toList());
+                        referenceIdList, design, changedBodyList, true));
+        job.markSucceeded(applicationStatus(changedBodyList, applied), bodyList.stream().map(GuidBodyVo::getText).toList());
         this.publishChange(job);
+    }
+
+    /**
+     * 근거 부족으로 쓰기를 시도하지 않은 경우와 편집 충돌을 구분한다.
+     * @param bodyList 검증을 통과한 본문
+     * @param applied 가이드 반영 여부
+     * @return 반영 결과
+     */
+    private static GenerationJobApplicationStatus applicationStatus(List<GuidBodyVo> bodyList, boolean applied) {
+        if (bodyList.isEmpty()) return GenerationJobApplicationStatus.OMITTED;
+        return applied ? GenerationJobApplicationStatus.APPLIED : GenerationJobApplicationStatus.EDIT_CONFLICT;
     }
 
     /**
