@@ -1,5 +1,6 @@
+import { WorkspaceContext, useListPage } from './workspaceNavigation.js'
 import { apiFetch } from './apiFetch.js'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { AiSettings } from './AiConnectionPanel.jsx'
 import GenerationJobList from './GenerationJobList.jsx'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
@@ -82,17 +83,16 @@ function DeleteConfirmation({ source, deleting, onCancel, onDelete }) {
 
 export default function SourceList({
   onRegister, onDetail, onEdit, onCreateTemplate, onOpenTemplate, onRequestTemplateDelete,
-  generationFeed, onOpenGuide, guideDetailOpen, guideList, onGuideList, onLeaveGuideList, templateEditorOpen, templateListRevision, templateListHeading, notify,
+  generationFeed, onOpenGuide, guideDetailOpen, guideList, templateEditorOpen, templateListRevision, templateListHeading, notify,
 }) {
   const timeZone = localStorage.getItem('catchup.timeZone')
   const [result, setResult] = useState(null)
-  const [category, setCategory] = useState('')
-  const [libraryTab, setLibraryTab] = useState('sources')
-  const activeTab = guideList ? 'guides' : libraryTab
+  const { location, navigate } = useContext(WorkspaceContext)
+  const { category, tab: activeTab } = location
   const showTemplates = activeTab === 'templates'
   const showAiSettings = activeTab === 'ai'
   const showJobs = activeTab === 'jobs'
-  const [pageNumber, setPageNumber] = useState(1)
+  const [pageNumber, setPageNumber] = useListPage('sources')
   const [retry, setRetry] = useState(0)
   const [confirming, setConfirming] = useState(null)
   const [pending, setPending] = useState(false)
@@ -116,7 +116,7 @@ export default function SourceList({
         notify('error', '소스를 불러오지 못했어요.')
       })
     return () => controller.abort()
-  }, [category, pageNumber, retry, notify])
+  }, [category, pageNumber, retry, notify, setPageNumber])
 
   function changePage(nextPage) {
     setResult(null)
@@ -163,8 +163,7 @@ export default function SourceList({
   }
 
   function openLibraryTab(tab) {
-    setLibraryTab(tab)
-    onLeaveGuideList()
+    if (tab !== activeTab) navigate({ tab })
   }
 
   return (
@@ -175,8 +174,8 @@ export default function SourceList({
             <button key={sourceType} type="button" aria-pressed={category === sourceType} disabled={pending}
               onClick={() => {
                 if (category === sourceType) return
-                changePage(1)
-                setCategory(sourceType)
+                setResult(null)
+                navigate({ category: sourceType, pages: { ...location.pages, sources: 1 } })
               }}>
               {label}
             </button>
@@ -189,7 +188,7 @@ export default function SourceList({
         <button type="button" aria-current={showTemplates ? 'page' : undefined} onClick={() => openLibraryTab('templates')}>
           템플릿
         </button>
-        <button type="button" aria-current={guideList ? 'page' : undefined} onClick={onGuideList}>
+        <button type="button" aria-current={guideList ? 'page' : undefined} onClick={() => openLibraryTab('guides')}>
           가이드 목록
         </button>
         <button type="button" aria-current={showJobs ? 'page' : undefined} onClick={() => openLibraryTab('jobs')}>
