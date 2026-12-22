@@ -40,6 +40,9 @@ const failureReasons = {
 
 export function describeJob(job) {
   if (job.status === 'FAILED') return { label: '실패', reason: failureReasons[job.failure_reason] ?? failureReasons.GENERATION_FAILED }
+  if (job.status === 'SUCCEEDED' && job.application_status === 'OMITTED') {
+    return { label: '미반영', reason: '근거가 부족해 기존 내용을 유지했어요.' }
+  }
   if (job.status === 'SUCCEEDED' && job.application_status !== 'APPLIED') {
     return { label: '편집 충돌', reason: '생성 중 가이드가 변경되어 초안을 반영하지 않았어요.' }
   }

@@ -122,7 +122,7 @@ public class GenerationJobStorageIntegrationTest {
                 .satisfies(context -> assertThat(context.getContent()).isEqualTo("  다른 위치의 본문\n"));
         assertThatThrownBy(() -> restored.getInput().getTargetList().clear())
                 .isInstanceOf(UnsupportedOperationException.class);
-        assertThatThrownBy(() -> restored.getInput().getTargetList().getFirst().getMaterialList().getFirst()
+        assertThatThrownBy(() -> restored.getInput().getTargetList().getFirst().getReferenceList().getFirst()
                 .getDetails().clear()).isInstanceOf(UnsupportedOperationException.class);
     }
 

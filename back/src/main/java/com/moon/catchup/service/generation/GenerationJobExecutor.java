@@ -187,15 +187,16 @@ public class GenerationJobExecutor {
             UUID targetId = targetId(job.getJobId(), paragraphList.size());
             String prompt = """
                     저장된 대상의 작성 지침과 소재에 맞춰 공백 포함 %d자 이내의 한 문단으로 작성하세요.
-                    참고 문맥은 대상 본문 작성에만 사용하고 결과 문단만 반환하세요.
+                    문장마다 근거 키를 표시한 결과 문단 한 줄만 반환하세요. 참고 문맥은 표현에만 사용하세요.
                     가이드 제목: %s
                     가이드 유형: %s
                     대상 입력: %s
                     참고 문맥: %s
                     """.formatted(DraftGenerated.MAX_CODE_POINTS, input.getTitle(), input.getGuidType(),
-                    JsonMapper.shared().writeValueAsString(target),
+                    JsonMapper.shared().writeValueAsString(GenerationEvidence.writingContext(target)),
                     JsonMapper.shared().writeValueAsString(input.getContextList()));
             if (!input.getInstructions().isBlank()) prompt += "추가 요청: " + input.getInstructions();
+            prompt += "\n" + new GenerationEvidence(target).instructions();
             paragraphList.add(this.aiParagraphGenerationProvider.generate(
                     job.getRequesterId(), job.getConnectionId(), targetId, prompt));
         }

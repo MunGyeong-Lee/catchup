@@ -158,8 +158,8 @@ test('controls regeneration scope, locks, failure and retry without calling an A
     const snapshot = await request('GET', letterPath)
     await request('PATCH', letterPath + '/bodies', { guid_type: 'COVER_LETTER', expected_updated_at: snapshot.updated_at,
       bodies: [{ page_number: 1, paragraph_id: 2, content: '두 번째 문단' }] })
-    await page.goto('/')
-    await button('가이드 목록').click()
+    await button('← 가이드 상세 닫기').click()
+    await button('나가기').click()
     await button(letterTitle).click()
     await button('문단 2').click()
     await page.getByRole('textbox', { name: '본문', exact: true }).fill('저장 전 편집한 문장')

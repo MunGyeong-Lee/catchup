@@ -68,7 +68,7 @@ public final class CoverLetterGenerator {
     }
 
     /**
-     * 문항의 공통 소재를 한 번만 포함하고 미선택 문단을 원래 위치에 끼워 넣는다.
+     * 문항 전체를 한 번에 요청하고 각 문단 ID에 해당하는 근거 목록을 별도로 연결한다.
      * @param input 전체 입력
      * @param targetList 한 문항의 대상 목록
      * @return 시스템 지침과 분리한 사용자 입력 JSON
@@ -80,11 +80,14 @@ public final class CoverLetterGenerator {
         request.put("question", first.getCurrent().getTitle());
         if (!input.getInstructions().isBlank()) request.put("instructions", input.getInstructions());
         request.put("guidelines", first.getPageGuidelines());
-        request.set("materials", JSON.valueToTree(first.getMaterialList()));
+        ObjectNode evidenceByParagraph = request.putObject("evidenceByParagraph");
+        request.set("styleHints", JSON.valueToTree(GenerationEvidence.styleHints(first)));
         request.put("directMaterial", first.getDirectMaterial());
         List<GenerationContextVo> contextList = new ArrayList<>();
         Map<Integer, String> guidelinesById = new LinkedHashMap<>();
         for (GenerationTargetInputVo target : targetList) {
+            String paragraphId = target.getCurrent().getPosition().getParagraphId().toString();
+            evidenceByParagraph.put(paragraphId, new GenerationEvidence(target).instructions());
             contextList.add(target.getCurrent());
             guidelinesById.put(target.getCurrent().getPosition().getParagraphId(), target.getParagraphGuidelines());
         }

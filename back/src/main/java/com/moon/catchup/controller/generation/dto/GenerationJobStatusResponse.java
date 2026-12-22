@@ -2,11 +2,13 @@ package com.moon.catchup.controller.generation.dto;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.IntStream;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.moon.catchup.domain.generation.GenerationEvidenceVo;
 import com.moon.catchup.domain.generation.GenerationJobApplicationStatus;
 import com.moon.catchup.domain.generation.GenerationJobFailureReason;
 import com.moon.catchup.domain.generation.GenerationJobStatus;
@@ -58,7 +60,8 @@ public final class GenerationJobStatusResponse {
         this.status = vo.getStatus();
         this.result = this.status == GenerationJobStatus.SUCCEEDED
                 ? new Result(vo.getApplicationStatus(), IntStream.range(0, this.targets.size())
-                        .mapToObj(index -> new Draft(this.targets.get(index), vo.getDraftContentList().get(index)))
+                        .mapToObj(index -> new Draft(this.targets.get(index), vo.getDraftContentList().get(index),
+                                vo.getEvidenceList() == null ? null : vo.getEvidenceList().get(index)))
                         .toList()) : null;
         this.failure = this.status == GenerationJobStatus.FAILED ? new Failure(vo.getFailureReason()) : null;
     }
@@ -110,7 +113,7 @@ public final class GenerationJobStatusResponse {
             requiredProperties = {"application_status", "drafts"})
     public static final class Result {
         @JsonProperty("application_status")
-        @Schema(description = "본문 반영 또는 편집 충돌 여부")
+        @Schema(description = "본문 반영, 편집 충돌 또는 근거 부족으로 전부 생략")
         private final GenerationJobApplicationStatus applicationStatus;
         @Schema(description = "대상 순서의 초안 목록")
         private final List<Draft> drafts;
@@ -118,13 +121,35 @@ public final class GenerationJobStatusResponse {
 
     /** 검증된 본문과 해당 위치를 전달한다. */
     @Getter
-    @AllArgsConstructor
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     @Schema(name = "GenerationStatusDraft", description = "대상별 초안", requiredProperties = {"target", "content"})
     public static final class Draft {
         @Schema(description = "생성 대상 위치")
         private final Target target;
         @Schema(description = "검증을 마친 초안 본문")
         private final String content;
+        @JsonProperty("source_ids")
+        @Schema(description = "접수 당시 해당 위치에 실제로 사용한 본인 사실 소스 ID. 이전 작업은 생략")
+        private final List<Long> sourceIds;
+        @Schema(description = "확인되지 않아 생략한 항목이 있는지 여부")
+        private final Boolean omitted;
+        @JsonProperty("source_facts")
+        @Schema(description = "소스 ID별로 문장 검증에 사용한 원문. 고정 문구 및 미선택 소스 제외")
+        private final Map<Long, String> sourceFacts;
+
+        /**
+         * 해당 위치의 초안과 출처만 공개한다.
+         * @param target 접수 위치
+         * @param content 검증된 본문
+         * @param evidence 대상별 근거. 이전 작업은 null
+         */
+        private Draft(Target target, String content, GenerationEvidenceVo evidence) {
+            this.target = target;
+            this.content = content;
+            this.sourceIds = evidence == null ? null : evidence.getSourceIds();
+            this.sourceFacts = evidence == null ? null : evidence.getSourceFacts();
+            this.omitted = evidence == null ? null : evidence.isOmitted();
+        }
     }
 
     /** 제공자 진단 정보 없이 고정된 실패 안내를 전달한다. */

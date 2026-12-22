@@ -16,3 +16,18 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.generation-drafts summary {
+  margin-block-start: .5rem;
+  color: var(--color-brand);
+  cursor: pointer;
+}
+
+.generation-drafts [role="status"] {
+  margin-block-start: .75rem;
+  color: var(--color-muted);
+}
+
+.conflict-draft > button + button {
+  margin-inline-start: .5rem;
+}

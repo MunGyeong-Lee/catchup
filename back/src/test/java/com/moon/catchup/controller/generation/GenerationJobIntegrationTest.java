@@ -64,6 +64,8 @@ public class GenerationJobIntegrationTest {
     @MockitoBean private AiConnectionCredentialRepository aiConnectionCredentialRepository;
     @MockitoBean private AiParagraphGenerationProvider aiParagraphGenerationProvider;
 
+    private Long sourceId;
+
     /** 테스트 설치와 외부 호출 대역을 준비한다. */
     @BeforeEach
     public void prepare() {
@@ -76,7 +78,7 @@ public class GenerationJobIntegrationTest {
                     if (!this.providerGate.await(15, TimeUnit.SECONDS)) {
                         throw new IllegalStateException("Provider timeout");
                     }
-                    return AiGeneratedParagraphVo.of(invocation.getArgument(2), "초안");
+                    return AiGeneratedParagraphVo.of(invocation.getArgument(2), "[" + this.sourceId + ":experience.contribution]초안");
                 });
         when(this.aiParagraphGenerationProvider.generateCoverLetterAnswer(eq(this.requesterId),
                 eq(this.connectionId), anyString())).thenAnswer(invocation -> {
@@ -85,19 +87,23 @@ public class GenerationJobIntegrationTest {
                     }
                     JsonNode request = this.jsonMapper.readTree(invocation.getArgument(2, String.class));
                     return request.path("targetParagraphIds").size() == 1 ? """
-                            {"paragraphs":[{"paragraphId":2,"content":"초안"}]}
-                            """ : """
-                            {"paragraphs":[{"paragraphId":9,"content":"초안"},{"paragraphId":2,"content":"초안"}]}
-                            """;
+                            {"paragraphs":[{"paragraphId":2,"content":"[%1$d:experience.contribution]초안"}]}
+                            """.formatted(this.sourceId) : """
+                            {"paragraphs":[{"paragraphId":9,"content":"[%1$d:experience.contribution]초안"},{"paragraphId":2,"content":"[%1$d:experience.contribution]초안"}]}
+                            """.formatted(this.sourceId);
                 });
+        this.sourceId = this.jdbcTemplate.queryForObject("""
+                INSERT INTO sources (source_type, name, details)
+                VALUES ('EXPERIENCE', '경험', '{"title":"경험","contribution":"초안"}') RETURNING source_id
+                """, Long.class);
         this.documentId = this.jdbcTemplate.queryForObject("""
                 INSERT INTO guids (guid_type, title, status, content)
                 VALUES ('COVER_LETTER', '가이드', 'DRAFT', '{
                     "templateStructure":{"pages":[{"headingId":1,"paragraphIds":[9,2]}]},
-                    "pages":[{"pageNumber":1,"question":"질문","paragraphs":[
+                    "pages":[{"pageNumber":1,"question":"질문","materials":{"sourceIds":[%d]},"paragraphs":[
                         {"paragraphId":9,"guidelines":""},{"paragraphId":2,"guidelines":""}]}]}')
                 RETURNING guid_id
-                """, Long.class);
+                """.formatted(this.sourceId), Long.class);
     }
 
     /** 테스트가 만든 작업과 가이드만 정리한다. */
@@ -106,6 +112,7 @@ public class GenerationJobIntegrationTest {
         this.providerGate.countDown();
         this.jdbcTemplate.update("DELETE FROM generation_jobs WHERE guid_id = ?", this.documentId);
         this.jdbcTemplate.update("DELETE FROM guids WHERE guid_id = ?", this.documentId);
+        this.jdbcTemplate.update("DELETE FROM sources WHERE source_id = ?", this.sourceId);
     }
 
     /** 전체와 역순 선택을 동시에 요청해 같은 대상 집합이 한 번만 접수되는지 검증한다. */
@@ -168,9 +175,9 @@ public class GenerationJobIntegrationTest {
                          "placement":{"row":1,"column":1,"columnSpan":12,"rowSpan":1}},
                         {"id":2,"type":"TEXT","title":"둘째",
                          "placement":{"row":2,"column":1,"columnSpan":12,"rowSpan":1}}]}]},
-                    "pages":[{"pageNumber":1,"blocks":[{"blockId":8},{"blockId":2}]}],
+                    "pages":[{"pageNumber":1,"blocks":[{"blockId":8,"materials":{"sourceIds":[%d]}},{"blockId":2}]}],
                     "bodies":[{"pageNumber":1,"targetId":2,"text":"유지"}]}' WHERE guid_id = ?
-                """, this.documentId);
+                """.formatted(this.sourceId), this.documentId);
         this.verifyJob(this.post("""
                 {"scope":"SELECTED","targets":[{"page_number":1,"block_id":8}]}
                 """).join(), 1);

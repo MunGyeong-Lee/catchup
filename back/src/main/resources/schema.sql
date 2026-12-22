@@ -167,7 +167,7 @@ CREATE TABLE IF NOT EXISTS generation_jobs (
     input_snapshot jsonb NOT NULL CHECK (jsonb_typeof(input_snapshot) = 'object'),
     target_key jsonb NOT NULL CHECK (jsonb_typeof(target_key) = 'array' AND target_key <> '[]'::jsonb),
     status text NOT NULL,
-    application_status text CHECK (application_status IN ('APPLIED', 'EDIT_CONFLICT')),
+    application_status text,
     draft_contents jsonb CHECK (jsonb_typeof(draft_contents) = 'array'),
     failure_reason text CHECK (failure_reason IN ('CONNECTION_UNAVAILABLE', 'USAGE_LIMIT_REACHED', 'GENERATION_FAILED')),
     revision bigint NOT NULL,
@@ -200,6 +200,16 @@ END';
 
 -- 기존 작업의 0은 실시간 이벤트를 발행하지 않은 이력이다. 이후의 전이는 1부터 번호를 할당한다.
 CREATE SEQUENCE IF NOT EXISTS generation_event_seq AS bigint START WITH 1;
+ALTER TABLE generation_jobs ADD COLUMN IF NOT EXISTS draft_evidence jsonb;
+-- 최초 전환에서만 기존 두 상태의 CHECK를 확장한다.
+DO 'BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = ''generation_jobs''::regclass
+                   AND conname = ''generation_jobs_application_result_check'') THEN
+        ALTER TABLE generation_jobs DROP CONSTRAINT IF EXISTS generation_jobs_application_status_check;
+        ALTER TABLE generation_jobs ADD CONSTRAINT generation_jobs_application_result_check
+            CHECK (application_status IN (''APPLIED'', ''EDIT_CONFLICT'', ''OMITTED''));
+    END IF;
+END';
 ALTER TABLE generation_jobs ADD COLUMN IF NOT EXISTS event_id bigint NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS generation_jobs_requester_event_idx ON generation_jobs (requester_id, event_id);
 CREATE INDEX IF NOT EXISTS generation_jobs_requester_order_idx ON generation_jobs (requester_id, created_at DESC, job_id DESC);

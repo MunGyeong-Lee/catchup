@@ -26,7 +26,9 @@ public interface GenerationJobStatusDocs {
             Sec-Fetch-Site가 있으면 same-origin 또는 none만 허용합니다. X-Catchup-Request는 필요하지 않습니다.
             성공과 오류 모두 Cache-Control: no-store를 적용합니다.
             QUEUED와 RUNNING은 공통 작업 필드만, FAILED는 failure를, SUCCEEDED는 result를 추가합니다.
-            APPLIED는 본문 반영, EDIT_CONFLICT는 기존 편집을 보존하고 초안만 저장한 경우입니다.
+            새 작업의 drafts에는 실제 출처 ID, 소스별 근거 원문과 근거 부족 생략 여부가 포함됩니다.
+            생략한 대상은 빈 본문을 반환하고 기존 편집을 유지합니다. 디자인만 변경한 경우 출처는 비어 있습니다.
+            APPLIED는 본문 반영, EDIT_CONFLICT는 편집 충돌, OMITTED는 근거 부족으로 전부 미반영한 경우입니다.
             """)
     @ApiResponse(responseCode = "200", description = "생성 실패를 포함한 작업 상태 조회 성공",
             content = @Content(mediaType = "application/json", schema = @Schema(allOf = ResponseVo.class),

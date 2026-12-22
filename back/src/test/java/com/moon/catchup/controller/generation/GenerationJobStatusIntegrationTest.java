@@ -183,8 +183,10 @@ public class GenerationJobStatusIntegrationTest {
             Awaitility.await().atMost(Duration.ofSeconds(8)).untilAsserted(() -> {
                 JsonNode status = this.send(this.request(jobId), 200).get("response");
                 assertThat(status.get("status").asString()).isEqualTo("SUCCEEDED");
-                assertThat(status.at("/result/application_status").asString()).isEqualTo("APPLIED");
-                assertThat(status.at("/result/drafts/0/content").asString()).isEqualTo("초안");
+                assertThat(status.at("/result/application_status").asString()).isEqualTo("OMITTED");
+                assertThat(status.at("/result/drafts/0/content").asString()).isEmpty();
+                assertThat(status.at("/result/drafts/0/omitted").asBoolean()).isTrue();
+                assertThat(status.at("/result/drafts/0/source_ids").size()).isZero();
                 assertThat(status.at("/result/drafts/0/target/paragraph_id").asInt()).isEqualTo(9);
             });
         } finally {
@@ -250,7 +252,7 @@ public class GenerationJobStatusIntegrationTest {
         assertThat(schemas.at("/GenerationStatusResult/properties").propertyNames())
                 .containsExactlyInAnyOrder("application_status", "drafts");
         assertThat(schemas.at("/GenerationStatusDraft/properties").propertyNames())
-                .containsExactlyInAnyOrder("target", "content");
+                .containsExactlyInAnyOrder("target", "content", "source_ids", "omitted", "source_facts");
         assertThat(schemas.at("/GenerationStatusFailure/properties").propertyNames())
                 .containsExactlyInAnyOrder("code", "message");
     }

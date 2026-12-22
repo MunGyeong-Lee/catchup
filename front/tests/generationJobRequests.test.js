@@ -160,3 +160,9 @@ test('native reconnect keeps the stream and a closed stream retries from the cur
   t.mock.timers.tick(60000)
   assert.equal(streams.length, 2)
 })
+
+test('distinguishes omitted drafts from applied drafts and edit conflicts', () => {
+  const description = describeJob({ status: 'SUCCEEDED', application_status: 'OMITTED' })
+  assert.equal(description.label, '미반영')
+  assert.match(description.reason, /근거가 부족해 기존 내용을 유지/)
+})

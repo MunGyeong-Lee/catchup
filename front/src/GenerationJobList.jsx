@@ -7,7 +7,8 @@ import { PageState } from './UiFeedback.jsx'
 import { formatSourceCreatedAt } from './sourceDates.js'
 import './GenerationJobList.css'
 
-function ConflictDraft({ jobId, onClose }) {
+function GenerationDraft({ jobId, conflict, onClose, onReview }) {
+  const title = conflict ? '반영되지 않은 초안' : '생성 근거 확인'
   const dialog = useRef(null)
   const [result, setResult] = useState(null)
   useEffect(() => {
@@ -24,12 +25,15 @@ function ConflictDraft({ jobId, onClose }) {
       element.close()
     }
   }, [jobId])
-  return <dialog className="conflict-draft" aria-label="반영되지 않은 초안" ref={dialog}
+  return <dialog className="conflict-draft" aria-label={title} ref={dialog}
     onCancel={event => { event.preventDefault(); onClose() }}>
-    <h2>반영되지 않은 초안</h2>
+    <h2>{title}</h2>
     {!result && <p role="status">초안을 불러오고 있어요.</p>}
     {result?.failed && <p role="alert">초안을 불러오지 못했어요. 다시 시도해 주세요.</p>}
     {result?.job && <GenerationStatusPanel job={result.job} />}
+    {onReview && result?.job?.result?.drafts.some(draft => draft.omitted) && (
+      <button type="button" onClick={onReview}>가이드에서 소재 확인</button>
+    )}
     <button type="button" onClick={onClose}>닫기</button>
   </dialog>
 }
@@ -38,7 +42,7 @@ export default function GenerationJobList({ feed, onOpenGuide, timeZone }) {
   const [pageNumber, setPageNumber] = useListPage('jobs')
   const [result, setResult] = useState(null)
   const [attempt, setAttempt] = useState(0)
-  const [draftId, setDraftId] = useState(null)
+  const [draft, setDraft] = useState(null)
   const [connected, setConnected] = useState(feed.isConnected)
 
   useEffect(() => {
@@ -91,7 +95,9 @@ export default function GenerationJobList({ feed, onOpenGuide, timeZone }) {
             <td><time dateTime={job.created_at}>{formatSourceCreatedAt(job.created_at, timeZone)}</time></td>
             <td><span className="generation-status" data-status={label}>{label}</span></td>
             <td>{reason}
-              {job.application_status === 'EDIT_CONFLICT' && <button type="button" onClick={() => setDraftId(job.job_id)}>초안 보기</button>}
+              {job.status === 'SUCCEEDED' && <button type="button" onClick={event => setDraft({ ...job, trigger: event.currentTarget })}>
+                {job.application_status === 'EDIT_CONFLICT' ? '초안 보기' : '생성 근거 확인'}
+              </button>}
             </td>
           </tr>
         })}</tbody>
@@ -99,6 +105,11 @@ export default function GenerationJobList({ feed, onOpenGuide, timeZone }) {
     </div>}
     {page?.totalPages > 1 && <ListPagination label="AI 생성 작업 페이지" pageNumber={pageNumber} totalPages={page.totalPages}
       onChange={next => { setResult(null); setPageNumber(next) }} />}
-    {draftId && <ConflictDraft jobId={draftId} onClose={() => setDraftId(null)} />}
+    {draft && <GenerationDraft jobId={draft.job_id} conflict={draft.application_status === 'EDIT_CONFLICT'}
+      onReview={draft.guid_id == null ? null : () => {
+        setDraft(null)
+        onOpenGuide(draft.guid_id, draft.trigger)
+      }}
+      onClose={() => setDraft(null)} />}
   </main>
 }

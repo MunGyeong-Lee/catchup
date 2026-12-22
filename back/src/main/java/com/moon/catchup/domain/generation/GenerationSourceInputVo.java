@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.moon.catchup.domain.source.SourceEntity;
 import com.moon.catchup.domain.source.SourceType;
@@ -45,7 +46,29 @@ public final class GenerationSourceInputVo {
      * @param source 검증한 소스
      */
     private GenerationSourceInputVo(SourceEntity source) {
-        this(source.getId(), source.getType(), source.getName(), source.getDetails());
+        this(source.getId(), source.getType(), source.getName(), snapshot(source));
+    }
+
+    /** @return 지원자의 사실을 기록하는 유형인지 여부 */
+    @JsonIgnore
+    public boolean isFactSource() {
+        return this.sourceType == SourceType.CAREER_HISTORY || this.sourceType == SourceType.EXPERIENCE
+                || this.sourceType == SourceType.CERTIFICATION;
+    }
+
+    /**
+     * 레퍼런스는 편집본을 우선해 표현용 분석을 복사한다.
+     * @param source 소유자를 확인한 소스
+     * @return 접수 당시 상세 값
+     */
+    private static Map<String, Object> snapshot(SourceEntity source) {
+        Map<String, Object> fields = new LinkedHashMap<>(source.getDetails());
+        if (source.getType() == SourceType.REFERENCE) {
+            Map<String, String> analysis = source.getAnalysisEdit() == null
+                    ? source.getAnalysisResult() : source.getAnalysisEdit();
+            if (analysis != null) fields.put("analysis", analysis);
+        }
+        return fields;
     }
 
     /**

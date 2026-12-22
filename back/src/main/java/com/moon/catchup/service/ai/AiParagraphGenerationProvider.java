@@ -22,7 +22,7 @@ public interface AiParagraphGenerationProvider {
     public AiGeneratedParagraphVo generate(UUID targetId, String input);
 
     /**
-     * 작업에 고정한 연결로 한 문단을 생성한다.
+     * 작업에 고정한 연결로 문장마다 근거 키를 표시한 한 문단을 생성한다.
      *
      * @param requesterId 신뢰된 내부 호출자가 결정한 연결 소유자 UUID
      * @param connectionId 작업 접수 시 고정한 연결 UUID
@@ -38,7 +38,7 @@ public interface AiParagraphGenerationProvider {
      *
      * @param requesterId 연결 소유자 UUID
      * @param connectionId 작업 접수 시 고정한 연결 UUID
-     * @param input 문항, 소재, 문단별 지침과 재생성 문맥을 담은 JSON
+     * @param input 문항, 문단별 근거 키와 원문, 지침 및 재생성 문맥을 담은 JSON
      * @return 완료 이벤트의 원본 JSON 문자열. 호출자가 요청 ID와 문단별 본문을 검증한다.
      * @throws ApiException 입력, 소유권, 플랜 권한 또는 제공자 호출에 문제가 있는 경우
      */

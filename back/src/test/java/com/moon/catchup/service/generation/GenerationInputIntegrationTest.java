@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
@@ -40,6 +41,10 @@ public class GenerationInputIntegrationTest {
         long styleId = this.insertSource("REFERENCE", """
                 {"content":"간결하게","referenceScopes":["WRITING_STYLE"]}
                 """);
+        this.jdbcTemplate.update("""
+                UPDATE sources SET analysis_result = '{"style":"기본 문체"}', analysis_edit = '{"style":"편집 문체"}'
+                WHERE source_id = ?
+                """, styleId);
         long guidId = this.insertGrid(companyId, styleId);
         this.guidService.updateBody(guidId, GuidBodyVo.of(2, 8, " 최신 편집 "));
         this.entityManager.flush();
@@ -60,12 +65,14 @@ public class GenerationInputIntegrationTest {
         GenerationTargetInputVo target = input.getTargetList().getFirst();
         assertThat(target.getCurrent().getPosition()).isEqualTo(GenerationTargetVo.ofBlock(1, 8));
         assertThat(target.getCurrent().getContent()).isEmpty();
-        assertThat(target.getMaterialList()).singleElement().satisfies(source -> {
+        assertThat(target.getMaterialList()).isEmpty();
+        assertThat(target.getReferenceList()).singleElement().satisfies(source -> {
             assertThat(source.getSourceType()).isEqualTo(SourceType.TARGET_COMPANY);
             assertThat(source.getDetails()).containsEntry("jobTitle", "백엔드");
         });
         assertThat(target.getDirectMaterial()).isEqualTo("직접 소재");
         assertThat(target.getWritingStyle().getDetails()).containsEntry("content", "간결하게");
+        assertThat(target.getWritingStyle().getDetails()).containsEntry("analysis", Map.of("style", "편집 문체"));
         assertThat(target.getDirectWritingStyle()).isEqualTo("직접 문체");
         assertThat(target.getExample()).isEqualTo("예시");
         assertThat(input.getContextList()).extracting(GenerationContextVo::getPosition)
@@ -80,10 +87,10 @@ public class GenerationInputIntegrationTest {
         this.guidService.updateBody(guidId, GuidBodyVo.of(2, 8, "후속 편집"));
         this.entityManager.flush();
         this.entityManager.clear();
-        assertThat(target.getMaterialList().getFirst().getDetails()).containsEntry("jobTitle", "백엔드");
+        assertThat(target.getReferenceList().getFirst().getDetails()).containsEntry("jobTitle", "백엔드");
         assertThat(input.getContextList().getLast().getContent()).isEqualTo(" 최신 편집 ");
         assertThatExceptionOfType(UnsupportedOperationException.class)
-                .isThrownBy(() -> target.getMaterialList().getFirst().getDetails().clear());
+                .isThrownBy(() -> target.getReferenceList().getFirst().getDetails().clear());
         assertThatExceptionOfType(UnsupportedOperationException.class).isThrownBy(input.getTargetList()::clear);
     }
 
