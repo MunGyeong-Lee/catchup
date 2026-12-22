@@ -6,10 +6,14 @@ const { randomUUID } = require('node:crypto')
 const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
 const configured = CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM && process.env.CATCHUP_REFERENCE_E2E === '1'
 
-test('saves portfolio references independently and rechecks the design brief after the last deletion', {
-  skip: configured ? false : 'Set CATCHUP_REFERENCE_E2E=1 and configure a disposable server with Chromium.',
-  timeout: 90000,
-}, async t => {
+for (const type of ['PORTFOLIO', 'RESUME', 'CAREER_DESCRIPTION']) {
+  test(type + ' saves, replaces and removes design references', {
+    skip: configured ? false : 'Set CATCHUP_REFERENCE_E2E=1 and configure a disposable server with Chromium.',
+    timeout: 90000,
+  }, t => checkReferences(t, type))
+}
+
+async function checkReferences(t, type) {
   const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
   const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
   const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1440, height: 1050 } })
@@ -51,15 +55,15 @@ test('saves portfolio references independently and rechecks the design brief aft
   const design = { margins: { top: 15, right: 15, bottom: 15, left: 15 }, blocks: {
     1: { x: 0, y: 0, width: 170, height: 100, zIndex: 1, mode: 'AI', content: [] },
   } }
-  const template = await request('POST', '/api/templates', { title, document_type: 'PORTFOLIO',
+  const template = await request('POST', '/api/templates', { title, document_type: type,
     structure: { pages: [{ orientation: 'PORTRAIT', blocks, design }] } })
   templatePath = '/api/templates/' + template.template_id
   const guide = await request('POST', '/api/documents', { title, template_id: template.template_id,
-    guid_type: 'PORTFOLIO', pages: [{ page_number: 1, blocks: [{ block_id: 1 }] }] })
+    guid_type: type, pages: [{ page_number: 1, blocks: [{ block_id: 1 }] }] })
   guidePath = '/api/documents/' + guide.guid_id
   const original = await request('GET', guidePath)
   await openGuide()
-  await missing.waitFor()
+  if (type === 'PORTFOLIO') await missing.waitFor()
   await choose('파일 추가', { name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from('invalid') })
   await panel.getByRole('alert').waitFor()
   await choose('파일 추가', { name: 'invalid.pdf', mimeType: 'application/pdf', buffer: Buffer.from('invalid') })
@@ -87,8 +91,9 @@ test('saves portfolio references independently and rechecks the design brief aft
   assert.equal((await page.request.get(url)).status(), 404)
   assert.deepEqual(await (await page.request.get(await replaced.getAttribute('href'))).body(), pdf)
   await button('시안.pdf 삭제').click()
-  await missing.waitFor()
+  await replaced.waitFor({ state: 'hidden' })
+  if (type === 'PORTFOLIO') await missing.waitFor()
   assert.deepEqual(await request('GET', guidePath + '/references'), [])
   assert.equal((await request('GET', guidePath)).updated_at, original.updated_at)
   assert.deepEqual(failures, [])
-})
+}

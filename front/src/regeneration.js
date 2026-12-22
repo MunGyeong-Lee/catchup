@@ -14,9 +14,14 @@ export function ungeneratedAreas(block) {
   return writingAreas(block).filter(area => !generatedItems(block, area.id).length)
 }
 
+export function usesDesignPlan(template, referenceCount = 0) {
+  const first = template.pages[0]?.design
+  return template.pages.some(page => page.design) && (template.documentType === 'PORTFOLIO'
+    || referenceCount > 0 || Boolean(first?.designBrief?.trim() || first?.designAnalysis?.trim()))
+}
+
 // Page-local IDs are not unique across a document. Keep both coordinates on every lock.
-export function regenerationOptions(template, bodies) {
-  const portfolio = template.documentType === 'PORTFOLIO' && template.pages.some(page => page.design)
+export function regenerationOptions(template, bodies, designMode = usesDesignPlan(template)) {
   const body = []
   const blocks = []
   template.pages.forEach((page, index) => {
@@ -31,7 +36,7 @@ export function regenerationOptions(template, bodies) {
       const key = pageNumber + ':' + block.id
       const label = `${pageNumber}페이지 · ${block.title || '블록 ' + (position + 1)}`
       const target = { page_number: pageNumber, block_id: block.id }
-      if (!portfolio) {
+      if (!designMode) {
         if (bodies[key]?.trim()) body.push({ key, label, target })
         return
       }
@@ -49,7 +54,7 @@ export function regenerationOptions(template, bodies) {
     })
   })
   const firstDesign = template.pages[0]?.design
-  const missingPlan = portfolio && !(firstDesign?.commonStyle && typeof firstDesign.designAnalysis === 'string'
+  const missingPlan = designMode && !(firstDesign?.commonStyle && typeof firstDesign.designAnalysis === 'string'
     && firstDesign.designAnalysis.trim())
   return { body, blocks, missingPlan }
 }
