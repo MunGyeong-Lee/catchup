@@ -99,4 +99,12 @@ public interface AiParagraphGenerationProvider {
      * @throws ApiException 연결, 한도, 제공자 응답 오류
      */
     public Map<String, String> analyzeReference(String input, List<String> imageList);
+
+    /**
+     * 현재 사용자의 연결로 본인 문서의 사실 후보를 한 번 요청한다.
+     * @param imageList 문서 순서대로 변환한 이미지
+     * @param schema 유형별 후보 응답 규격
+     * @return 검증 전 JSON 문자열
+     */
+    public String extractSources(List<String> imageList, Map<String, Object> schema);
 }
