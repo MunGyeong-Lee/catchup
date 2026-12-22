@@ -95,14 +95,16 @@ function SourcePreview({ source, sourceTypes, onClose }) {
   )
 }
 
-function SourcePicker({ mode, sourceTypes, selected, onSelect }) {
+function SourcePicker({ mode, sourceTypes, selected, onSelect, omitCompanies = false }) {
+  const companyMode = mode === 'company'
   const styleMode = mode === 'writing'
-  const [category, setCategory] = useState(styleMode ? 'REFERENCE' : '')
+  const [category, setCategory] = useState(companyMode ? 'TARGET_COMPANY' : styleMode ? 'REFERENCE' : '')
   const [pageNumber, setPageNumber] = useState(1)
   const [preview, setPreview] = useState(null)
   const [result, retry] = useLoad(loadSources, `${category}:${pageNumber}`)
   const page = result?.data
-  const availableSources = page?.items.filter(source => !styleMode || source.referenceScopes?.includes('WRITING_STYLE'))
+  const availableSources = page?.items.filter(source => (!omitCompanies || source.sourceType !== 'TARGET_COMPANY')
+    && (!styleMode || source.referenceScopes?.includes('WRITING_STYLE')))
   const selectedIds = selected.map(source => source.sourceId)
 
   return (
@@ -121,11 +123,11 @@ function SourcePicker({ mode, sourceTypes, selected, onSelect }) {
           })}
         </ul>
       )}
-      {!styleMode && (
+      {!styleMode && !companyMode && (
         <label className="guid-field">소스 유형
           <select value={category} onChange={event => { setCategory(event.target.value); setPageNumber(1) }}>
             <option value="">전체</option>
-            {Object.entries(sourceTypeLabels).map(([type, label]) => <option value={type} key={type}>{label}</option>)}
+            {Object.entries(sourceTypeLabels).filter(([type]) => !omitCompanies || type !== 'TARGET_COMPANY').map(([type, label]) => <option value={type} key={type}>{label}</option>)}
           </select>
         </label>
       )}
@@ -175,31 +177,116 @@ function TextArea({ label, value, onChange, inputRef }) {
   )
 }
 
-function MaterialsSettings({ settings, update, sourceTypes }) {
-  const materialList = settings.materialList ?? []
-  function toggleSource(source) {
+function JobRecommendations({ companyId, blockTitle, materialList, excludedIds, onChoose, onExclude }) {
+  const [analysis, setAnalysis] = useState(null)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  async function analyze() {
+    setPending(true)
+    setError('')
+    setAnalysis(null)
+    try {
+      const response = await apiFetch('/api/documents/job-matches/' + companyId, {
+        method: 'POST', body: new URLSearchParams({ blockTitle }),
+      })
+      const result = await response.json()
+      if (!response.ok) {
+        setError(result.error === 'AI_CONNECTION_NOT_REGISTERED' ? 'ChatGPT 연결이 없어요.'
+          : response.status === 429 ? 'ChatGPT 사용 한도에 도달했어요.'
+            : response.status === 400 ? '분석할 공고 내용을 입력해 주세요.' : '공고를 분석하지 못했어요.')
+      } else setAnalysis(result.response)
+    } catch {
+      setError('공고를 분석하지 못했어요.')
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <div className="guid-picker job-matches">
+      <button type="button" disabled={pending} onClick={analyze}>
+        {pending ? '공고 분석 중…' : error ? '공고 분석 다시 시도' : '공고 분석 및 소재 추천'}
+      </button>
+      {error && <p role="alert">{error} 직접 소재를 선택하거나 입력할 수 있어요.</p>}
+      {analysis && <>
+        <dl>
+          {Object.entries({ required: '필수', preferred: '우대', roles: '직무', skills: '기술' }).map(([key, label]) =>
+            <div key={key}><dt>{label}</dt><dd>{analysis.conditions[key].join(', ') || '공고에 명시되지 않음'}</dd></div>)}
+        </dl>
+        {!analysis.matchList.length
+          ? <p>일치하는 소재가 없어요. 위 조건과 관련된 이력·경험·자격증이 필요해요.</p>
+          : <p>일치도는 공고 핵심어 중 소스에서 확인한 비율이에요. 선택한 소재만 사용해요.</p>}
+        {analysis.matchList.map(source => {
+          const selected = materialList.some(item => item.sourceId === source.sourceId)
+          const excluded = excludedIds.includes(source.sourceId)
+          return <div className="job-match" key={source.sourceId}>
+            <strong>{source.name} · #{source.sourceId}</strong>
+            <p>일치도 {source.score}% · 공통 핵심어 {source.keywordList.join(', ')}</p>
+            {selected && <span>선택됨</span>}
+            {!selected && <button type="button" onClick={() => onChoose(source, true)}>
+              {excluded ? '제외 취소 및 선택' : '추천 선택'}
+            </button>}
+            {excluded ? <span>추천에서 제외됨</span>
+              : <button type="button" onClick={() => onExclude(source)}>추천 제외</button>}
+          </div>
+        })}
+      </>}
+    </div>
+  )
+}
+
+function MaterialsSettings({ settings, update, sourceTypes, blockTitle = '' }) {
+  const { materialList = [], company, recommendedIds = [], excludedIds = [] } = settings
+  const [expanded, setExpanded] = useState(Boolean(company))
+  function changeCompany(source) {
+    update({
+      company: company?.sourceId === source.sourceId ? null : source,
+      materialList: materialList.filter(item => !recommendedIds.includes(item.sourceId)),
+      recommendedIds: [], excludedIds: [],
+    })
+  }
+  function excludeSource({ sourceId }) {
+    update({
+      materialList: materialList.filter(item => item.sourceId !== sourceId),
+      recommendedIds: recommendedIds.filter(id => id !== sourceId),
+      excludedIds: [...new Set([...excludedIds, sourceId])],
+    })
+  }
+  function toggleSource(source, recommended = false) {
     const selected = materialList.some(item => item.sourceId === source.sourceId)
-    update({ materialList: selected
-      ? materialList.filter(item => item.sourceId !== source.sourceId)
-      : [...materialList, source] })
+    if (selected && recommendedIds.includes(source.sourceId)) return excludeSource(source)
+    update({
+      materialList: selected ? materialList.filter(item => item.sourceId !== source.sourceId) : [...materialList, source],
+      recommendedIds: recommended ? [...recommendedIds, source.sourceId] : recommendedIds,
+      excludedIds: excludedIds.filter(id => id !== source.sourceId),
+    })
   }
 
   return (
     <fieldset className="guid-settings-group">
       <legend>소재</legend>
       <p>선택한 이력·경험·자격증만 사실로 사용해요. 직접 입력과 나머지 자료는 표현만 참고하며 근거가 없는 항목은 생략해요.</p>
-      <SourcePicker mode="materials" sourceTypes={sourceTypes} selected={materialList} onSelect={toggleSource} />
+      <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
+        <summary>지원회사 공고로 소재 찾기</summary>
+        {expanded && <SourcePicker mode="company" sourceTypes={sourceTypes}
+          selected={company ? [company] : []} onSelect={changeCompany} />}
+        {company && <p>회사를 바꾸면 이 소재 설정의 추천 선택과 제외가 초기화돼요. 직접 선택한 소재는 유지돼요.</p>}
+        {excludedIds.length > 0 && <p>제외한 소스 {excludedIds.map(id => '#' + id).join(', ')}</p>}
+        {company && <JobRecommendations key={company.sourceId + ':' + blockTitle} companyId={company.sourceId}
+          blockTitle={blockTitle} materialList={materialList} excludedIds={excludedIds}
+          onChoose={toggleSource} onExclude={excludeSource} />}
+      </details>
+      <SourcePicker mode="materials" key={Boolean(company)} omitCompanies={Boolean(company)} sourceTypes={sourceTypes} selected={materialList} onSelect={toggleSource} />
       <TextArea label="직접 입력 소재" value={settings.directMaterial}
         onChange={update && (directMaterial => update({ directMaterial }))} />
     </fieldset>
   )
 }
 
-function GridSettings({ settings, update, sourceTypes }) {
+function GridSettings({ settings, update, sourceTypes, blockTitle }) {
   const styleSources = settings.styleSource ? [settings.styleSource] : []
   return (
     <>
-      <MaterialsSettings settings={settings} update={update} sourceTypes={sourceTypes} />
+      <MaterialsSettings blockTitle={blockTitle} settings={settings} update={update} sourceTypes={sourceTypes} />
       <fieldset className="guid-settings-group">
         <legend>문체 및 어투</legend>
         <SourcePicker mode="writing" sourceTypes={sourceTypes} selected={styleSources}
@@ -653,13 +740,13 @@ function GuideDraft({
               <>
                 <TextArea label="문항" value={pageSettings.question}
                   onChange={question => updatePage({ question })} />
-                <MaterialsSettings key={pageNumber} settings={pageSettings}
+                <MaterialsSettings blockTitle={pageSettings.question} key={pageNumber} settings={pageSettings}
                   update={updatePage} sourceTypes={sourceTypes} />
                 <TextArea label="문항 작성 가이드 및 주의사항" value={pageSettings.guidelines}
                   onChange={guidelines => updatePage({ guidelines })} />
               </>
             ) : (
-              <GridSettings key={`${pageNumber}:${blockId}`} settings={pageSettings.blocks?.[blockId] ?? {}}
+              <GridSettings blockTitle={blockName(block)} key={`${pageNumber}:${blockId}`} settings={pageSettings.blocks?.[blockId] ?? {}}
                 update={updateBlock} sourceTypes={sourceTypes} />
             )}
             {designMode && blockDesign && target && !editing && <>

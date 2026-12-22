@@ -87,7 +87,15 @@ test('edits card fields on the guide canvas and preserves the source and neighbo
   assert.deepEqual(editedCard, { ...card, items: [{ ...card.items[0], value: '140ms' }, card.items[1]] })
   assert.equal(updated.bodies[0].content, '팀 성과\n응답 시간 140ms\n처리량 80건')
   assert.deepEqual(await request('GET', templatePath), original)
-  await open()
+  // Reload restores the current editor from history and fetches the saved document again.
+  await page.reload({ waitUntil: 'commit' })
+  const restored = await page.waitForResponse(response =>
+    response.request().method() === 'GET' && new URL(response.url()).pathname === documentPath)
+  assert.equal(restored.status(), 200)
+  const { response: restoredGuide } = await restored.json()
+  assert.equal(restoredGuide.guid_id, guide.guid_id)
+  assert.deepEqual(restoredGuide.bodies, updated.bodies)
+  assert.deepEqual(restoredGuide.template_structure, updated.template_structure)
   await block.getByText('140ms').waitFor()
   const response = await testApi(page).post(documentPath + '/export', { data: { format: 'PDF' } })
   assert.equal(response.status(), 200)

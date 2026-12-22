@@ -9,6 +9,14 @@ import java.util.UUID;
 /** 승인된 AI 연결로 개별 문단 또는 자기소개서 문항의 답변을 생성한다. */
 public interface AiParagraphGenerationProvider {
     /**
+     * 현재 연결에서 공고 원문에 있는 조건과 기술만 추출한다.
+     * @param input 개인정보를 제거한 공고 필드
+     * @return 분류별 원문 구절의 JSON
+     * @throws ApiException 연결 또는 사용량 오류
+     */
+    public String analyzePosting(String input);
+
+    /**
      * 입력을 보내고 생성이 완료된 한 문단을 지정한 대상 ID와 함께 반환한다.
      *
      * <p>대상 ID는 호출자가 결과를 연결하는 데 사용하며 원격 제공자에 전달하지 않는다.

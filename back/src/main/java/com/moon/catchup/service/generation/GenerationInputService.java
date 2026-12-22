@@ -32,6 +32,7 @@ import com.moon.catchup.domain.guid.GuidType;
 import com.moon.catchup.domain.guid.GuidVo;
 import com.moon.catchup.domain.guid.GuidWritingStyleVo;
 import com.moon.catchup.domain.source.SourceEntity;
+import com.moon.catchup.domain.source.SourceType;
 import com.moon.catchup.domain.template.GridTemplateBlockVo;
 import com.moon.catchup.domain.template.GridTemplatePageVo;
 import com.moon.catchup.domain.template.TemplateBlockType;
@@ -320,13 +321,23 @@ public class GenerationInputService {
      * @param pageGuidelines 문항 지침
      * @param paragraphGuidelines 문단 지침
      * @return 복사한 작성 입력
-     * @throws ApiException 선택한 소스가 없거나 선택한 문체의 유형이 다른 경우
+     * @throws ApiException 선택한 소스가 없거나 추천·문체의 유형이 바뀌거나 공고가 소재에 포함된 경우
      */
     private GenerationTargetInputVo copyTarget(GenerationContextVo context, GuidMaterialsVo materials,
                                                GuidWritingStyleVo writingStyle, String example,
                                                String pageGuidelines, String paragraphGuidelines) {
         List<GenerationSourceInputVo> selectedSourceList = materials == null ? List.of() : materials.getSourceIdList().stream()
                 .map(this::getSource).map(GenerationSourceInputVo::from).toList();
+        // 저장 후 유형이 바뀐 추천과 다른 회사의 공고가 생성 요청에 섞이지 않도록 다시 확인한다.
+        if (materials != null && materials.getCompanyId() != null) {
+            for (GenerationSourceInputVo source : selectedSourceList) {
+                if (source.getSourceType() == SourceType.TARGET_COMPANY
+                        || (materials.getRecommendedIds().contains(source.getSourceId()) && !source.isFactSource())) {
+                    throw new ApiException(ErrorCode.VALIDATION_FAILED,
+                            Map.of("materials", "소스 유형이 변경되었어요. 소재를 다시 선택해 주세요."));
+                }
+            }
+        }
         GenerationSourceInputVo styleSource = null;
         if (writingStyle != null && writingStyle.getSourceId() != null) {
             SourceEntity source = this.getSource(writingStyle.getSourceId());
