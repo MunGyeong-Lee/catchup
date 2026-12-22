@@ -1,3 +1,4 @@
+import { useListPage } from './workspaceNavigation.js'
 import { apiFetch } from './apiFetch.js'
 import { useEffect, useState } from 'react'
 import ListPagination from './ListPagination.jsx'
@@ -22,7 +23,7 @@ async function fetchTemplatePage(pageNumber, signal) {
 }
 
 export default function TemplateList({ timeZone, onOpenTemplate, onRequestDelete, revision }) {
-  const [pageNumber, setPageNumber] = useState(1)
+  const [pageNumber, setPageNumber] = useListPage('templates')
   const [page, setPage] = useState(null)
   const [retry, setRetry] = useState(0)
   const [failed, setFailed] = useState(false)
@@ -46,7 +47,7 @@ export default function TemplateList({ timeZone, onOpenTemplate, onRequestDelete
         if (!controller.signal.aborted) setFailed(true)
       })
     return () => controller.abort()
-  }, [pageNumber, retry, revision])
+  }, [pageNumber, retry, revision, setPageNumber])
 
   const listError = failed && (
     <PageState kind="error" title="템플릿을 불러오지 못했어요.">

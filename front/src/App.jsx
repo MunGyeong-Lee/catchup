@@ -1,3 +1,4 @@
+import { WorkspaceContext, useUnsavedChanges, useWorkspaceNavigation } from './workspaceNavigation.js'
 import { apiFetch } from './apiFetch.js'
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import SourceDetail from './SourceDetail.jsx'
@@ -198,7 +199,7 @@ function SourceForm({ edit, onList, onSaved, notify }) {
   const [drafts, setDrafts] = useState(() => {
     if (!edit) return {}
     const storedFields = sourceTypes[edit.sourceType].fields.flatMap(({ name }) => {
-        const value = edit[name === 'name' ? 'certificateName' : name]
+      const value = edit[name === 'name' ? 'certificateName' : name]
       return value == null ? [] : [[name, value]]
     })
     return { [edit.sourceType]: Object.fromEntries(storedFields) }
@@ -209,6 +210,9 @@ function SourceForm({ edit, onList, onSaved, notify }) {
   const [files, setFiles] = useState([])
   const [requestId, setRequestId] = useState(null)
   const [removedIds, setRemovedIds] = useState([])
+  const snapshot = JSON.stringify([sourceType, sourceName, drafts])
+  const [baseline] = useState(snapshot)
+  useUnsavedChanges(snapshot !== baseline || files.length > 0 || removedIds.length > 0)
   const details = drafts[sourceType] ?? {}
   const prefix = edit ? 'edit-' : ''
   const sourceTypeFields = sourceTypes[sourceType].fields
@@ -494,19 +498,42 @@ function DeleteConfirmation({ targetLabel, title, deleting, error, onCancel, onD
   )
 }
 
+function LeaveConfirmation({ onCancel, onLeave }) {
+  const dialog = useRef(null)
+  useLayoutEffect(() => {
+    const element = dialog.current
+    element.showModal()
+    return () => element.close()
+  }, [])
+
+  return (
+    <dialog ref={dialog} className="confirmation-dialog" aria-labelledby="leave-title"
+      onCancel={event => { event.preventDefault(); onCancel() }}>
+      <h2 id="leave-title">작성한 내용을 아직 저장하지 않았어요.</h2>
+      <div className="confirmation-actions">
+        <button type="button" className="button-primary" onClick={onCancel}>계속 작업</button>
+        <button type="button" className="button-danger" onClick={onLeave}>나가기</button>
+      </div>
+    </dialog>
+  )
+}
+
 export default function App() {
-  const [showList, setShowList] = useState(true)
-  const [editingId, setEditingId] = useState(null)
-  const [detailId, setDetailId] = useState(null)
-  const [showTemplateEditor, setShowTemplateEditor] = useState(false)
-  const [guideEditor, setGuideEditor] = useState(null)
-  const [showGuideList, setShowGuideList] = useState(false)
+  const session = useContext(SessionContext)
+  const workspace = useWorkspaceNavigation(session.user.user_id)
+  const { location, navigate, back, leave } = workspace
+  const { screen, tab, id } = location
+  const editingId = screen === 'source-edit' ? id : null
+  const detailId = screen === 'source-detail' ? id : null
+  const showTemplateEditor = screen === 'template-new'
+  const templateId = screen === 'template-edit' ? id : null
+  const guideEditor = screen === 'guide'
+  const showGuideList = tab === 'guides'
   const [guideToDelete, setGuideToDelete] = useState(null)
   const [guideDeletePending, setGuideDeletePending] = useState(false)
   const [guideDeleteError, setGuideDeleteError] = useState('')
   const [guideListRevision, setGuideListRevision] = useState(0)
   const guideDeleteInFlight = useRef(false)
-  const [templateId, setTemplateId] = useState(null)
   const [templateListRevision, setTemplateListRevision] = useState(0)
   const [templateToDelete, setTemplateToDelete] = useState(null)
   const [deletingTemplate, setDeletingTemplate] = useState(false)
@@ -517,7 +544,6 @@ export default function App() {
   const templateTrigger = useRef(null)
   const detailTrigger = useRef(null)
   const guideTrigger = useRef(null)
-  const session = useContext(SessionContext)
   const [toasts, setToasts] = useState(() => session?.initialToast ? [session.initialToast] : [])
 
   const notify = useCallback((kind, text, jobId) => {
@@ -528,7 +554,7 @@ export default function App() {
   }, [])
 
   const [generationFeed] = useState(() => createGenerationFeed(notify))
-  const guideDetailOpen = guideEditor?.guideId != null
+  const guideDetailOpen = guideEditor && id != null
   useLayoutEffect(() => {
     if (!guideDetailOpen) return generationFeed.connect()
   }, [generationFeed, guideDetailOpen])
@@ -583,7 +609,7 @@ export default function App() {
 
       if (templateId === templateToDelete.id) {
         templateTrigger.current = null
-        setTemplateId(null)
+        navigate({ screen: 'list', id: null }, true)
       }
       templateDeleteFocus.current = templateListHeading.current
       setTemplateListRevision(revision => revision + 1)
@@ -599,12 +625,12 @@ export default function App() {
 
   function openTemplate(selectedTemplateId, trigger) {
     templateTrigger.current = trigger
-    setTemplateId(selectedTemplateId)
+    navigate({ screen: 'template-edit', id: selectedTemplateId })
   }
 
   function openDetail(sourceId, trigger) {
     detailTrigger.current = trigger
-    setDetailId(sourceId)
+    navigate({ screen: 'source-detail', id: sourceId })
   }
 
   function requestGuideDeletion(id, title) {
@@ -620,8 +646,7 @@ export default function App() {
     try {
       await deleteGuide(guideToDelete.id)
       guideTrigger.current = null
-      setGuideEditor(null)
-      setShowGuideList(true)
+      if (guideEditor) navigate({ screen: 'list', tab: 'guides', id: null }, true)
       setGuideListRevision(revision => revision + 1)
       setGuideToDelete(null)
       notify('success', '가이드를 삭제했어요.')
@@ -634,74 +659,69 @@ export default function App() {
   }
 
   function showSavedSource(sourceId) {
-    setShowList(true)
-    setEditingId(null)
-    openDetail(sourceId)
+    navigate({ screen: 'source-detail', id: sourceId }, true)
   }
 
   function showSavedTemplate(id) {
-    setShowTemplateEditor(false)
-    setTemplateId(id)
+    navigate({ screen: 'template-edit', id }, true)
     setTemplateListRevision(revision => revision + 1)
   }
 
   function handleJobAccepted(jobId, title) {
     generationFeed.accept(jobId, title)
-    setGuideEditor(null)
-    setShowGuideList(true)
+    navigate({ screen: 'list', tab: 'guides', id: null }, true)
     notify('success', 'AI가 작업물을 생성하고 있어요.')
   }
 
   function openGuide(guideId, trigger) {
     if (trigger) guideTrigger.current = trigger
-    setGuideEditor({ guideId })
+    navigate({ screen: 'guide', id: guideId }, guideEditor)
   }
 
   return (
-    <>
+    <WorkspaceContext.Provider value={workspace}>
+      {workspace.pendingDelta !== null && (
+        <LeaveConfirmation onCancel={workspace.cancel} onLeave={() => leave(workspace.pendingDelta)} />
+      )}
       <div className="toast-stack" aria-label="알림">
         {toasts.slice(0, 3).map(toast => <ToastBar key={toast.id} {...toast} onDismiss={dismissToast} />)}
       </div>
-      <div className="career-library career-editor" hidden={showList || Boolean(editingId)}>
-        <CareerLibraryHeader />
-        <SourceForm onSaved={showSavedSource} onList={() => setShowList(true)} notify={notify} />
-      </div>
-      {editingId ? (
+      {screen === 'source-new' ? (
+        <div className="career-library career-editor">
+          <CareerLibraryHeader />
+          <SourceForm onSaved={showSavedSource} onList={back} notify={notify} />
+        </div>
+      ) : editingId ? (
         <div className="career-library career-editor">
           <CareerLibraryHeader />
           <SourceEditor key={editingId} sourceId={editingId}
-            onList={() => setEditingId(null)}
+            onList={back}
             onSaved={showSavedSource} notify={notify} />
         </div>
-      ) : showList && (
-        <div hidden={detailId !== null || showTemplateEditor || templateId !== null || guideEditor !== null}>
+      ) : (
+        <div hidden={detailId !== null || showTemplateEditor || templateId !== null || guideEditor}>
           <SourceList generationFeed={generationFeed} onOpenGuide={openGuide} guideDetailOpen={guideDetailOpen}
-            notify={notify} onDetail={openDetail} onEdit={setEditingId} templateEditorOpen={showTemplateEditor}
-            onRegister={() => setShowList(false)} onCreateTemplate={() => setShowTemplateEditor(true)}
+            notify={notify} onDetail={openDetail} templateEditorOpen={showTemplateEditor}
+            onEdit={sourceId => navigate({ screen: 'source-edit', id: sourceId })}
+            onRegister={() => navigate({ screen: 'source-new' })} onCreateTemplate={() => navigate({ screen: 'template-new' })}
             guideList={showGuideList && (
               <GuideList revision={guideListRevision} onRequestDelete={requestGuideDeletion}
-                active={guideEditor === null} onOpenGuide={openGuide} />
+                active={!guideEditor} onOpenGuide={openGuide} />
             )}
-            onLeaveGuideList={() => setShowGuideList(false)}
-            onGuideList={() => setShowGuideList(true)}
             onOpenTemplate={openTemplate} templateListRevision={templateListRevision}
             onRequestTemplateDelete={requestTemplateDeletion} templateListHeading={templateListHeading} />
         </div>
       )}
       {detailId !== null && (
-        <SourceDetail key={detailId} sourceId={detailId} sourceTypes={sourceTypes} onList={() => setDetailId(null)} />
+        <SourceDetail key={detailId} sourceId={detailId} sourceTypes={sourceTypes} onList={back} />
       )}
       {guideEditor && (
-        <GuideEditor notify={notify} key={guideEditor.guideId ?? 'new'} guideId={guideEditor.guideId} sourceTypes={sourceTypes}
-          onJobAccepted={handleJobAccepted} onRequestDelete={requestGuideDeletion} onOpenGuide={openGuide} onBack={() => setGuideEditor(null)} />
+        <GuideEditor notify={notify} key={id ?? 'new'} guideId={id} sourceTypes={sourceTypes}
+          onJobAccepted={handleJobAccepted} onRequestDelete={requestGuideDeletion} onOpenGuide={openGuide} onBack={back} />
       )}
       {(showTemplateEditor || templateId !== null) && (
         <TemplateEditor key={templateListRevision} templateId={templateId} notify={notify}
-          onBack={() => {
-            setShowTemplateEditor(false)
-            setTemplateId(null)
-          }}
-          onSaved={showSavedTemplate} onRequestDelete={requestTemplateDeletion} />
+          onBack={back} onSaved={showSavedTemplate} onRequestDelete={requestTemplateDeletion} />
       )}
       {guideToDelete && (
         <DeleteConfirmation targetLabel="가이드를" title={guideToDelete.title} deleting={guideDeletePending}
@@ -713,6 +733,6 @@ export default function App() {
         <DeleteConfirmation targetLabel="템플릿을" title={templateToDelete.title} deleting={deletingTemplate}
           error={templateDeleteError} onCancel={cancelTemplateDeletion} onDelete={deleteTemplate} />
       )}
-    </>
+    </WorkspaceContext.Provider>
   )
 }

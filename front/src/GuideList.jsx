@@ -1,3 +1,4 @@
+import { useListPage } from './workspaceNavigation.js'
 import { apiFetch } from './apiFetch.js'
 import { useEffect, useRef, useState } from 'react'
 import ListPagination from './ListPagination.jsx'
@@ -23,7 +24,7 @@ async function fetchGuidePage(pageNumber, signal) {
 }
 
 export default function GuideList({ active, revision, onRequestDelete, onOpenGuide }) {
-  const [pageNumber, setPageNumber] = useState(1)
+  const [pageNumber, setPageNumber] = useListPage('guides')
   const [result, setResult] = useState(null)
   const [attempt, setAttempt] = useState(0)
   const heading = useRef(null)
@@ -51,7 +52,7 @@ export default function GuideList({ active, revision, onRequestDelete, onOpenGui
         if (!controller.signal.aborted) setResult({ failed: true })
       })
     return () => controller.abort()
-  }, [active, pageNumber, attempt, revision])
+  }, [active, pageNumber, attempt, revision, setPageNumber])
 
   const page = result?.page
   return (

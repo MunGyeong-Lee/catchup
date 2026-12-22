@@ -1,3 +1,4 @@
+import { useListPage } from './workspaceNavigation.js'
 import { useEffect, useRef, useState } from 'react'
 import { fetchGenerationJobs, fetchGenerationJobStatus, describeJob, mergeJob } from './generationJobRequests.js'
 import GenerationStatusPanel from './GenerationStatusPanel.jsx'
@@ -34,7 +35,7 @@ function ConflictDraft({ jobId, onClose }) {
 }
 
 export default function GenerationJobList({ feed, onOpenGuide, timeZone }) {
-  const [pageNumber, setPageNumber] = useState(1)
+  const [pageNumber, setPageNumber] = useListPage('jobs')
   const [result, setResult] = useState(null)
   const [attempt, setAttempt] = useState(0)
   const [draftId, setDraftId] = useState(null)

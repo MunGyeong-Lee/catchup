@@ -75,6 +75,8 @@ test('edits the three extended source types and preserves a failed multipart dra
     await button('수정 저장').click()
     await failed
     await page.getByText('검증용 저장 실패', { exact: true }).waitFor()
+    await button('수정 취소').click()
+    await button('계속 작업').click()
     assert.equal(await company.inputValue(), 'Updated company')
     assert.equal(await name.inputValue(), fixtureName)
     await removedFile.getByRole('button', { name: '삭제 취소' }).waitFor()
@@ -84,7 +86,7 @@ test('edits the three extended source types and preserves a failed multipart dra
     const saved = requestFor(sourceId, 'PUT', 200)
     await button('수정 저장').click()
     await saved
-    await button(fixtureName).click()
+    await page.locator('.toast-stack').getByText('저장했어요.', { exact: true }).waitFor()
     await page.getByText('Updated company', { exact: true }).waitFor()
     await page.getByText('retain.pdf', { exact: true }).waitFor()
     await page.getByText('replacement.pdf', { exact: true }).waitFor()
@@ -122,6 +124,7 @@ test('edits the three extended source types and preserves a failed multipart dra
       assert.deepEqual(response.request().postDataJSON(), {
         source_type: sourceType, name: fixtureName, content: value, attachment_ids: attachmentIds,
       })
+      await button('← 소스 목록').click()
       await button(fixtureName + ' 수정').click()
       assert.equal(await page.locator('#edit-content').inputValue(), value)
       await page.getByText('retain.pdf', { exact: false }).waitFor()
@@ -170,7 +173,6 @@ test('edits the three extended source types and preserves a failed multipart dra
       source_type: 'CERTIFICATION', name: fixtureName, certificate_name: '검증 자격증',
       issued_on: '2026-11-01', attachment_ids: [],
     })
-    await button(fixtureName).click()
     await page.getByText('검증 자격증', { exact: true }).waitFor()
     const finalDetail = (await (await page.request.get(detailUrl)).json()).response
     assert.equal(finalDetail.certificateName, '검증 자격증')
@@ -238,17 +240,24 @@ test('registers source fields in snake_case in both JSON and multipart requests'
     const jsonSaved = registrationResponse(201)
     await register()
     const jsonResponse = await jsonSaved
+    await page.locator('.toast-stack').getByText('저장했어요.', { exact: true }).waitFor()
+    await page.locator('.toast-bar[data-kind="success"] button').click()
     sourceIds.push((await jsonResponse.json()).response.sourceId)
     assert.deepEqual(jsonResponse.request().postDataJSON(), {
       source_type: 'CERTIFICATION', name: fixtureName, certificate_name: '검증 자격증', issued_on: '2026-11-01',
     })
 
     const multipartName = fixtureName + ' with attachment'
+    await page.getByRole('button', { name: '← 소스 목록' }).click()
+    await register()
+    await page.locator('#source-type').click()
+    await page.getByRole('option', { name: '자격증', exact: true }).click()
     await fillSource(multipartName)
     await page.locator('#attachments').setInputFiles({ name: 'registration.pdf', mimeType: 'application/pdf', buffer: pdf })
     const multipartSaved = registrationResponse(201)
     await register()
     const multipartResponse = await multipartSaved
+    await page.locator('.toast-stack').getByText('저장했어요.', { exact: true }).waitFor()
     const multipartId = (await multipartResponse.json()).response.sourceId
     sourceIds.push(multipartId)
     assert.deepEqual(await page.evaluate(() => Promise.all(window.multipartSourceBodies)), [{
