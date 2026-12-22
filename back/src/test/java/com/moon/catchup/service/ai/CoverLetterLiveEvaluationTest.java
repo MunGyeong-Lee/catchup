@@ -10,15 +10,21 @@ import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
 import com.moon.catchup.domain.generation.GenerationContextVo;
 import com.moon.catchup.domain.generation.GenerationInputVo;
 import com.moon.catchup.domain.generation.GenerationJobEntity;
+import com.moon.catchup.domain.generation.GenerationSourceInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetVo;
 import com.moon.catchup.domain.guid.GuidType;
 import com.moon.catchup.domain.guid.GuidVo;
-import com.moon.catchup.repository.ai.LocalAiConnectionCredentialRepository;
+import com.moon.catchup.domain.source.SourceEntity;
+import com.moon.catchup.domain.source.SourceType;
 import com.moon.catchup.service.generation.CoverLetterGenerator;
-import java.time.Duration;
+import com.moon.catchup.service.generation.GenerationEvidence;
+import com.moon.catchup.service.generation.GenerationJobExecutor.DraftGenerated;
+import com.moon.catchup.service.generation.GenerationQuality;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -30,9 +36,8 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * 합성 소재를 동일하게 주고 문단별 독립 생성과 문항 단위 생성의 실제 결과를 비교한다.
  *
- * <p>{@code CATCHUP_RUN_LIVE_SIWC=true ./gradlew test --tests '*CoverLetterLiveEvaluationTest'}로
- * 승인된 로컬 계정에서 총 12회 생성한다. 테스트 보고서의 전후 본문에서 경험과 수치의 일치,
- * 문단 연결, 상투어와 반복, 교정 예시 혼입, 지정 문체 준수 여부를 직접 검토한다.
+ * <p>CATCHUP_RUN_LIVE_SIWC=true와 CATCHUP_E2E_USER_ID가 필요하다. 문단 보정으로 호출 횟수가 늘 수 있다.
+ * 보고서에서 검증 후 남은 본문의 연결과 문체를 직접 비교한다.
  */
 @EnabledIfEnvironmentVariable(named = "CATCHUP_RUN_LIVE_SIWC", matches = "true")
 public class CoverLetterLiveEvaluationTest {
@@ -50,18 +55,30 @@ public class CoverLetterLiveEvaluationTest {
                         "박물관에서 관람객이 입구를 찾기 어려워해 제가 바닥에 화살표를 붙였습니다. 이후 길을 묻는 사람이 줄었습니다."));
     }
 
+    /**
+     * 같은 합성 경험을 문단별로 생성한 결과와 문항 단위로 검증한 결과를 비교한다.
+     * @param title 평가 시나리오
+     * @param guidelines 문항 작성 지침
+     * @param material 검증에 사용할 경험 원문
+     */
     @ParameterizedTest(name = "{0}")
     @MethodSource("samples")
     public void comparesGenerationMethods(String title, String guidelines, String material) {
-        LocalAiConnectionCredentialRepository repository = new LocalAiConnectionCredentialRepository();
-        AiInstallationConnectionVo installation = repository.loadInstallation()
-                .filter(saved -> saved.getConnectionId() != null)
-                .orElseThrow(() -> new IllegalStateException("Connect a ChatGPT account in Catchup first."));
-        OpenAiConnectionSettings settings = new OpenAiConnectionSettings("com/moon/catchup/ai", Duration.ofMinutes(5));
-        OpenAiParagraphGenerationProvider provider = new OpenAiParagraphGenerationProvider(
-                new AiAccountConnectionService(new OpenAiAccountConnector(), settings, repository));
+        LiveAiAccount.run((installation, provider) -> compare(installation, provider, title, guidelines, material));
+    }
 
+    private static void compare(AiInstallationConnectionVo installation, OpenAiParagraphGenerationProvider provider,
+                                String title, String guidelines, String material) {
+        SourceEntity source = mock(SourceEntity.class);
+        when(source.getId()).thenReturn(1L);
+        when(source.getType()).thenReturn(SourceType.EXPERIENCE);
+        when(source.getName()).thenReturn(title);
+        when(source.getUpdatedAt()).thenReturn(Instant.now());
+        when(source.getDetails()).thenReturn(Map.of("contribution", material));
+        GenerationSourceInputVo experience = GenerationSourceInputVo.from(source);
         GuidVo guid = mock(GuidVo.class);
+        when(guid.getGuidId()).thenReturn(1L);
+        when(guid.getUpdatedAt()).thenReturn(Instant.now());
         when(guid.getGuidType()).thenReturn(GuidType.COVER_LETTER);
         when(guid.getTitle()).thenReturn(title);
         GenerationJobEntity job = mock(GenerationJobEntity.class);
@@ -74,9 +91,11 @@ public class CoverLetterLiveEvaluationTest {
             int paragraphId = targetList.size() + 1;
             GenerationContextVo context = GenerationContextVo.of(
                     GenerationTargetVo.ofParagraph(1, paragraphId), QUESTION, paragraphId, null);
-            GenerationTargetInputVo target = GenerationTargetInputVo.of(context, List.of(), material, null, null,
+            GenerationTargetInputVo target = GenerationTargetInputVo.of(context, List.of(experience), null, null, null,
                     null, guidelines, paragraphGuide);
-            targetList.add(target);
+            targetList.add(target.withPlan(Map.of("flow", String.join(" → ", PARAGRAPH_GUIDE_LIST),
+                    "sections", Map.of(target.planKey(), Map.of("sourceIds", List.of(experience.getSourceId()),
+                            "direction", paragraphGuide, "tone", guidelines)))));
         }
         GenerationInputVo input = GenerationInputVo.of(guid, targetList, List.of());
         assertAll(
@@ -100,16 +119,27 @@ public class CoverLetterLiveEvaluationTest {
             System.out.printf("[%s] 변경 전 %d. %s%n", input.getTitle(),
                     target.getCurrent().getOrderInPage(), previous.getParagraph());
         }
-
     }
 
     private static void generateCurrentAnswer(OpenAiParagraphGenerationProvider provider, GenerationJobEntity job,
                                               GenerationInputVo input) {
-        List<AiGeneratedParagraphVo> answerList = new CoverLetterGenerator(provider).generate(job, input);
-        assertThat(answerList).hasSize(input.getTargetList().size());
+        GenerationQuality quality = new GenerationQuality(() -> true);
+        List<AiGeneratedParagraphVo> answerList = new CoverLetterGenerator(provider).generate(job, input, quality);
+        DraftGenerated event = new DraftGenerated(job.getJobId(), answerList, quality.reports());
+        assertThat(event.matchesTargets(input.getTargetList().size())).isTrue();
+        List<String> bodyList = new ArrayList<>();
         for (int index = 0; index < answerList.size(); index++) {
-            System.out.printf("[%s] 변경 후 %d. %s%n", input.getTitle(), index + 1,
-                    answerList.get(index).getParagraph());
+            GenerationTargetInputVo target = input.getTargetList().get(index);
+            GenerationEvidence evidence = new GenerationEvidence(target);
+            String body = evidence.resolve(answerList.get(index).getParagraph());
+            if (quality.check(target.getCurrent().getPosition()).hasRemaining()) body = "";
+            if (!body.isBlank()) {
+                assertThat(evidence.result().getSourceFacts())
+                        .containsOnlyKeys(target.getMaterialList().getFirst().getSourceId());
+                bodyList.add(body);
+            }
+            System.out.printf("[%s] 변경 후 %d. %s%n", input.getTitle(), index + 1, body);
         }
+        assertThat(bodyList).isNotEmpty();
     }
 }

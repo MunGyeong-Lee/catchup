@@ -523,22 +523,16 @@ public class OpenAiParagraphGenerationProviderTest {
     }
 
     /**
-     * 사용자 승인 후 같은 OS 사용자의 현재 보호 연결에서 합성 입력 한 건을 검증한다.
-     *
-     * <p>실행 명령은 백엔드 디렉터리에서
-     * {@code CATCHUP_RUN_LIVE_SIWC=true ./gradlew test --tests '*OpenAiParagraphGenerationProviderTest.generatesUsingAuthorizedLocalAccount'}
-     * 이다. 먼저 Catchup 연결 화면에서 ChatGPT 계정으로 로그인하고 플랜 사용을 승인한다.
-     * 검증 결과에는 대상 일치와 한 문단 유무만 남긴다.
+     * CATCHUP_RUN_LIVE_SIWC=true일 때 CATCHUP_E2E_USER_ID로 지정한 연결 계정에서 합성 문단을 검증한다.
      */
     @Test
     @EnabledIfEnvironmentVariable(named = "CATCHUP_RUN_LIVE_SIWC", matches = "true")
     public void generatesUsingAuthorizedLocalAccount() {
-        LocalAiConnectionCredentialRepository localRepository = new LocalAiConnectionCredentialRepository();
-        AiAccountConnectionService localAccountService =
-                new AiAccountConnectionService(new OpenAiAccountConnector(), settings(), localRepository);
-        AiGeneratedParagraphVo result = new OpenAiParagraphGenerationProvider(localAccountService).generate(TARGET_ID, INPUT);
-        assertTrue(TARGET_ID.equals(result.getTargetId()), "Generated result belongs to the requested target.");
-        assertFalse(result.getParagraph().isBlank(), "Generated result contains a paragraph.");
+        LiveAiAccount.run((installation, provider) -> {
+            AiGeneratedParagraphVo result = provider.generate(TARGET_ID, INPUT);
+            assertEquals(TARGET_ID, result.getTargetId());
+            assertFalse(result.getParagraph().isBlank());
+        });
     }
 
     private AiInstallationConnectionVo connectReady() throws InterruptedException {
