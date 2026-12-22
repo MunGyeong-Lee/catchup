@@ -57,7 +57,7 @@ export const richSchema = new Schema({
       toDOM({ attrs }) {
         const item = attrs.source
         const background = item.style?.background?.color ?? item.style?.backgroundColor
-        return ['div', { class: 'rich-card', 'data-direction': item.direction ?? 'COLUMN',
+        return ['div', { class: 'rich-card', 'data-variant': item.variant, 'data-direction': item.direction ?? 'COLUMN',
           style: '--card-count:' + (item.items?.length || 1) + (background ? ';background-color:' + color(background) : '') }, 0]
       },
     },

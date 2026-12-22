@@ -53,3 +53,13 @@ test('invalid schemes do not create active links and stale runs cannot overwrite
   const [restored] = fromRichDocument(toRichDocument([{ ...paragraph, runs: [{ text: '예전 본문' }] }]))
   assert.equal(restored.text, paragraph.text)
 })
+
+test('preserves editable group fields, formatting and area identity across serialization', () => {
+  for (const variant of ['COLUMNS', 'TABLE', 'TAGS', 'TIMELINE']) {
+    const group = { ...card, areaId: 'body', variant, items: [{ label: 'SQLD', value: '2024.06.21',
+      labelStyle: { bold: true }, valueStyle: { fontSize: 11 } }] }
+    const doc = toRichDocument([group])
+    assert.deepEqual(fromRichDocument(doc), [group])
+    assert.equal(plainText([group]), '요약\nSQLD 2024.06.21')
+  }
+})

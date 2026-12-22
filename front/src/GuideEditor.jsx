@@ -375,6 +375,7 @@ function GuideDraft({
     setTemplate({ ...template, writing })
   }
   const [savedTitle, setSavedTitle] = useState(initialTemplate.title)
+  const [draftDesign, setDraftDesign] = useState({})
   const [advanced, setAdvanced] = useState(false)
   const [visitedAdvanced, setVisitedAdvanced] = useState(false)
   const [visitedMaterials, setVisitedMaterials] = useState(false)
@@ -417,7 +418,7 @@ function GuideDraft({
   const designDirty = Object.keys(designEdits).length > 0
   const dirty = settingsDirty || changedBodies.length > 0 || designDirty
   useUnsavedChanges(editing ? dirty : creation.changed || submitting || designDirty
-    || Object.keys(localEdits).length > 0 || template !== initialTemplate)
+    || Object.values(draftDesign).some(Boolean) || Object.keys(localEdits).length > 0 || template !== initialTemplate)
   const paragraphMode = isParagraphTemplate(template.documentType)
   const page = template.pages[pageNumber - 1]
   const pageSettings = pageEdits[pageNumber] ?? {}
@@ -664,7 +665,7 @@ function GuideDraft({
       const controller = new AbortController()
       creationRequest.current = controller
       const documentTitle = title.trim() || initialTemplate.title
-      const id = await createDocument({ templateId, template, title: documentTitle, edits: pageEdits,
+      const id = await createDocument({ templateId, template, draftDesign, title: documentTitle, edits: pageEdits,
         designs: designDirty ? designEdits : undefined, mode: scope, automatic: creation.automatic, signal: controller.signal })
       if (controller.signal.aborted) return
       if (scope === 'MANUAL') {
@@ -733,6 +734,18 @@ function GuideDraft({
         {(editing || visitedAdvanced) && <div hidden={!editing && !advanced}>
         {!paragraphMode && <section className="portfolio-brief" aria-label="문서 디자인">
           <h2>{editing ? '디자인 편집' : '문서 디자인'}</h2>
+          {!editing && !templateId && <>
+            <label className="guid-field">디자인 요청사항
+              <textarea rows={3} value={draftDesign.design_brief ?? ''}
+                onChange={event => setDraftDesign({ ...draftDesign, design_brief: event.target.value })} />
+            </label>
+            <label className="checkbox"><input type="checkbox" checked={!!draftDesign.two_columns}
+              onChange={event => setDraftDesign({ ...draftDesign, two_columns: event.target.checked })} />
+              AI 초안의 블록을 두 열로 배치</label>
+            <label className="checkbox"><input type="checkbox" checked={!!draftDesign.repeat_projects}
+              onChange={event => setDraftDesign({ ...draftDesign, repeat_projects: event.target.checked })} />
+              프로젝트 항목이 있으면 경험별로 블록 추가</label>
+          </>}
           {hasLayout && <label className="guid-field">디자인 요청사항
             <textarea rows={3} value={designBrief} placeholder="예) 남색 제목과 흰 배경을 사용하고 핵심 수치를 강조해 주세요."
               onChange={event => changeDesign(patchDesign(convertGridPage(template.pages[0]),

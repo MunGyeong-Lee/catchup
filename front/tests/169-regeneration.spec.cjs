@@ -93,8 +93,11 @@ test('controls regeneration scope, locks, failure and retry without calling an A
   await instructions.fill('이전 요청')
   await mode('전체').check()
   await allWarning.waitFor()
-  assert.equal(await dialog.locator('input[type=checkbox]:checked:disabled').count(), 2)
-  assert.ok(await button('모두 잠금', dialog).isDisabled())
+  assert.equal(await dialog.locator('input[type=checkbox]:checked').count(), 0)
+  await locks.first().check()
+  assert.ok(await submit.isDisabled())
+  await button('모두 잠금 해제', dialog).click()
+  assert.ok(await submit.isEnabled())
   if (CATCHUP_EXPORT_ARTIFACTS) await page.screenshot({ path: join(CATCHUP_EXPORT_ARTIFACTS, 'regenerate-all.png') })
   await mode('디자인만').check()
   assert.ok(!(await allWarning.isVisible()))
@@ -107,7 +110,8 @@ test('controls regeneration scope, locks, failure and retry without calling an A
   await instructions.fill('  수치 유지  ')
   for (const name of ['본문만', '디자인만', '블록만', '전체', '본문만']) {
     await mode(name).check()
-    if (name !== '전체') {
+    if (name === '전체') await button('모두 잠금 해제', dialog).click()
+    else {
       assert.ok(await submit.isDisabled())
       await locks.first().check()
       if (name === '본문만') await locks.nth(1).check()

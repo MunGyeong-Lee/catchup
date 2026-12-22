@@ -197,6 +197,23 @@ public final class RichTextLayout {
             }
             String label = Objects.toString(field.get("label"), "");
             String value = Objects.toString(field.get("value"), "");
+            if ("TABLE".equals(item.get("variant")) && index > 0 && !row && painter != null) {
+                painter.divider(Map.of("color", Objects.toString(this.common.get("dividerColor"), "#bbbbbb")),
+                        bottom + gap / 2, this.width, 0.5f);
+            }
+            if ("TIMELINE".equals(item.get("variant")) && !row) label = "• " + label;
+            if (item.containsKey("variant") && !row && !label.isEmpty()) {
+                float labelWidth = (innerWidth - gap) * ("COLUMNS".equals(item.get("variant")) ? 0.5f : 0.32f);
+                float rowTop = index == 0 ? cursor : bottom + gap;
+                DocumentParagraphVo name = DocumentParagraphVo.card(List.of(
+                        RunVo.of(label, fields(field, "labelStyle"), this.body)));
+                DocumentParagraphVo detail = DocumentParagraphVo.card(List.of(
+                        RunVo.of(value, fields(field, "valueStyle"), this.body)));
+                bottom = Math.max(this.paragraph(name, padding, rowTop, labelWidth, painter),
+                        this.paragraph(detail, padding + labelWidth + gap, rowTop, innerWidth - labelWidth - gap, painter));
+                index++;
+                continue;
+            }
             String separator = label.isEmpty() || value.isEmpty() ? "" : " ";
             DocumentParagraphVo metric = DocumentParagraphVo.card(List.of(
                     RunVo.of(label + separator, fields(field, "labelStyle"), this.body),

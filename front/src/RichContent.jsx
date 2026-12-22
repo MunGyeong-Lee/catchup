@@ -25,7 +25,7 @@ function Paragraph({ item }) {
 }
 
 function Card({ item }) {
-  return <div className="rich-card" data-generated={item.areaId} data-direction={item.direction ?? 'COLUMN'} style={{
+  return <div className="rich-card" data-generated={item.areaId} data-variant={item.variant} data-direction={item.direction ?? 'COLUMN'} style={{
     backgroundColor: item.style?.background?.color ?? item.style?.backgroundColor,
     '--card-count': item.items?.length || 1,
   }}>

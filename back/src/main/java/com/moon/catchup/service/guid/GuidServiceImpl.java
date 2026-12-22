@@ -124,6 +124,9 @@ public class GuidServiceImpl implements GuidService {
         if (!req.isManual() && req.isAutoMaterials()) {
             content = new DocumentMaterials(this.sourceRepository, req.getGuidType(), matchIdList).assign(content);
         }
+        if (!req.isManual() && req instanceof GridDraftRequest grid) {
+            content = new DraftLayout(this.sourceRepository).prepare((GridGuidContentVo) content, grid);
+        }
         String title = req.getTitle() == null || req.getTitle().isBlank() ? switch (req.getGuidType()) {
             case RESUME -> "이력서";
             case PORTFOLIO -> "포트폴리오";

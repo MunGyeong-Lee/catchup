@@ -16,7 +16,9 @@ import com.moon.catchup.domain.template.TemplatePageOrientation;
  * <p>PDFBox는 TTF를 PDF에 서브셋으로 임베딩한다. JPG는 PDFBox로 해당 페이지를
  * 래스터화하고 Java 21 ImageIO의 JPEG 작성기를 사용한다. Apache POI XWPF는
  * DOCX의 편집 가능한 문단·표를 만들고 Latin과 East Asian 글꼴에 같은 이름을 지정한다.
- * DOCX의 동일한 서체 표시는 클라이언트에 Noto Sans KR이 설치되어 있어야 한다.
+ * DOCX에 Noto Sans KR을 포함해 내장 글꼴을 지원하는 뷰어에서 본문을 표시한다.
+ * 사용 글자를 서브셋으로 담고 FontBox의 유니코드 매핑 형식 밖이면 원본 글꼴을 사용한다.
+ * 뷰어가 내장 글꼴을 무시하거나 문서에 없던 글자를 입력하면 현지 글꼴 설정에 따라 표시가 달라질 수 있다.
  * PDFBox와 POI 배포 시 각 배포물의 Apache-2.0 라이선스와 NOTICE를 보존한다.
  * <a href="https://pdfbox.apache.org/">PDFBox</a>,
  * <a href="https://poi.apache.org/legal.html">POI</a>,
