@@ -24,6 +24,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -140,6 +141,23 @@ public class OpenAiParagraphGenerationProviderTest {
         assertEquals(4, request.at("/text/format/schema/required").size());
         assertEquals("posting", request.at("/text/format/name").asString());
         assertEquals(true, request.at("/text/format/strict").asBoolean());
+    }
+
+    /** 본인 이미지와 지정한 스키마만 보내고 제공자 영구 저장을 끈다. */
+    @Test
+    public void extractsDocumentFactsWithCurrentConnection() throws Exception {
+        this.connectReady();
+        String image = "data:image/jpeg;base64,dGVzdA==";
+        String answer = "{\"candidates\":[]}";
+        JsonMapper mapper = JsonMapper.shared();
+        this.responseBody = event(COMPLETED.replace(mapper.writeValueAsString(PARAGRAPH),
+                mapper.writeValueAsString(answer)));
+        assertEquals(answer, this.provider.extractSources(List.of(image), Map.of("type", "object")));
+        JsonNode request = mapper.readTree(this.requestBody.get());
+        assertFalse(request.path("store").asBoolean());
+        assertEquals(image, request.at("/input/0/content/1/image_url").asString());
+        assertEquals("source_extraction", request.at("/text/format/name").asString());
+        assertEquals("object", request.at("/text/format/schema/type").asString());
     }
 
     /** 실제 Responses 요청에서 텍스트, 축소본 및 구조화 출력 형식을 함께 검증한다. */

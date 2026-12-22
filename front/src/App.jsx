@@ -1,6 +1,8 @@
 import { WorkspaceContext, useUnsavedChanges, useWorkspaceNavigation } from './workspaceNavigation.js'
 import { apiFetch } from './apiFetch.js'
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import SourceExtraction from './SourceExtraction.jsx'
+import { sourcePayload } from './sourceExtraction.js'
 import SourceDetail from './SourceDetail.jsx'
 import SourceList from './SourceList.jsx'
 import TemplateEditor from './TemplateEditor.jsx'
@@ -197,6 +199,9 @@ function SourceField({ field, value, error, onChange, disabled, prefix }) {
 }
 
 function SourceForm({ edit, onList, onSaved, notify }) {
+  const [extracting, setExtracting] = useState(false)
+  const [documentDirty, setDocumentDirty] = useState(false)
+  const { navigate, location } = useContext(WorkspaceContext)
   const [sourceType, setSourceType] = useState(edit?.sourceType ?? 'CAREER_HISTORY')
   const [sourceName, setSourceName] = useState(edit?.name ?? '')
   const [drafts, setDrafts] = useState(() => {
@@ -215,7 +220,19 @@ function SourceForm({ edit, onList, onSaved, notify }) {
   const [removedIds, setRemovedIds] = useState([])
   const snapshot = JSON.stringify([sourceType, sourceName, drafts])
   const [baseline] = useState(snapshot)
-  useUnsavedChanges(snapshot !== baseline || files.length > 0 || removedIds.length > 0)
+  const manualDirty = snapshot !== baseline || files.length > 0 || removedIds.length > 0
+  useUnsavedChanges(documentDirty || manualDirty)
+
+  function showManualForm() {
+    setExtracting(false)
+    setDocumentDirty(false)
+  }
+
+  function finishExtraction() {
+    if (manualDirty) return showManualForm()
+    navigate({ screen: 'list', category: '', pages: { ...location.pages, sources: 1 } }, true)
+  }
+
   const details = drafts[sourceType] ?? {}
   const prefix = edit ? 'edit-' : ''
   const sourceTypeFields = sourceTypes[sourceType].fields
@@ -291,12 +308,7 @@ function SourceForm({ edit, onList, onSaved, notify }) {
       notify('error', message)
       return
     }
-    const source = { source_type: sourceType, name: sourceName }
-    const detailPayload = Object.fromEntries(Object.entries(details).map(([fieldName, value]) => [
-      fieldName === 'name' ? 'certificate_name' : fieldName.replace(/[A-Z]/g, letter => '_' + letter.toLowerCase()),
-      value,
-    ]))
-    const payload = { ...source, ...detailPayload }
+    const payload = sourcePayload(sourceType, sourceName, details)
     if (edit) {
       payload.attachment_ids = edit.attachments
         .filter(attachment => !removedIds.includes(attachment.attachmentId))
@@ -355,8 +367,12 @@ function SourceForm({ edit, onList, onSaved, notify }) {
       <header className="editor-heading">
         <button type="button" className="career-editor-back" disabled={submitting} onClick={onList}>← 소스 목록</button>
         <h1>{edit ? '소스 수정' : '소스 등록'}</h1>
+        {!edit && !extracting && <button type="button" className="button-muted" disabled={submitting}
+          onClick={() => setExtracting(true)}>문서에서 등록</button>}
       </header>
-      <form className="ui-panel" onSubmit={submitSource}
+      {extracting ? <SourceExtraction sourceTypes={sourceTypes} SourceField={SourceField} onDirty={setDocumentDirty}
+        onManual={showManualForm} onList={onList} notify={notify} onSaved={finishExtraction} />
+        : <form className="ui-panel" onSubmit={submitSource}
         onInvalid={() => notify('error', '필수 입력과 입력 형식을 확인해 주세요.')}>
         <fieldset disabled={submitting}>
           <div className="field">
@@ -448,7 +464,7 @@ function SourceForm({ edit, onList, onSaved, notify }) {
           <button className="button-muted button-large" type="button" disabled={submitting} onClick={onList}>{edit ? '수정 취소' : '등록 취소'}</button>
           <button className="button-large" type="submit" disabled={submitting}>{submitting ? '저장 중…' : edit ? '수정 저장' : '소스 등록'}</button>
         </div>
-      </form>
+      </form>}
     </main>
   )
 }

@@ -1,0 +1,33 @@
+.source-extraction, .candidate-list, .source-extraction .original {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.source-extraction p, .source-extraction blockquote {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 14px;
+}
+.source-extraction blockquote {
+  padding: 12px;
+  background: var(--color-brand-subtle);
+  border-radius: var(--radius-sm);
+}
+.source-extraction .original { position: sticky; top: 16px; }
+.source-extraction img, .source-extraction iframe {
+  width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
+  border: none;
+}
+.source-extraction iframe { height: 65vh; }
+.source-extraction .career-editor-actions { grid-column: 1 / -1; }
+@media (min-width: 820px) {
+  .source-extraction:has(.original) { grid-template-columns: 1fr 1fr; }
+  .career-editor .registration:has(.source-extraction .original) { width: var(--workspace-width); }
+}
+@media (max-width: 819px) {
+  .source-extraction .original { position: static; }
+}
