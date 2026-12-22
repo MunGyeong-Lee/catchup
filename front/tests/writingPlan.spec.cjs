@@ -59,7 +59,7 @@ test('reviews a plan without editing bodies or design', {
   const foreignId = (await foreign.json()).response.sourceId
   const initial = await detail()
   await page.goto(CATCHUP_BROWSER_URL)
-  await button('가이드 목록').click()
+  await button('내 문서').click()
   await button(title).click()
   const body = page.getByRole('textbox', { name: '본문', exact: true })
   await body.waitFor()
@@ -151,7 +151,7 @@ test('reviews a plan without editing bodies or design', {
   const linkedPath = '/api/documents/' + linked.guid_id
   const linkedPlan = linkedPath + '/writing-plan'
   const proposal = await request('POST', linkedPlan)
-  assert.deepEqual(Object.values(proposal.sections).map(item => item.direction), ['해결 과정 설명', '성과와 근거 제시'])
+  assert.deepEqual(['1:p1', '1:p2'].map(key => proposal.sections[key].direction), ['해결 과정 설명', '성과와 근거 제시'])
   for (const section of Object.values(proposal.sections)) assert.deepEqual(section.sourceIds, [experience.sourceId])
   await request('PUT', linkedPlan, { expectedUpdatedAt: proposal.updatedAt, flow: proposal.flow, sections: proposal.sections })
   assert.deepEqual((await request('GET', linkedPlan)).sections, proposal.sections)

@@ -10,8 +10,12 @@ import java.util.Objects;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
+import com.moon.catchup.controller.guid.dto.CoverLetterDraftRequest;
+import com.moon.catchup.controller.guid.dto.DocumentDraftRequest;
+import com.moon.catchup.controller.guid.dto.GuidMaterialsRequest;
 import com.moon.catchup.controller.guid.dto.WritingPlanRequest;
 import com.moon.catchup.controller.guid.dto.WritingSectionRequest;
+import com.moon.catchup.controller.template.dto.WritingScopeRequest;
 import com.moon.catchup.domain.generation.GenerationSourceInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetInputVo;
 import com.moon.catchup.domain.guid.CoverLetterGuidContentVo;
@@ -20,6 +24,7 @@ import com.moon.catchup.domain.guid.GuidEntity;
 import com.moon.catchup.domain.guid.GuidMaterialsVo;
 import com.moon.catchup.domain.guid.GuidVo;
 import com.moon.catchup.domain.guid.JobAnalysisVo;
+import com.moon.catchup.domain.guid.JobMatchVo;
 import com.moon.catchup.domain.guid.WritingPlanVo;
 import com.moon.catchup.repository.guid.GuidRepository;
 import com.moon.catchup.service.ai.AiParagraphGenerationProvider;
@@ -46,17 +51,50 @@ public class WritingPlanServiceImpl implements WritingPlanService {
 
     /** {@inheritDoc} */
     @Override
+    public long createDraft(DocumentDraftRequest req) {
+        List<String> headingList = List.of("주요 경험");
+        if (!req.isManual()) {
+            WritingScopeRequest global = req.getWritingSettings() == null ? null : req.getWritingSettings().get("global");
+            String input = JsonMapper.shared().writeValueAsString(Map.of("type", req.getGuidType(),
+                    "rules", global == null ? "" : Objects.toString(global.getRules(), ""),
+                    "question", req instanceof CoverLetterDraftRequest letter ? Objects.toString(letter.getQuestion(), "") : ""));
+            headingList = DocumentOutline.read(this.provider.outlineDocument(input, DocumentOutline.schema()));
+        }
+        List<Long> matchIdList = null;
+        GuidMaterialsRequest materials = req.getMaterials();
+        if (!req.isManual() && req.isAutoMaterials() && materials != null && materials.getCompanyId() != null
+                && materials.getSourceIds() == null && materials.getDirectInput() == null
+                && (materials.getExcludedIds() == null || materials.getExcludedIds().isEmpty())) {
+            matchIdList = this.jobMatchingService.analyze(materials.getCompanyId(), "").getMatchList().stream()
+                    .limit(9).map(JobMatchVo::getSourceId).toList();
+        }
+        return this.guidService.createDraft(req, headingList, matchIdList);
+    }
+
+    /** {@inheritDoc} */
+    @Override
     public WritingPlanVo get(long documentId, boolean suggest) {
         GuidVo guid = this.guidService.get(documentId);
         List<GenerationTargetInputVo> targetList = this.generationInputService.planningTargets(guid);
         Map<String, Map<String, Object>> positions = new LinkedHashMap<>();
+        Map<String, Map<Long, String>> reasonsByPosition = new HashMap<>();
         Map<String, Map<String, Object>> sections = new LinkedHashMap<>();
         Map<?, ?> saved = guid.getWritingPlan().get("sections") instanceof Map<?, ?> values ? values : Map.of();
         for (GenerationTargetInputVo target : targetList) {
             Map<Long, String> sources = new LinkedHashMap<>();
-            target.getMaterialList().forEach(source -> sources.put(source.getSourceId(), source.getName()));
+            Map<Long, String> reasons = new LinkedHashMap<>();
+            for (GenerationSourceInputVo source : target.getMaterialList()) {
+                sources.put(source.getSourceId(), source.getName());
+                reasons.put(source.getSourceId(), switch (source.getSourceType()) {
+                    case CAREER_HISTORY -> "이력 · 소속과 활동 기간 확인";
+                    case EXPERIENCE -> "경험 · 담당 역할과 기여 확인";
+                    case CERTIFICATION -> "자격증 · 명칭과 취득일 확인";
+                    default -> throw new ApiException(ErrorCode.INVALID_REQUEST);
+                });
+            }
+            reasonsByPosition.put(target.planKey(), reasons);
             positions.put(target.planKey(), Map.of("title", Objects.toString(target.getCurrent().getTitle(), ""),
-                    "sources", sources, "sharedExperienceIds", target.getMaterialList().stream()
+                    "sources", sources, "reasons", reasons, "sharedExperienceIds", target.getMaterialList().stream()
                             .filter(GenerationTargetInputVo::hasSeparateFacts)
                             .map(GenerationSourceInputVo::getSourceId).toList()));
             Map<?, ?> section = saved.get(target.planKey()) instanceof Map<?, ?> value ? value : Map.of();
@@ -80,7 +118,7 @@ public class WritingPlanServiceImpl implements WritingPlanService {
                     saved.get(target.planKey()) instanceof Map<?, ?> section
                             && section.get("sourceIds") instanceof List<?> ids && ids.isEmpty()
                             ? target.withPlan(guid.getWritingPlan()) : target).toList();
-            String input = this.createPrompt(guid, proposalList);
+            String input = this.createPrompt(guid, proposalList, reasonsByPosition);
             String output = this.provider.planDocument(input, PlanSuggestions.schema());
             return PlanSuggestions.read(output, guid.getUpdatedAt(), proposalList, positions);
         }
@@ -91,9 +129,11 @@ public class WritingPlanServiceImpl implements WritingPlanService {
      * 직접 선택한 사실만 보내고 공고 조건 및 레퍼런스 분석을 별도 필드로 구분한다.
      * @param guid 검토할 문서
      * @param targetList 본문을 제외한 작성 위치
+     * @param reasonsByPosition 계획 화면에 함께 표시할 위치별 근거
      * @return 전체 문서 계획 입력
      */
-    private String createPrompt(GuidVo guid, List<GenerationTargetInputVo> targetList) {
+    private String createPrompt(GuidVo guid, List<GenerationTargetInputVo> targetList,
+                                Map<String, Map<Long, String>> reasonsByPosition) {
         Map<String, GuidMaterialsVo> materials = new HashMap<>();
         switch (guid.getContent()) {
             case GridGuidContentVo grid -> grid.getPages().forEach(page -> page.getBlocks().forEach(block ->
@@ -127,6 +167,11 @@ public class WritingPlanServiceImpl implements WritingPlanService {
                 JobAnalysisVo analysis = analyses.computeIfAbsent(selection.getCompanyId(),
                         id -> this.jobMatchingService.analyze(id, ""));
                 section.put("posting", analysis.getConditions());
+                Map<Long, String> reasons = reasonsByPosition.get(target.planKey());
+                for (JobMatchVo match : analysis.getMatchList()) {
+                    reasons.computeIfPresent(match.getSourceId(), (id, reason) ->
+                            reason + " · 공고 일치 " + String.join(", ", match.getKeywordList()));
+                }
                 section.put("matches", analysis.getMatchList().stream()
                         .filter(match -> facts.containsKey(match.getSourceId()))
                         .map(match -> Map.of("sourceId", match.getSourceId(), "keywords", match.getKeywordList(),

@@ -67,7 +67,7 @@ async function openGuide(t, handleRequest, handleConnection, onSubmit = () => ({
   })
   await mockAccount(page)
   await page.goto(CATCHUP_BROWSER_URL)
-  await button('가이드 목록').click()
+  await button('내 문서').click()
   await button(guide.title).click()
   await button('문단 1').click()
   opened = true
@@ -77,7 +77,7 @@ async function openGuide(t, handleRequest, handleConnection, onSubmit = () => ({
 
 async function expectGenerationList(page) {
   await page.locator('.toast-stack').getByText('AI가 작업물을 생성하고 있어요.', { exact: true }).waitFor()
-  await page.getByRole('heading', { name: '가이드 목록', exact: true }).waitFor()
+  await page.getByRole('heading', { name: '내 문서', exact: true }).waitFor()
 }
 
 const options = { timeout: 20000, skip: configured ? false : 'Configure the frontend, Playwright and Chromium' }

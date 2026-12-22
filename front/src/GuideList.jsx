@@ -58,21 +58,22 @@ export default function GuideList({ active, revision, onRequestDelete, onOpenGui
   return (
     <main className="career-library-content guide-list" aria-labelledby="guide-list-heading">
       <div className="career-library-heading">
-        <h1 id="guide-list-heading" ref={heading} tabIndex={-1}>가이드 목록</h1>
+        <h1 id="guide-list-heading" ref={heading} tabIndex={-1}>내 문서</h1>
         <button className="button-primary" type="button" onClick={event => onOpenGuide(null, event.currentTarget)}>
-          가이드 생성
+          문서 만들기
         </button>
       </div>
-      {!result && <PageState kind="loading" title="가이드를 불러오는 중이에요." />}
+      <p>제목을 열면 완성본 미리보기, 작성 가이드, 디자인 편집과 버전 이력을 확인할 수 있어요.</p>
+      {!result && <PageState kind="loading" title="문서를 불러오는 중이에요." />}
       {result?.failed && (
-        <PageState kind="error" title="가이드 목록을 불러오지 못했어요.">
+        <PageState kind="error" title="내 문서를 불러오지 못했어요.">
           <button type="button" onClick={() => {
             setResult(null)
             setAttempt(value => value + 1)
           }}>목록 다시 불러오기</button>
         </PageState>
       )}
-      {page?.items.length === 0 && <PageState title="등록된 가이드가 없어요." />}
+      {page?.items.length === 0 && <PageState title="등록된 문서가 없어요." />}
       {page?.items.length > 0 && (
         <ul className="guide-list-items" aria-label="저장된 가이드">
           {page.items.map(guide => (
@@ -93,7 +94,7 @@ export default function GuideList({ active, revision, onRequestDelete, onOpenGui
         </ul>
       )}
       {page?.totalPages > 1 && (
-        <ListPagination label="가이드 목록 페이지" pageNumber={pageNumber} totalPages={page.totalPages}
+        <ListPagination label="내 문서 페이지" pageNumber={pageNumber} totalPages={page.totalPages}
           onChange={nextPage => {
             setResult(null)
             setPageNumber(nextPage)

@@ -65,14 +65,14 @@ test('restores workspace history and protects unsaved changes on back, cancel an
     assert.equal(await page.locator('#name').inputValue(), '소스 초안')
     await button('← 소스 목록').click()
     await button('나가기').click()
-    await button('가이드 목록').click()
+    await button('내 문서').click()
     await page.reload()
-    await button('가이드 생성').click()
-    await page.getByLabel('가이드 유형').selectOption('COVER_LETTER')
+    await button('문서 만들기').click()
+    await page.getByLabel('문서 유형').selectOption('COVER_LETTER')
     await page.goBack()
     await dialog.waitFor()
     await button('나가기').click()
-    await button('가이드 생성').waitFor()
+    await button('문서 만들기').waitFor()
   } finally {
     await browser.close()
   }

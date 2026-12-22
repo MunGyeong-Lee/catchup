@@ -17,7 +17,7 @@ public final class WritingPlanResponse {
     private final String flow;
     @Schema(description = "위치별 sourceIds, direction, tone, length, missing")
     private final Map<String, Map<String, Object>> sections;
-    @Schema(description = "위치별 title, sources ID 및 이름, 기여·성과를 나눌 수 있는 sharedExperienceIds")
+    @Schema(description = "위치별 title, sources ID 및 이름, 후보별 사실 유형과 추천 근거 reasons, 기여·성과를 나눌 수 있는 sharedExperienceIds")
     private final Map<String, Map<String, Object>> positions;
 
     private WritingPlanResponse(WritingPlanVo plan) {

@@ -556,6 +556,7 @@ export default function App() {
   const templateId = screen === 'template-edit' ? id : null
   const guideEditor = screen === 'guide'
   const showGuideList = tab === 'guides'
+  const [review, setReview] = useState(null)
   const [guideToDelete, setGuideToDelete] = useState(null)
   const [guideDeletePending, setGuideDeletePending] = useState(false)
   const [guideDeleteError, setGuideDeleteError] = useState('')
@@ -700,7 +701,8 @@ export default function App() {
     notify('success', 'AI가 작업물을 생성하고 있어요.')
   }
 
-  function openGuide(guideId, trigger) {
+  function openGuide(guideId, trigger, plan) {
+    setReview(plan ? { guideId, plan } : null)
     if (trigger) guideTrigger.current = trigger
     navigate({ screen: 'guide', id: guideId }, guideEditor)
   }
@@ -744,6 +746,7 @@ export default function App() {
       )}
       {guideEditor && (
         <GuideEditor notify={notify} key={id ?? 'new'} guideId={id} sourceTypes={sourceTypes}
+          reviewPlan={review?.guideId === id ? review.plan : null} onReviewClosed={() => setReview(null)}
           onJobAccepted={handleJobAccepted} onRequestDelete={requestGuideDeletion} onOpenGuide={openGuide} onBack={back} />
       )}
       {(showTemplateEditor || templateId !== null) && (

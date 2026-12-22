@@ -54,6 +54,40 @@ public class GuidCreateIntegrationTest {
         }
     }
 
+    /**
+     * 수동 시작은 템플릿이나 AI 연결 없이 문서와 초기 버전만 저장한다.
+     * @param type 문서 유형
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"RESUME", "PORTFOLIO", "CAREER_DESCRIPTION", "COVER_LETTER"})
+    public void startsWithoutTemplate(String type) throws IOException, InterruptedException {
+        Long before = this.jdbcTemplate.queryForObject("SELECT count(*) FROM templates", Long.class);
+        String payload = """
+                {"guid_type":"%s","manual":true,"title":"%sdraft","writing_settings":{"global":{"tone":"직접 선택"}}}
+                """.formatted(type, TITLE_PREFIX);
+        HttpResponse<String> result = this.httpClient.send(this.request(GUID_PATH + "/drafts")
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(payload)).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(result.statusCode()).as(result.body()).isEqualTo(201);
+        long id = this.jsonMapper.readTree(result.body()).at("/response/guid_id").asLong();
+        JsonNode content = this.readContent(id);
+        assertThat(content.at("/writingSettings/overrides/global/tone").asString()).isEqualTo("직접 선택");
+        assertThat(content.at("/templateStructure/pages").size()).isOne();
+        assertThat(content.has("writingPlan")).isFalse();
+        assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM templates", Long.class)).isEqualTo(before);
+        assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM guid_versions WHERE guid_id=?",
+                Long.class, id)).isOne();
+    }
+
+    /** 유형이 없으면 구조 설계나 저장을 시작하지 않는다. */
+    @Test
+    public void rejectsMissingDraftType() throws IOException, InterruptedException {
+        HttpResponse<String> response = this.httpClient.send(this.request(GUID_PATH + "/drafts")
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString("{}")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(400);
+    }
+
     /** 그리드 유형은 공통 응답에 등록 식별자를 반환하고 가이드를 JSONB에 저장한다. */
     @ParameterizedTest
     @ValueSource(strings = {"RESUME", "CAREER_DESCRIPTION", "PORTFOLIO"})

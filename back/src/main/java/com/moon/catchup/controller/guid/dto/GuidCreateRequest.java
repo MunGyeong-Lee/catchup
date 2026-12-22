@@ -33,6 +33,12 @@ import lombok.Getter;
                 @DiscriminatorMapping(value = "COVER_LETTER", schema = CoverLetterGuidCreateRequest.class)
         })
 public abstract sealed class GuidCreateRequest permits GridGuidCreateRequest, CoverLetterGuidCreateRequest {
+    /** 미지정 위치의 사실 후보 자동 선택 여부 */
+    @JsonProperty("auto_materials")
+    @Schema(description = "소재를 생략한 위치에 본인 사실 후보 최대 3개를 연결한다. 명시한 빈 목록과 직접 입력은 유지한다.",
+            defaultValue = "false")
+    private boolean autoMaterials;
+
     /** 작성할 가이드 유형 */
     @JsonProperty("guid_type")
     @Schema(description = "작성할 가이드 유형", requiredMode = Schema.RequiredMode.REQUIRED)

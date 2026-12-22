@@ -339,6 +339,7 @@ public interface GuidDocs {
      */
     @Operation(summary = "가이드 등록",
             description = "선택한 템플릿의 구조와 작성 설정, 레퍼런스 분석을 독립 사본으로 저장합니다. "
+                    + "auto_materials=true이면 소재를 생략한 문항과 텍스트 블록에 유형별 최근 본인 사실 후보를 최대 3개 연결합니다. "
                     + "writing_settings는 문서 위치, 문서 전체, 템플릿 위치, 템플릿 전체, 개인 기본값, AI 순으로 적용합니다. "
                     + "ai=false는 생성 제외, references=[]는 선택 해제이며 레퍼런스는 사실 근거로 사용하지 않습니다. "
                     + "모든 페이지와 각 페이지의 블록 또는 문단을 한 번씩 보내야 하며, "

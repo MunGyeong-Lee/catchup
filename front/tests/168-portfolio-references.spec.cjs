@@ -43,7 +43,7 @@ async function checkReferences(t, type) {
   }
   async function openGuide() {
     await page.goto('/')
-    await button('가이드 목록').click()
+    await button('내 문서').click()
     await button(title).click()
     await page.locator('.portfolio-references[aria-busy="false"]').waitFor()
   }
@@ -81,7 +81,7 @@ async function checkReferences(t, type) {
   await missing.waitFor({ state: 'hidden' })
   const url = await link.getAttribute('href')
   assert.deepEqual(await (await page.request.get(url)).body(), image)
-  await openGuide()
+  await page.reload()
   await link.waitFor()
   await missing.waitFor({ state: 'hidden' })
   const pdf = await page.pdf({ pageRanges: '1' })

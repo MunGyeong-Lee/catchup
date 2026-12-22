@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.moon.catchup.common.http.ApiException;
+import com.moon.catchup.controller.guid.dto.DocumentDraftRequest;
 import com.moon.catchup.controller.guid.dto.GuidBodiesUpdateRequest;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidUpdateRequest;
@@ -19,6 +20,17 @@ import org.springframework.data.domain.Page;
 
 /** 가이드 등록, 조회, 수정과 삭제를 제공한다. */
 public interface GuidService {
+    /**
+     * 검증한 구조를 공용 템플릿 없이 최초 버전과 함께 저장한다.
+     * <p>자동 작성은 소재를 생략한 위치에만 {@link DocumentMaterials}의 후보를 연결한다.
+     * @param req 공통 작성 조건
+     * @param headingList 순서대로 검증한 항목명
+     * @param matchIdList 공고 일치도 순 후보 ID. 자동 매칭을 요청하지 않았으면 null
+     * @return 새 문서 식별자
+     * @throws ApiException 구조 또는 소재 검증 실패
+     */
+    public long createDraft(DocumentDraftRequest req, List<String> headingList, List<Long> matchIdList);
+
     /**
      * 문서별 디자인과 변경 본문을 동일한 버전으로 저장한다.
      * @param guidId 가이드 식별자

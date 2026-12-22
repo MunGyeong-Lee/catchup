@@ -70,7 +70,7 @@ test('controls regeneration scope, locks, failure and retry without calling an A
     return route.abort()
   })
   await page.goto('/')
-  await button('가이드 목록').click()
+  await button('내 문서').click()
   await button(title).click()
   const dialog = page.getByRole('dialog', { name: 'AI 재생성' })
   const mode = name => dialog.getByRole('radio', { name, exact: true })

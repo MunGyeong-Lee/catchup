@@ -6,15 +6,15 @@ import './WritingPlan.css'
 
 const labels = { direction: '작성 방향', tone: '문체', length: '분량', missing: '부족한 정보' }
 
-function PlanDialog({ documentId, updatedAt, onClose, onSaved }) {
+function PlanDialog({ initialPlan, documentId, updatedAt, onClose, onSaved }) {
   const dialog = useRef(null)
   const pending = useRef(null)
   const [plan, setPlan] = useState(null)
   const [proposal, setProposal] = useState(null)
-  const [dirty, setDirty] = useState(false)
+  const [dirty, setDirty] = useState(Boolean(initialPlan?.sections && initialPlan.updatedAt === updatedAt))
   const [saving, setSaving] = useState(false)
   const [generating, setGenerating] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(initialPlan?.error ?? '')
   useUnsavedChanges(dirty)
 
   useEffect(() => {
@@ -23,14 +23,17 @@ function PlanDialog({ documentId, updatedAt, onClose, onSaved }) {
     const controller = new AbortController()
     requestWritingPlan(documentId, 'GET', null, controller.signal).then(result => {
       if (result.updatedAt !== updatedAt) throw new Error('문서가 변경됐어요. 다시 열어 주세요.')
-      setPlan(result)
+      if (initialPlan?.sections && initialPlan.updatedAt !== updatedAt) {
+        setError('문서가 변경되어 최신 계획을 열었어요. 내용을 확인해 주세요.')
+      }
+      setPlan(initialPlan?.updatedAt === updatedAt ? initialPlan : result)
     }).catch(reason => { if (!controller.signal.aborted) setError(reason.message) })
     return () => {
       controller.abort()
       pending.current?.abort()
       modal.close()
     }
-  }, [documentId, updatedAt])
+  }, [documentId, updatedAt, initialPlan])
 
   function close() {
     if (!saving && (!dirty || window.confirm('저장하지 않은 계획을 버릴까요?'))) onClose()
@@ -85,6 +88,7 @@ function PlanDialog({ documentId, updatedAt, onClose, onSaved }) {
     {error && <p role="alert">{error}</p>}
     {plan && !available && <p>AI 작성이 설정된 위치가 없어요.</p>}
     {available && <fieldset disabled={saving}>
+      <p>체크한 소재만 본문에 사용해요. 추천을 제외하려면 체크를 해제하고 다른 후보를 선택하세요.</p>
       <button type="button" disabled={generating} onClick={suggest}>
         {generating ? '계획 생성 중…' : error ? '계획 다시 시도' : 'AI 계획 제안'}
       </button>
@@ -108,10 +112,10 @@ function PlanDialog({ documentId, updatedAt, onClose, onSaved }) {
         return <section key={key}>
           <h3>{page}쪽 · {target.startsWith('b') ? '블록' : '문단'} {target.slice(1)} · {position.title}</h3>
           {Object.entries(position.sources).map(([id, name]) => <label key={id} className="plan-source">
-            <input type="checkbox" checked={section.sourceIds.includes(Number(id))}
+            <input type="checkbox" aria-label={name} checked={section.sourceIds.includes(Number(id))}
               onChange={event => patch({ sourceIds: event.target.checked
                 ? [...section.sourceIds, Number(id)] : section.sourceIds.filter(value => value !== Number(id)) })} />
-            {name}
+            <span>{name}{position.reasons?.[id] && <small> · {position.reasons[id]}</small>}</span>
           </label>)}
           {warning && <p role="status">{warning}</p>}
           {Object.entries(labels).map(([field, label]) => <label key={field}>{label}
@@ -124,11 +128,11 @@ function PlanDialog({ documentId, updatedAt, onClose, onSaved }) {
   </dialog>, document.body)
 }
 
-export default function WritingPlan({ disabled, ...props }) {
-  const [open, setOpen] = useState(false)
+export default function WritingPlan({ disabled, onReviewClosed, ...props }) {
+  const [open, setOpen] = useState(Boolean(props.initialPlan))
   return <div className="plan-entry">
     <button type="button" disabled={disabled} onClick={() => setOpen(true)}>문서 작성 계획</button>
     {disabled && <small> 변경 내용을 저장한 후 계획을 열 수 있어요.</small>}
-    {open && <PlanDialog {...props} onClose={() => setOpen(false)} />}
+    {open && <PlanDialog {...props} onClose={() => { setOpen(false); onReviewClosed?.() }} />}
   </div>
 }

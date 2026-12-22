@@ -55,10 +55,11 @@ test('a new guide can attach a photo and reload the saved layout without changin
   const id = (await response.json()).response.template_id
   const button = name => page.getByRole('button', { name, exact: true })
   await page.goto('/')
-  await button('가이드 목록').click()
-  await button('가이드 생성').click()
+  await button('내 문서').click()
+  await button('문서 만들기').click()
   await page.getByRole('combobox', { name: '템플릿', exact: true }).selectOption(String(id))
-  await page.getByLabel('가이드 제목').fill('사진 가이드')
+  await button('고급 설정').click()
+  await page.getByLabel('문서 제목').fill('사진 가이드')
   const imageSettings = page.getByRole('group', { name: '이미지 파일', exact: true })
   await imageSettings.waitFor()
   await page.locator('.guid-grid-paper button').nth(1).click()
@@ -72,7 +73,7 @@ test('a new guide can attach a photo and reload the saved layout without changin
   await button('90° 회전').click()
   await button('적용').click()
   const created = page.waitForResponse(item => item.request().method() === 'POST' && item.url().endsWith('/api/documents'))
-  await button('가이드 저장').click()
+  await button('직접 작성').click()
   const saved = await created
   assert.equal(saved.status(), 201, await saved.text())
   await page.getByRole('heading', { name: '저장된 가이드' }).waitFor()

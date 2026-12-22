@@ -56,7 +56,7 @@ test('edits card fields on the guide canvas and preserves the source and neighbo
   const before = await request('GET', documentPath)
   const open = async () => {
     await page.goto('/')
-    await button('가이드 목록').click()
+    await button('내 문서').click()
     await button(title).click()
   }
   await open()
