@@ -3,6 +3,7 @@ package com.moon.catchup.service.generation;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -73,6 +74,38 @@ public class PortfolioComponentsTest {
     })
     public void rejectsInvalidResponse(String json) {
         assertThatThrownBy(() -> PortfolioComponents.replace(json, Map.of(), List.of("body"), STYLE))
+                .isInstanceOf(ApiException.class);
+    }
+
+    /**
+     * 공통 서식과 구조만 저장하고 제공자가 전달한 원본 사진·좌표 변경은 무시한다.
+     * @param type 편집 가능한 묶음 유형
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"COLUMNS", "TABLE", "TAGS", "TIMELINE"})
+    public void storesEditableFieldsWithoutImages(String type) {
+        String answer = """
+                {"areas":[{"areaId":"body","components":[
+                  {"type":"TEXT","role":"heading","text":"제목"},
+                  {"type":"TEXT","role":"body","list":"NUMBER","align":"RIGHT","text":"목록"},
+                  {"type":"%s","x":100,"photo":"data:image","items":[{"label":"기술","value":"Java"}]}]}]}
+                """.formatted(type);
+        Map<String, Object> common = new LinkedHashMap<>();
+        Map<?, ?> plan = (Map<?, ?>) PortfolioComponents.plan(PLAN).get("commonStyle");
+        plan.forEach((key, value) -> common.put((String) key, value));
+        Map<String, Object> block = PortfolioComponents.replace(answer, Map.of("x", 2), List.of("body"), common);
+        assertThat(block).containsEntry("x", 2);
+        assertThat(block.toString()).contains("variant=" + type, "list=NUMBER", "align=RIGHT", "fontSize=22")
+                .doesNotContain("data:image");
+        assertThat(DocumentExportInputReader.getDefaultContent(block)).isEqualTo("제목\n목록\n기술 Java");
+    }
+
+    /** 임의 목록과 원본 이미지 지시를 거절한다. */
+    @Test
+    public void rejectsUnknownDisplayOptions() {
+        assertThatThrownBy(() -> PortfolioComponents.replace(BODY.replace("\"role\"", "\"list\":\"HTML\",\"role\""),
+                Map.of(), List.of("body"), STYLE)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> PortfolioComponents.plan(PLAN.replace("\"gap\"", "\"elements\":[\"IMAGE\"],\"gap\"")))
                 .isInstanceOf(ApiException.class);
     }
 

@@ -91,14 +91,15 @@ public class PortfolioGenerator {
             RegenerationMode mode = input.getRegenerationMode();
             boolean restricted = mode == RegenerationMode.BODY || mode == RegenerationMode.DESIGN;
             String prompt = blockPrompt(input, target, key, selected, common, capacity, previous, restricted);
+            prompt += "\n문서 전반의 권장 표현: " + common.getOrDefault("elements", List.of());
             if (mode != null) {
                 prompt += "\n재생성 범위: " + mode + "\n추가 요청: " + input.getInstructions()
                         + "\n현재 구성: " + PortfolioRegeneration.describe(block, selected, mode);
-                if (reusePlan) prompt += "\n기존 디자인 분석: " + first.get("designAnalysis");
             }
             GenerationEvidence evidence = new GenerationEvidence(target);
             if (mode != RegenerationMode.DESIGN) {
-                prompt += "\n" + evidence.instructions() + "\nTEXT의 text와 카드 value는 문장별 근거를 붙여 작성하고 카드 제목은 성과, label은 항목으로 쓴다.";
+                prompt += "\n" + evidence.instructions()
+                        + "\nTEXT의 text와 모든 value에 근거를 붙인다. METRIC_CARD만 제목은 성과, label은 항목으로 쓴다.";
             }
             String response = this.aiParagraphGenerationProvider.generatePortfolio(job.getRequesterId(),
                     job.getConnectionId(), prompt, List.of(), false);
@@ -173,6 +174,11 @@ public class PortfolioGenerator {
                     continue;
                 }
                 ((ObjectNode) component).put("text", text);
+            } else if (PortfolioComponents.isGroup(component.path("type").asString())) {
+                if (!resolveGroup((ObjectNode) component, evidence)) {
+                    removed = true;
+                    continue;
+                }
             } else if ("METRIC_CARD".equals(component.path("type").asString())) {
                 ArrayNode itemList = JSON.createArrayNode();
                 for (JsonNode item : component.path("items")) {
@@ -200,6 +206,44 @@ public class PortfolioGenerator {
     }
 
     /**
+     * 묶음의 각 값을 검증하고 자격증은 같은 근거의 이름과 취득일을 별도 편집 칸으로 만든다.
+     * @param component 제공자의 다단·표·태그·타임라인
+     * @param evidence 현재 블록에 허용된 사실
+     * @return 검증을 통과한 항목이 하나 이상 있는지 여부
+     * @throws ApiException 항목 배열을 생략하거나 비운 경우
+     */
+    private static boolean resolveGroup(ObjectNode component, GenerationEvidence evidence) {
+        if (!component.path("items").isArray() || component.path("items").isEmpty()) {
+            throw new ApiException(ErrorCode.AI_GENERATION_INVALID_RESPONSE);
+        }
+        ArrayNode itemList = JSON.createArrayNode();
+        boolean certificates = true;
+        for (JsonNode item : component.path("items")) {
+            String key = item.path("value").asString("").strip();
+            String value = evidence.resolve(key);
+            if (value.isEmpty()) continue;
+            ObjectNode field = itemList.addObject();
+            if (key.matches("[0-9]+:certificate") && value.lastIndexOf(' ') > 0) {
+                int date = value.lastIndexOf(' ');
+                field.put("label", value.substring(0, date)).put("value", value.substring(date + 1));
+            } else {
+                certificates = false;
+                if (!"TAGS".equals(component.path("type").asString())) {
+                    String label = item.path("label").asString("");
+                    if (key.matches("\\[[0-9]+:experience[.]contribution].*")) label = "기여";
+                    else if (key.matches("\\[[0-9]+:experience[.]outcome].*")) label = "성과";
+                    else if (!List.of("기간", "기술", "역할", "프로젝트", "기관", "경험").contains(label)) label = "경험";
+                    field.put("label", label);
+                }
+                field.put("value", value);
+            }
+        }
+        component.set("items", itemList);
+        component.put("certificates", certificates);
+        return !itemList.isEmpty();
+    }
+
+    /**
      * 본문 재생성은 기존 ID와 카드 개수를 유지하고 생략한 값만 저장된 문구로 돌린다.
      * @param components 본문 교체 목록
      * @param evidence 해당 블록의 근거
@@ -219,8 +263,15 @@ public class PortfolioGenerator {
             int index = 0;
             for (JsonNode item : component.path("items")) {
                 JsonNode old = previous.path("items").path(index++);
-                String value = evidence.resolve(item.path("value").asString());
-                ((ObjectNode) item).put("label", old.path("label").asString())
+                String key = item.path("value").asString();
+                String value = evidence.resolve(key);
+                String label = old.path("label").asString("");
+                if (previous.has("variant") && key.matches("[0-9]+:certificate") && value.lastIndexOf(' ') > 0) {
+                    int date = value.lastIndexOf(' ');
+                    label = value.substring(0, date);
+                    value = value.substring(date + 1);
+                }
+                ((ObjectNode) item).put("label", label)
                         .put("value", value.isEmpty() ? old.path("value").asString() : value);
             }
         }
@@ -245,10 +296,16 @@ public class PortfolioGenerator {
                   "subheading":{"fontSize":14,"bold":true,"color":"#223344"},
                   "body":{"fontSize":11,"bold":false,"color":"#333333"},
                   "accentColor":"#005599","cardColor":"#eef4ff","dividerColor":"#ccddee","radius":2,"gap":3}}
+                참고 범위 안에서 반복할 표현을 commonStyle.elements 배열로 선택한다.
+                허용어는 BULLET, NUMBER, DIVIDER, METRIC_CARD, TABLE, COLUMNS, TAGS, TIMELINE이다.
+                문서 유형에 맞춰 제목과 부제와 본문의 크기와 굵기 차이를 정하고 모든 페이지에 동일하게 적용한다.
+                작성 계획과 표현 참고 범위: %s
                 제목: %s
                 문서 요청: %s
                 페이지:블록 순서와 역할 및 지침: %s
-                """.formatted(input.getGuidType(), input.getTitle(), portfolio.getDesignBrief(), JSON.writeValueAsString(portfolio.getBlockList()));
+                """.formatted(input.getGuidType(), JSON.writeValueAsString(input.getTargetList().stream()
+                        .map(GenerationTargetInputVo::getPreferences).toList()), input.getTitle(),
+                        portfolio.getDesignBrief(), JSON.writeValueAsString(portfolio.getBlockList()));
         if (!input.getInstructions().isBlank()) prompt += "\n전체 재생성 추가 요청: " + input.getInstructions();
         return PortfolioComponents.plan(this.aiParagraphGenerationProvider.generatePortfolio(job.getRequesterId(),
                 job.getConnectionId(), prompt, imageList, true));
@@ -273,6 +330,14 @@ public class PortfolioGenerator {
                 선택 ID를 각각 정확히 한 번 포함한 {"areas":[{"areaId":"선택 ID","components":[...]}]} 형태의 JSON만 반환한다.
                 지원하는 요소를 순서대로 조합한다. 아래 예시의 필드는 모두 필수이며 text, label, value는 문자열이다.
                 {"type":"TEXT","role":"body","text":"본문"} role은 heading, subheading, body 중 하나.
+                TEXT에는 list(NONE, BULLET, NUMBER), align(LEFT, CENTER, RIGHT, JUSTIFY)을 선택 지정한다.
+                프로젝트는 제목(heading), 기간·역할·기술(subheading), 기여와 성과(서로 다른 BULLET) 순으로 구성한다.
+                제목과 메타 정보에도 근거를 붙인다. 공통 역할별 글자 크기와 굵기를 사용한다.
+                {"type":"COLUMNS","items":[{"label":"기술","value":"근거가 있는 내용"}]}
+                같은 형식의 TABLE(두 열 표), TAGS(가로 태그), TIMELINE(시간순), COLUMNS(다단)를 선택한다.
+                각 value는 근거 키가 붙은 문장이다. label은 기간, 기술, 역할, 기여, 성과, 프로젝트, 기관, 경험 중 선택한다.
+                자격증은 COLUMNS 항목마다 value에 자격증 키만 쓴다. 서버가 이름과 원본 날짜를 두 칸으로 나눈다.
+                이미지·좌표·새 블록은 반환하지 않는다. 등록 이미지와 배치는 유지한다. 참조는 표현만 참고한다.
                 {"type":"DIVIDER"}는 문단이나 카드 사이에서만 사용한다. 첫 요소, 마지막 요소, 연속 사용은 금지한다.
                 {"type":"METRIC_CARD","title":"성과","direction":"ROW","items":[{"label":"항목","value":"값"}]}
                 카드는 명시된 지표를 강조할 때만 사용한다. 항목 1개 이상, 방향은 ROW 또는 COLUMN.

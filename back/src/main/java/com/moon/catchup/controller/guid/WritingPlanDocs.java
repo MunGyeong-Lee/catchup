@@ -16,7 +16,8 @@ import lombok.Getter;
 public interface WritingPlanDocs {
     @Operation(summary = "템플릿 없는 문서 만들기", description = "유형과 작성 규칙으로 항목 순서를 설계해 "
             + "문서와 최초 버전만 저장한다. 소재 미지정 시 유형별 최근 본인 이력·경험·자격증 중 위치별 최대 3개를 연결한다. "
-            + "지원회사만 지정하면 공고와 일치하는 자료로 한정한다. 빈 source_ids, 직접 입력 또는 auto_materials=false는 자동 배정하지 않는다. manual이면 연결과 자동 배정 없이 시작한다. 계획·본문·디자인은 생성하지 않는다.")
+            + "지원회사만 지정하면 공고와 일치하는 자료로 한정한다. 빈 source_ids, 직접 입력 또는 auto_materials=false는 자동 배정하지 않는다. manual이면 연결과 자동 배정 없이 시작한다. 그리드형 AI 초안은 빈 작성 영역만 준비한다. "
+            + "두 열 배치와 프로젝트별 반복은 각각 명시한 경우만 적용한다. 계획·본문·완성 디자인은 생성하지 않는다.")
     @ApiResponse(responseCode = "201", description = "새 문서 식별자",
             content = @Content(schema = @Schema(implementation = DraftEnvelope.class)))
     @ApiResponse(responseCode = "400", description = "유형 누락 또는 작성 조건 오류")

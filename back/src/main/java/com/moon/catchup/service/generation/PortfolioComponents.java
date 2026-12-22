@@ -15,6 +15,17 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** AI 응답의 허용된 값만 편집 가능한 포트폴리오 요소로 변환한다. */
 public final class PortfolioComponents {
+    private static final Set<String> GROUP_TYPES = Set.of("COLUMNS", "TABLE", "TAGS", "TIMELINE");
+
+    /**
+     * 카드 필드를 공유하는 편집 가능한 구조인지 확인한다.
+     * @param type 생성 응답의 요소 유형
+     * @return 여러 항목을 담는 구조 여부
+     */
+    public static boolean isGroup(String type) {
+        return GROUP_TYPES.contains(type);
+    }
+
     private static final List<String> ROLES = List.of("heading", "subheading", "body");
     private static final TypeReference<Map<String, Object>> OBJECT = new TypeReference<>() {};
 
@@ -67,6 +78,17 @@ public final class PortfolioComponents {
         }
         for (String key : List.of("accentColor", "cardColor", "dividerColor")) common.put(key, color(style.get(key)));
         for (String key : List.of("radius", "gap")) common.put(key, number(style.get(key), 0, 297));
+        if (style.containsKey("elements")) {
+            List<String> elementList = new ArrayList<>();
+            for (Object entry : list(style.get("elements"))) {
+                String element = text(entry);
+                if (!isGroup(element) && !Set.of("BULLET", "NUMBER", "DIVIDER", "METRIC_CARD").contains(element)) {
+                    throw invalid();
+                }
+                if (!elementList.contains(element)) elementList.add(element);
+            }
+            common.put("elements", elementList);
+        }
         return Map.of("commonStyle", common, "designAnalysis", text(plan.get("designAnalysis")));
     }
 
@@ -160,6 +182,16 @@ public final class PortfolioComponents {
                     if (!requested) throw invalid();
                     run.put("color", color(item.get("color")));
                 }
+                if (item.containsKey("list")) {
+                    String list = text(item.get("list"));
+                    if (!Set.of("NONE", "BULLET", "NUMBER").contains(list)) throw invalid();
+                    result.put("list", list);
+                }
+                if (item.containsKey("align")) {
+                    String align = text(item.get("align"));
+                    if (!Set.of("LEFT", "RIGHT", "CENTER", "JUSTIFY").contains(align)) throw invalid();
+                    result.put("align", align);
+                }
                 run.put("text", body);
                 result.put("role", role);
                 result.put("text", body);
@@ -170,6 +202,36 @@ public final class PortfolioComponents {
                 result.put("width", 1);
                 result.put("color", common.get("dividerColor"));
                 result.put("style", "SOLID");
+            }
+            case "COLUMNS", "TABLE", "TAGS", "TIMELINE" -> {
+                // 기존 편집기와 버전 읽기 경로에서도 모든 셀을 편집할 수 있게 카드 필드로 저장한다.
+                result.put("type", "METRIC_CARD");
+                result.put("variant", type);
+                result.put("direction", "TAGS".equals(type) ? "ROW" : "COLUMN");
+                List<Map<String, Object>> fieldList = new ArrayList<>();
+                for (Object entry : list(item.get("items"))) {
+                    Map<?, ?> field = object(entry);
+                    Map<String, Object> cell = new LinkedHashMap<>();
+                    if (field.containsKey("label")) {
+                        cell.put("label", text(field.get("label")));
+                        cell.put("labelStyle", Map.of("bold", true, "color", common.get("accentColor"),
+                                "fontSize", object(common.get("body")).get("fontSize")));
+                    }
+                    cell.put("value", text(field.get("value")));
+                    Map<String, Object> valueStyle = copy(object(common.get("body")), List.of("fontSize", "bold", "color"));
+                    if ("TAGS".equals(type)) {
+                        valueStyle.put("color", common.get("accentColor"));
+                        valueStyle.put("bold", true);
+                    }
+                    cell.put("valueStyle", valueStyle);
+                    fieldList.add(cell);
+                }
+                if (fieldList.isEmpty()) throw invalid();
+                result.put("items", fieldList);
+                if (Boolean.TRUE.equals(item.get("certificates"))) {
+                    result.put("title", "Certifications");
+                    result.put("titleStyle", common.get("subheading"));
+                }
             }
             case "METRIC_CARD" -> {
                 result.put("title", text(item.get("title")));

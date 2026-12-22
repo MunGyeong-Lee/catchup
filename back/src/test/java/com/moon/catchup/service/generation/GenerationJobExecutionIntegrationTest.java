@@ -414,7 +414,8 @@ public class GenerationJobExecutionIntegrationTest {
         verify(this.aiParagraphGenerationProvider).generatePortfolio(any(), any(), anyString(), eq(List.of(image)), eq(true));
         ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
         verify(this.aiParagraphGenerationProvider).generatePortfolio(any(), any(), prompt.capture(), eq(List.of()), eq(false));
-        assertThat(prompt.getValue()).contains("수동 내용").doesNotContain(image, "private.jpg", "간결한 네이비");
+        assertThat(prompt.getValue()).contains("수동 내용", "COLUMNS", "TAGS", "TIMELINE", "TABLE", "BULLET", "NUMBER")
+                .doesNotContain(image, "private.jpg", "간결한 네이비");
         assertThat(this.guidService.getBodyList(this.guidId)).hasSize(1);
     }
 
@@ -442,13 +443,29 @@ public class GenerationJobExecutionIntegrationTest {
                           {"type":"TEXT","role":"body","text":"정보처리기사"},
                           {"type":"TEXT","role":"body","text":"ADsP"},
                           {"type":"TEXT","role":"body","text":"SQLD 2024.09.20"},
-                          {"type":"TEXT","role":"body","text":"%d:certificate"},
+                          {"type":"COLUMNS","items":[{"label":"외부회사","value":"%d:certificate"},
+                            {"value":"999999:certificate"}]},
                           {"type":"TEXT","role":"body","text":"외부회사 React 80%%"}]}]}
                         """.formatted(certificateId));
         this.runGeneration(this.generationInputService.createForSelected(this.guidId,
                 List.of(GenerationTargetVo.ofBlock(1, 1))));
         assertThat(this.guidService.getBodyList(this.guidId)).extracting(GuidBodyVo::getText)
-                .containsExactly("고정 문구\nSQLD 2024.06.21");
+                .containsExactly("고정 문구\nCertifications\nSQLD 2024.06.21");
+        assertThat(this.portfolioDesign()).contains("COLUMNS", "label", "value").doesNotContain("외부회사");
+    }
+
+    /** 이전 버전에서 직접 저장한 본문과 요소가 다르면 최초 생성도 덮어쓸 수 없다. */
+    @Test
+    public void protectsDetachedManualBodyBeforeDesign() {
+        this.insertPortfolio("네이비");
+        this.jdbcTemplate.update("""
+                UPDATE guids SET content = jsonb_set(content, '{bodies}',
+                    '[{"pageNumber":1,"targetId":1,"text":"직접 쓴 원문"}]'::jsonb) WHERE guid_id = ?
+                """, this.guidId);
+        assertThatThrownBy(() -> this.generationInputService.createForAll(this.guidId))
+                .isInstanceOf(ApiException.class);
+        assertThat(this.guidService.getBodyList(this.guidId)).extracting(GuidBodyVo::getText)
+                .containsExactly("직접 쓴 원문");
     }
 
     /** 공통 설계 직후 참조 파일이 바뀌면 기존 문서에 결과를 덮어쓰지 않는다. */

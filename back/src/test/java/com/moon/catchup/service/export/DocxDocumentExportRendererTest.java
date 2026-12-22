@@ -10,6 +10,9 @@ import com.moon.catchup.domain.export.DocumentExportInputVo.TableVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.TextVo;
 import com.moon.catchup.domain.template.GridTemplateBlockPlacementVo;
 import com.moon.catchup.domain.template.TemplatePageOrientation;
+import org.apache.fontbox.ttf.CmapLookup;
+import org.apache.fontbox.ttf.TTFParser;
+import org.apache.fontbox.ttf.TrueTypeFont;
 import org.apache.poi.xwpf.usermodel.IBodyElement;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.apache.poi.xwpf.usermodel.XWPFParagraph;
@@ -31,15 +34,19 @@ import org.openxmlformats.schemas.wordprocessingml.x2006.main.STVAnchor;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.ZipFile;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -56,6 +63,73 @@ public class DocxDocumentExportRendererTest {
 
     @TempDir
     private Path outputDirectory;
+
+    /** 실제 압축 파일의 관계와 글꼴 키를 사용해 본문·링크·표의 유니코드 매핑을 검증한다. */
+    @Test
+    public void embedsOnlyUsedGlyphsForTextLinksAndCells() throws IOException {
+        String text = "정산 https://example.org";
+        DocumentExportInputVo input = DocumentExportInputVo.of("문서", List.of(
+                PageVo.of(TemplatePageOrientation.PORTRAIT, List.of(TextVo.of(text, null),
+                        TableVo.of(List.of("기여"), List.of(List.of("성과")), null)))));
+        Path path = this.render(input, "subset.docx");
+        try (ZipFile archive = new ZipFile(path.toFile())) {
+            assertThat(readXml(archive, "word/_rels/document.xml.rels")).contains("fontTable.xml");
+            assertThat(readXml(archive, "word/_rels/fontTable.xml.rels")).contains("fonts/NotoSansKR.odttf");
+            assertThat(readXml(archive, "word/settings.xml")).contains("embedTrueTypeFonts", "saveSubsetFonts");
+            String table = readXml(archive, "word/fontTable.xml");
+            assertThat(table).contains("Noto Sans KR", "embedRegular", "w:subsetted=\"true\"");
+            byte[] bytes = decodeFont(archive, table);
+            try (TrueTypeFont font = new TTFParser().parseEmbedded(new ByteArrayInputStream(bytes))) {
+                assertThat(font.getNaming().getFontFamily()).isEqualTo(DocumentRenderingSettings.KOREAN_FONT_FAMILY);
+                CmapLookup cmap = font.getUnicodeCmapLookup();
+                (text + "기여성과").codePoints().forEach(code -> assertThat(cmap.getGlyphId(code)).isPositive());
+                assertThat(cmap.getGlyphId('힣')).isZero();
+            }
+        }
+    }
+
+    /** BMP 밖에 있는 지원 문자는 원본 TTF를 포함해 보존한다. */
+    @Test
+    public void embedsOriginalForSupplementaryGlyph() throws IOException {
+        DocumentExportInputVo input = DocumentExportInputVo.of("문서", List.of(
+                PageVo.of(TemplatePageOrientation.PORTRAIT, List.of(TextVo.of(Character.toString(0x1f100), null)))));
+        try (ZipFile archive = new ZipFile(this.render(input, "full.docx").toFile());
+             InputStream original = DocumentRenderingSettings.openKoreanFont()) {
+            String table = readXml(archive, "word/fontTable.xml");
+            assertThat(table).contains("w:subsetted=\"false\"");
+            assertThat(decodeFont(archive, table)).isEqualTo(original.readAllBytes());
+        }
+    }
+
+    /**
+     * 패키지 내부 XML을 읽는다.
+     * @param archive 출력한 DOCX
+     * @param name 문서 내부 경로
+     * @return UTF-8 XML
+     * @throws IOException 파일을 읽을 수 없는 경우
+     */
+    private static String readXml(ZipFile archive, String name) throws IOException {
+        try (InputStream input = archive.getInputStream(archive.getEntry(name))) {
+            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    /**
+     * 문서의 글꼴 키로 처음 32바이트를 복원한다.
+     * @param archive 출력한 DOCX
+     * @param table 글꼴 키가 포함된 XML
+     * @return 복원한 TTF
+     * @throws IOException 글꼴을 읽을 수 없는 경우
+     */
+    private static byte[] decodeFont(ZipFile archive, String table) throws IOException {
+        String key = table.substring(table.indexOf('{') + 1, table.indexOf('}')).replace("-", "");
+        byte[] mask = HexFormat.of().parseHex(key);
+        try (InputStream input = archive.getInputStream(archive.getEntry("word/fonts/NotoSansKR.odttf"))) {
+            byte[] bytes = input.readAllBytes();
+            for (int index = 0; index < 32; index++) bytes[index] ^= mask[15 - index % 16];
+            return bytes;
+        }
+    }
 
     @Test
     public void rendersAndReopensContractFixtureWithEditableKoreanTextAndTable() throws IOException {

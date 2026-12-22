@@ -11,6 +11,8 @@ import com.moon.catchup.domain.export.DocumentExportInputVo.TableVo;
 import com.moon.catchup.domain.export.DocumentExportInputVo.TextVo;
 import com.moon.catchup.domain.export.DocumentTextStyleVo;
 import com.moon.catchup.domain.template.TemplatePageOrientation;
+import org.apache.fontbox.ttf.TTFParser;
+import org.apache.fontbox.ttf.TrueTypeFont;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.font.PDType0Font;
 import org.apache.poi.common.usermodel.PictureType;
@@ -70,12 +72,13 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
      * <p>페이지마다 새 A4 구역을 만들고 배치가 있는 문단과 그리드 그림은 Word 프레임,
      * 표는 부동 표로 출력한다. 자유 배치 사진은 블록 장식과 같은 문단에 표시 순서대로 고정한다.
      * 여백과 빈칸을 포함하는 PDF와 같은 좌표를 사용한다.
+     * 마지막 페이지 배치가 끝나면 측정에 사용한 글꼴에서 {@link DocxEmbeddedFont}가 서브셋을 만든다.
      * 배치가 없는 자기소개서 문단은 기존처럼 읽기 순서로 흐르게 둔다.
      *
      * @param input 변환 서비스가 검증한 입력. 이미지 원본은 PNG
      * @param format DOCX 출력 형식
      * @param outputFileList {@link DocumentExportResult#render}가 할당한 단일 파일
-     * @throws IOException 그림 추가 또는 파일 기록에 실패한 경우
+     * @throws IOException 그림·글꼴 포함 또는 파일 기록에 실패한 경우
      * @throws IllegalArgumentException 출력 형식이 DOCX가 아닌 경우
      */
     @Override
@@ -86,8 +89,9 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
         }
 
         try (XWPFDocument document = new XWPFDocument(); PDDocument metrics = new PDDocument();
-             InputStream fontStream = DocumentRenderingSettings.openKoreanFont()) {
-            PDType0Font font = PDType0Font.load(metrics, fontStream, true);
+             InputStream fontStream = DocumentRenderingSettings.openKoreanFont();
+             TrueTypeFont sourceFont = new TTFParser().parseEmbedded(fontStream)) {
+            PDType0Font font = PDType0Font.load(metrics, sourceFont, true);
             document.getProperties().getCoreProperties().setTitle(input.getTitle());
             List<PageVo> pageList = input.getPages();
             for (int pageIndex = 0; pageIndex < pageList.size(); pageIndex++) {
@@ -141,11 +145,12 @@ public final class DocxDocumentExportRenderer implements DocumentExportRenderer 
                 setPageLayout(section, orientation, page);
             }
 
+            DocxEmbeddedFont.embed(document, sourceFont);
             try (OutputStream outputStream = Files.newOutputStream(outputFileList.getFirst())) {
                 document.write(outputStream);
             }
         } catch (InvalidFormatException failure) {
-            throw new IOException("Failed to add a PNG to DOCX", failure);
+            throw new IOException("Failed to add a document resource to DOCX", failure);
         }
     }
 

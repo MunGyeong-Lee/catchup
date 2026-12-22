@@ -25,7 +25,8 @@ public interface DocumentExportDocs {
      * @throws IOException 파일 전송이나 정리에 실패한 경우
      */
     @Operation(summary = "저장 문서 다운로드", description = "저장된 한 버전을 매번 변환합니다. JPG는 실제 출력 한 장이면 JPG, "
-            + "여러 장이면 page-0001.jpg부터 순서대로 담은 ZIP입니다. 기본 제한은 조회와 변환 합계 60초, 인스턴스당 동시 2건입니다.")
+            + "여러 장이면 page-0001.jpg부터 순서대로 담은 ZIP입니다. 기본 제한은 조회와 변환 합계 60초, 인스턴스당 동시 2건입니다. "
+            + "본문이 있는 DOCX에는 Noto Sans KR 글꼴을 포함합니다. 내장 글꼴 지원 여부에 따라 표시가 달라질 수 있습니다.")
     @ApiResponse(responseCode = "200", description = "변환된 파일 한 개",
             headers = @Header(name = "Content-Disposition", description = "attachment 및 UTF-8 파일명",
                     schema = @Schema(type = "string")),
@@ -64,6 +65,7 @@ public interface DocumentExportDocs {
      */
     @Operation(summary = "완성본 미리보기 및 선택 다운로드", description = "요청한 페이지 디자인과 본문은 출력에만 적용하며 원본과 이력은 변경하지 않습니다. "
             + "PDF 미리보기는 경계 밖의 내용을 잘라 표시하고, 다운로드는 초과 시 모든 형식에서 거부합니다. "
+            + "DOCX에는 선택한 페이지의 본문에 사용한 Noto Sans KR 글꼴을 포함합니다. 서브셋으로 표현할 수 없으면 전체 글꼴을 포함합니다. "
             + "선택한 원본 페이지는 문서 순서로 출력합니다. 여러 장의 JPG는 ZIP 파일로 제공합니다.")
     @ApiResponse(responseCode = "200", description = "변환 파일. 미리보기 초과 위치는 X-Document-Overflow에 최대 80건 제공",
             headers = @Header(name = "Content-Disposition", description = "attachment 및 UTF-8 파일명",

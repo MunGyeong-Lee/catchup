@@ -68,11 +68,14 @@ export async function selectCreationMaterials(request, edits, automatic, signal)
   }
 }
 
-export async function createDocument({ templateId, template, title, edits, designs, mode, automatic, signal }) {
+export async function createDocument({ templateId, template, draftDesign, title, edits, designs, mode, automatic, signal }) {
   const request = buildGuideRequest(templateId, template, title, edits)
   const autoMaterials = automatic && mode !== 'MANUAL'
   await selectCreationMaterials(request, edits, autoMaterials, signal)
   const payload = templateId ? { ...request, designs } : draftPayload(request, mode === 'MANUAL')
+  if (!templateId && mode !== 'MANUAL' && !isParagraphTemplate(template.documentType)) {
+    Object.assign(payload, draftDesign)
+  }
   payload.auto_materials = autoMaterials
   const response = await apiFetch(templateId ? '/api/documents' : '/api/documents/drafts', {
     method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),

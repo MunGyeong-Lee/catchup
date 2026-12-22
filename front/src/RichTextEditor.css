@@ -42,6 +42,12 @@
 .rich-card[data-direction='ROW'] { grid-template-columns: repeat(var(--card-count), 1fr); }
 .rich-card[data-direction='ROW'] [data-card-field='label'] { grid-row: 2; }
 .rich-card[data-direction='ROW'] [data-card-field='value'] { grid-row: 3; }
+.rich-card[data-variant]:not([data-direction='ROW']) { grid-template-columns: 32fr 68fr; }
+.rich-card[data-variant='COLUMNS'][data-direction='COLUMN'] { grid-template-columns: 1fr 1fr; }
+.rich-card[data-variant] [data-card-field] { overflow-wrap: anywhere; }
+.rich-card[data-variant='TABLE'] [data-card-field] { border-bottom: 1px solid currentColor; }
+.rich-card[data-variant='TIMELINE'] [data-card-field='label'] { border-left: .2em solid currentColor; padding-left: .4em; }
+.rich-card[data-variant='TAGS'] [data-card-field='value'] { text-align: center; }
 .rich-tools {
   position: fixed;
   z-index: 2147483647;

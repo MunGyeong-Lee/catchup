@@ -218,7 +218,7 @@ public class GenerationInputService {
      * @param bodyByPosition 저장된 본문
      * @param mode 재생성 범위 또는 최초 생성이면 null
      * @return 문서 디자인 요청과 버전이 고정된 입력
-     * @throws ApiException 잘못된 영역을 선택하거나 문서 전체 디자인 가이드가 없는 경우
+     * @throws ApiException 영역이나 디자인 요청이 유효하지 않거나 저장한 본문과 편집 요소가 다른 경우
      */
     private GenerationInputVo createPortfolio(GuidVo guid, GridGuidContentVo grid, Set<GenerationTargetVo> requestedTargets,
             Map<GenerationContextVo, Supplier<GenerationTargetInputVo>> inputsByContext,
@@ -272,7 +272,7 @@ public class GenerationInputService {
                 areaIdList = areaIdList.stream()
                         .filter(id -> mode == null ? !generated.contains(id) : generated.contains(id)).toList();
                 if (areaIdList.isEmpty()) continue;
-                if (mode != null && mode != RegenerationMode.ALL && existing != null && !existing.isBlank()
+                if (existing != null && !existing.isBlank()
                         && !existing.equals(DocumentExportInputReader.getDefaultContent(layout))) {
                     throw new ApiException(ErrorCode.GUID_BODY_CONFLICT);
                 }

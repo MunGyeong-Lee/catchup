@@ -23,6 +23,7 @@ public interface GuidService {
     /**
      * 검증한 구조를 공용 템플릿 없이 최초 버전과 함께 저장한다.
      * <p>자동 작성은 소재를 생략한 위치에만 {@link DocumentMaterials}의 후보를 연결한다.
+     * 그리드형 AI 초안은 {@link DraftLayout}에서 빈 위치를 만들고 사용자가 허용한 프로젝트만 분리한다.
      * @param req 공통 작성 조건
      * @param headingList 순서대로 검증한 항목명
      * @param matchIdList 공고 일치도 순 후보 ID. 자동 매칭을 요청하지 않았으면 null

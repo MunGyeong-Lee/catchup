@@ -187,7 +187,9 @@ public final class PortfolioRegeneration {
             Map<String, Object> field = object(fieldList.get(index));
             if (!field.keySet().equals(Set.of("label", "value"))) throw invalid();
             Map<String, Object> previous = object(previousList.get(index));
-            previous.put("label", required(field.get("label")));
+            if (previous.containsKey("label") || !"".equals(field.get("label"))) {
+                previous.put("label", required(field.get("label")));
+            }
             previous.put("value", required(field.get("value")));
             updatedList.add(previous);
         }
