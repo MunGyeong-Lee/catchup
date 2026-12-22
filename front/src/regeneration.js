@@ -1,3 +1,4 @@
+import { resolveField, writingMode } from './writingScopes.js'
 import { writingAreas } from './writingAreas.js'
 
 export const regenerationModes = {
@@ -27,12 +28,13 @@ export function regenerationOptions(template, bodies, designMode = usesDesignPla
   template.pages.forEach((page, index) => {
     const pageNumber = index + 1
     page.paragraphs?.forEach((id, position) => {
+      if (resolveField(template.writing, `p${page.id}_${id}`, 'ai').value === false) return
       const key = pageNumber + ':' + id
       if (bodies[key]?.trim()) body.push({ key, label: `${pageNumber}번 문항 · 문단 ${position + 1}`,
         target: { page_number: pageNumber, paragraph_id: id } })
     })
     page.blocks?.forEach((block, position) => {
-      if (block.type !== 'TEXT') return
+      if (block.type !== 'TEXT' || resolveField(template.writing, 'b' + block.id, 'ai').value === false) return
       const key = pageNumber + ':' + block.id
       const label = `${pageNumber}페이지 · ${block.title || '블록 ' + (position + 1)}`
       const target = { page_number: pageNumber, block_id: block.id }
@@ -41,7 +43,7 @@ export function regenerationOptions(template, bodies, designMode = usesDesignPla
         return
       }
       const design = page.design?.blocks[block.id]
-      if (design?.mode !== 'AI') return
+      if (!design || writingMode(template.writing, block.id, design) !== 'AI') return
       let generated = false
       for (const area of writingAreas(design)) {
         const items = generatedItems(design, area.id)

@@ -1,6 +1,8 @@
 package com.moon.catchup.domain.generation;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -16,11 +18,13 @@ public final class GenerationTargetInputVo {
     private final GenerationSourceInputVo writingStyle;
     private final String directWritingStyle;
     private final String example;
+    private final Map<String, Object> preferences;
     private final String pageGuidelines;
     private final String paragraphGuidelines;
 
     /**
      * 대상 문맥과 해당 위치에 적용할 불변 작성 입력을 초기화한다.
+     * @param preferences 상속을 적용한 작성 조건과 레퍼런스 분석
      * @param current 대상의 현재 본문과 위치
      * @param materialList 선택한 소재 소스
      * @param referenceList 분리된 참고 자료. 구형 입력은 소재에서 분리한다
@@ -33,6 +37,7 @@ public final class GenerationTargetInputVo {
      */
     @JsonCreator
     private GenerationTargetInputVo(
+            @JsonProperty("preferences") Map<String, Object> preferences,
             @JsonProperty("current") GenerationContextVo current,
             @JsonProperty("materialList") List<GenerationSourceInputVo> materialList,
             @JsonProperty("referenceList") List<GenerationSourceInputVo> referenceList,
@@ -42,6 +47,7 @@ public final class GenerationTargetInputVo {
             @JsonProperty("example") String example,
             @JsonProperty("pageGuidelines") String pageGuidelines,
             @JsonProperty("paragraphGuidelines") String paragraphGuidelines) {
+        this.preferences = preferences == null ? Map.of() : Map.copyOf(preferences);
         this.current = current;
         this.materialList = materialList.stream().filter(GenerationSourceInputVo::isFactSource).toList();
         this.referenceList = referenceList == null
@@ -52,6 +58,23 @@ public final class GenerationTargetInputVo {
         this.example = example;
         this.pageGuidelines = pageGuidelines;
         this.paragraphGuidelines = paragraphGuidelines;
+    }
+
+    /**
+     * 문서에서 직접 지정한 문체와 지침을 우선한다.
+     * @param settings 해당 위치에서 상속한 표현 설정
+     * @return 사실 목록을 변경하지 않은 생성 입력
+     */
+    public GenerationTargetInputVo withPreferences(Map<String, Object> settings) {
+        if (settings.isEmpty()) return this;
+        Map<String, Object> effective = new LinkedHashMap<>(settings);
+        if (this.writingStyle != null || this.directWritingStyle != null && !this.directWritingStyle.isBlank()) {
+            effective.remove("tone");
+        }
+        if (this.paragraphGuidelines != null && !this.paragraphGuidelines.isBlank()) effective.remove("rules");
+        return new GenerationTargetInputVo(effective, this.current, this.materialList, this.referenceList,
+                this.directMaterial, this.writingStyle, this.directWritingStyle, this.example,
+                this.pageGuidelines, this.paragraphGuidelines);
     }
 
     /**
@@ -70,7 +93,7 @@ public final class GenerationTargetInputVo {
                                              String directMaterial, GenerationSourceInputVo writingStyle,
                                              String directWritingStyle, String example, String pageGuidelines,
                                              String paragraphGuidelines) {
-        return new GenerationTargetInputVo(current, materialList, null, directMaterial, writingStyle, directWritingStyle,
+        return new GenerationTargetInputVo(Map.of(), current, materialList, null, directMaterial, writingStyle, directWritingStyle,
                 example, pageGuidelines, paragraphGuidelines);
     }
 }

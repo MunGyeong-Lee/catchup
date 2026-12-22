@@ -1,3 +1,5 @@
+import WritingScopes from './WritingScopes.jsx'
+import { templateScopes } from './writingScopes.js'
 import { useUnsavedChanges } from './workspaceNavigation.js'
 import { apiFetch } from './apiFetch.js'
 import { useEffect, useRef, useState } from 'react'
@@ -346,7 +348,8 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
   const [saving, setSaving] = useState(false)
   const paragraphMode = isParagraphTemplate(documentType)
   const pages = paragraphMode ? paragraphPages : gridPages
-  const snapshot = JSON.stringify([documentType, title, pages])
+  const [writing, setWriting] = useState(draft?.writing)
+  const snapshot = JSON.stringify([documentType, title, pages, writing])
   const [baseline] = useState(snapshot)
   useUnsavedChanges(snapshot !== baseline)
   const overlapsByPage = paragraphMode ? [] : gridPages.map(page => page.design ? new Set() : overlappingBlockIds(page.blocks))
@@ -403,6 +406,7 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
     event.preventDefault()
     if (savingRequest.current || hasOverlap) return
     const { payload, fieldErrors: errors } = buildTemplateRequest(documentType, title, pages)
+    if (writing) payload.writing_settings = templateScopes(pages, writing)
     setFieldErrors(errors)
     if (Object.keys(errors).length) return
 
@@ -462,6 +466,7 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
               <FieldError id="template-title-error" message={fieldErrors.title} />
             </div>
           </div>
+          <WritingScopes pages={pages} settings={writing} onChange={setWriting} />
           {!paragraphMode && (
             <div className="template-actions">
               <button type="button" disabled={!history.past.length} onClick={() => navigateHistory(false)}>실행 취소</button>

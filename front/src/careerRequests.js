@@ -11,6 +11,7 @@ export function restoreGuideDraft(guide) {
     document_type: guide.guid_type,
     title: guide.title,
     structure: guide.template_structure,
+    writing_settings: guide.writing_settings,
   })
   const paragraphMode = isParagraphTemplate(template.documentType)
   const pageEdits = Object.fromEntries(guide.pages.map(page => [
@@ -56,6 +57,8 @@ export function buildGuideUpdateRequest(template, title, pageEdits) {
   const paragraphMode = isParagraphTemplate(template.documentType)
   return {
     guid_type: template.documentType,
+    ...(template.writing?.overrides && { writing_settings: template.writing.overrides }),
+    ...(template.writing?.refresh?.length && { refresh_references: template.writing.refresh }),
     title: title.trim(),
     pages: template.pages.map((page, pageIndex) => {
       const pageNumber = pageIndex + 1
@@ -92,6 +95,7 @@ export function buildGuideRequest(templateId, template, title, pageEdits) {
 export function guideDraftKey(template, title, pageEdits) {
   // The controls display omitted, null and empty text identically.
   return JSON.stringify(buildGuideUpdateRequest(template, title, pageEdits), (key, value) => {
+    if (key === 'writing_settings') return JSON.stringify(value)
     if (key === 'materials') {
       if (!value?.source_ids.length && !value?.direct_input) return undefined
       return { source_ids: value.source_ids, direct_input: value.direct_input || undefined }

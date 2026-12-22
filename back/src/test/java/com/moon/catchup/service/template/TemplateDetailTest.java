@@ -17,6 +17,7 @@ import com.moon.catchup.domain.template.ParagraphTemplateStructureVo;
 import com.moon.catchup.domain.template.TemplateDocumentType;
 import com.moon.catchup.domain.template.TemplateEntity;
 import com.moon.catchup.domain.template.TemplateVo;
+import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.repository.template.TemplateRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -26,7 +27,7 @@ public class TemplateDetailTest {
     private static final long TEMPLATE_ID = 42L;
 
     private final TemplateRepository templateRepository = mock(TemplateRepository.class);
-    private final TemplateService templateService = new TemplateServiceImpl(this.templateRepository);
+    private final TemplateService templateService = new TemplateServiceImpl(this.templateRepository, mock(SourceRepository.class));
 
     /** 조회용 VO에 등록 메타데이터와 편집 구조의 저장값을 보존한다. */
     @Test

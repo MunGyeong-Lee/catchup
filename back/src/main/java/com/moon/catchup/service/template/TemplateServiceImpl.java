@@ -18,6 +18,7 @@ import com.moon.catchup.controller.template.dto.ParagraphTemplateStructureUpdate
 import com.moon.catchup.controller.template.dto.ParagraphTemplateUpdateRequest;
 import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
 import com.moon.catchup.controller.template.dto.TemplateUpdateRequest;
+import com.moon.catchup.controller.template.dto.WritingScopeRequest;
 import com.moon.catchup.domain.export.BlockCapacityVo;
 import com.moon.catchup.domain.template.GridTemplateBlockPlacementUpdateVo;
 import com.moon.catchup.domain.template.GridTemplateBlockPlacementVo;
@@ -39,6 +40,7 @@ import com.moon.catchup.domain.template.TemplateStructureVo;
 import com.moon.catchup.domain.template.TemplateSummaryVo;
 import com.moon.catchup.domain.template.TemplateUpdateVo;
 import com.moon.catchup.domain.template.TemplateVo;
+import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.repository.template.TemplateRepository;
 import com.moon.catchup.service.export.BlockCapacityService;
 import lombok.RequiredArgsConstructor;
@@ -57,6 +59,7 @@ public class TemplateServiceImpl implements TemplateService {
     private static final int GRID_COLUMN_COUNT = 12;
 
     private final TemplateRepository templateRepository;
+    private final SourceRepository sourceRepository;
 
     /** {@inheritDoc} */
     @Override
@@ -104,7 +107,8 @@ public class TemplateServiceImpl implements TemplateService {
             case GRID -> GridTemplateStructureVo.from(storedStructure);
             case PARAGRAPH -> ParagraphTemplateStructureVo.from(storedStructure);
         };
-        return TemplateVo.from(template, structure);
+        return TemplateVo.from(template, structure, WritingSettings.resolve(this.sourceRepository,
+                storedStructure, storedStructure.get("writingSettings"), null, false, null));
     }
 
     /** {@inheritDoc} */
@@ -117,7 +121,8 @@ public class TemplateServiceImpl implements TemplateService {
             case ParagraphTemplateUpdateRequest request -> toParagraphStructureUpdateVo(
                     requireValue(request.getStructure(), "structure"));
         };
-        return this.updateTemplate(templateId, TemplateUpdateVo.of(req.getDocumentType(), req.getTitle(), structure));
+        return this.updateTemplate(templateId, TemplateUpdateVo.of(req.getDocumentType(), req.getTitle(), structure),
+                req.getWritingSettings());
     }
 
     /**
@@ -128,6 +133,17 @@ public class TemplateServiceImpl implements TemplateService {
     @Override
     @Transactional
     public long updateTemplate(long templateId, TemplateUpdateVo updateVo) {
+        return this.updateTemplate(templateId, updateVo, null);
+    }
+
+    /**
+     * 동일한 엔티티의 배치와 새 위치에 유효한 작성 조건을 함께 저장한다.
+     * @param templateId 원본 ID
+     * @param updateVo 새 배치
+     * @param scopes 교체할 범위별 설정 또는 유지할 때 null
+     * @return 수정한 ID
+     */
+    private long updateTemplate(long templateId, TemplateUpdateVo updateVo, Map<String, WritingScopeRequest> scopes) {
         TemplateEntity template = this.templateRepository.findById(templateId)
                 .orElseThrow(() -> new ApiException(ErrorCode.TEMPLATE_NOT_FOUND));
         TemplateDocumentType documentType = updateVo.getDocumentType();
@@ -155,6 +171,11 @@ public class TemplateServiceImpl implements TemplateService {
         };
 
         template.updateTemplate(title, structure);
+        if (scopes != null || template.getStructure().containsKey("writingSettings")) {
+            Map<String, Object> settings = WritingSettings.resolve(this.sourceRepository, template.getStructure(),
+                    template.getStructure().get("writingSettings"), scopes, false, null);
+            template.updateWritingSettings(WritingSettings.stored(settings));
+        }
         return template.getId();
     }
 
@@ -184,7 +205,9 @@ public class TemplateServiceImpl implements TemplateService {
             throw new ApiException(ErrorCode.VALIDATION_FAILED, Map.of("structure", "그리드형 페이지를 사용해 주세요."));
         }
         GridTemplateStructureVo gridTemplateStructureVo = toGridStructure(request.getStructure());
-        return this.createGrid(documentType, req.getTitle(), gridTemplateStructureVo);
+        String title = validateTemplateTypeAndTitle(documentType, req.getTitle(), TemplateLayoutType.GRID);
+        validateGridStructure(gridTemplateStructureVo);
+        return this.save(TemplateVo.of(documentType, title, gridTemplateStructureVo), req);
     }
 
     /**
@@ -204,7 +227,9 @@ public class TemplateServiceImpl implements TemplateService {
             throw new ApiException(ErrorCode.VALIDATION_FAILED, Map.of("structure", "문단형 페이지를 사용해 주세요."));
         }
         ParagraphTemplateStructureVo paragraphTemplateStructureVo = toParagraphStructure(request.getStructure());
-        return this.createParagraph(documentType, req.getTitle(), paragraphTemplateStructureVo);
+        String title = validateTemplateTypeAndTitle(documentType, req.getTitle(), TemplateLayoutType.PARAGRAPH);
+        validateParagraphStructure(paragraphTemplateStructureVo);
+        return this.save(TemplateVo.of(documentType, title, paragraphTemplateStructureVo), req);
     }
 
     /**
@@ -613,6 +638,19 @@ public class TemplateServiceImpl implements TemplateService {
      * @return 저장된 템플릿 식별자
      */
     private long save(TemplateVo template) {
-        return this.templateRepository.save(template.convertToTemplateEntity()).getId();
+        return this.save(template, null);
+    }
+
+    /** 템플릿 최초 저장 전에 연결을 검증한다.
+     * @param template 검증된 템플릿
+     * @param req 선택 설정을 포함한 등록 요청
+     * @return 저장한 ID */
+    private long save(TemplateVo template, TemplateCreateRequest req) {
+        TemplateEntity entity = template.convertToTemplateEntity();
+        if (req != null && req.getWritingSettings() != null) {
+            entity.updateWritingSettings(WritingSettings.stored(WritingSettings.resolve(this.sourceRepository, entity.getStructure(),
+                    null, req.getWritingSettings(), false, null)));
+        }
+        return this.templateRepository.save(entity).getId();
     }
 }

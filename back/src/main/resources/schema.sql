@@ -261,6 +261,7 @@ CREATE TABLE IF NOT EXISTS account_merge_history (
 -- 분석 캐시와 편집본은 원본 소스의 소유권과 삭제 수명을 따른다.
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS analysis_job uuid;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS analysis_requested_at timestamptz;
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS reference_generation uuid;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS analysis_version integer;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS analysis_status text;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS analysis_key text;

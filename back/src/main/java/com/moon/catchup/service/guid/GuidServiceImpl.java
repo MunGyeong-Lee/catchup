@@ -60,6 +60,7 @@ import com.moon.catchup.repository.guid.PortfolioReferenceRepository;
 import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.repository.template.TemplateRepository;
 import com.moon.catchup.service.source.SourceAttachmentCleanup;
+import com.moon.catchup.service.template.WritingSettings;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
@@ -91,7 +92,9 @@ public class GuidServiceImpl implements GuidService {
     @Transactional(readOnly = true)
     public GuidVo get(long guidId) {
         GuidEntity guid = this.getGuide(guidId);
-        return GuidVo.from(guid, restoreContent(guid));
+        return GuidVo.from(guid, restoreContent(guid), WritingSettings.resolve(this.sourceRepository,
+                (Map<?, ?>) guid.getContent().get("templateStructure"), guid.getContent().get("writingSettings"),
+                null, true, null));
     }
 
     /** {@inheritDoc} */
@@ -141,7 +144,18 @@ public class GuidServiceImpl implements GuidService {
                     coverLetterRequest.getPageList(), ParagraphTemplateStructureVo.from(template.getStructure()));
         };
         GuidVo guid = GuidVo.of(req.getGuidType(), req.getTitle().strip(), content);
-        GuidEntity created = this.guidRepository.save(guid.convertToGuidEntity());
+        GuidEntity entity = guid.convertToGuidEntity();
+        Map<String, Object> defaults = WritingSettings.resolve(this.sourceRepository, template.getStructure(),
+                template.getStructure().get("writingSettings"), null, false, null);
+        Map<String, Object> settings = req.getWritingSettings() == null || req.getWritingSettings().isEmpty()
+                ? defaults : WritingSettings.resolve(this.sourceRepository, template.getStructure(),
+                        defaults, req.getWritingSettings(), true, null);
+        if (!settings.isEmpty()) {
+            Map<String, Object> fields = new HashMap<>(entity.getContent());
+            fields.put("writingSettings", WritingSettings.stored(settings));
+            entity.update(entity.getTitle(), fields);
+        }
+        GuidEntity created = this.guidRepository.save(entity);
         this.guidVersionRecorder.createInitial(created);
         return created.getGuidId();
     }
@@ -165,7 +179,11 @@ public class GuidServiceImpl implements GuidService {
         };
         GuidUpdateVo update = GuidUpdateVo.of(req.getTitle(), updatedContent);
         Object updatedPages = update.getContent().toStoredFields().get("pages");
-        Map<String, Object> storedFields = guid.getContent();
+        Map<String, Object> storedFields = new HashMap<>(guid.getContent());
+        Map<String, Object> settings = WritingSettings.resolve(this.sourceRepository, templateStructure,
+                storedFields.get("writingSettings"), req.getWritingSettings(), true, req.getRefreshReferences());
+        if (settings.isEmpty()) storedFields.remove("writingSettings");
+        else storedFields.put("writingSettings", WritingSettings.stored(settings));
         if (restoreContent(guid).toStoredFields().get("pages").equals(updatedPages)) {
             this.guidVersionRecorder.edit(guid, () -> guid.update(update.getTitle(), storedFields));
             return;

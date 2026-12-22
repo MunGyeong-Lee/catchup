@@ -1,7 +1,9 @@
 package com.moon.catchup.controller.template.dto;
 
 import java.time.Instant;
+import java.util.Map;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.moon.catchup.domain.template.GridTemplateStructureVo;
 import com.moon.catchup.domain.template.ParagraphTemplateStructureVo;
@@ -32,6 +34,12 @@ public abstract sealed class TemplateResponse
     @Schema(description = "템플릿 제목", requiredMode = Schema.RequiredMode.REQUIRED)
     private final String title;
 
+    /** 범위별 설정과 연결 상태 */
+    @JsonProperty("writing_settings")
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    @Schema(description = "defaults는 템플릿 사본, overrides는 문서 설정, copies는 표현 참고 분석, changed는 변경 ID, detached는 해제된 자료 이름")
+    private final Map<String, Object> writingSettings;
+
     /** 문서 유형 */
     @JsonProperty("document_type")
     @Schema(description = "문서 유형", requiredMode = Schema.RequiredMode.REQUIRED)
@@ -50,6 +58,7 @@ public abstract sealed class TemplateResponse
     protected TemplateResponse(TemplateVo template) {
         this.templateId = template.getTemplateId();
         this.title = template.getTitle();
+        this.writingSettings = template.getWritingSettings();
         this.documentType = template.getDocumentType();
         this.createdAt = template.getCreatedAt();
     }

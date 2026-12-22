@@ -2,7 +2,9 @@ package com.moon.catchup.controller.guid.dto;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.moon.catchup.domain.guid.CoverLetterGuidContentVo;
 import com.moon.catchup.domain.guid.GridGuidContentVo;
@@ -38,6 +40,12 @@ public abstract sealed class GuidDetailsResponse permits GridGuidDetailsResponse
     @Schema(description = "가이드 제목", requiredMode = Schema.RequiredMode.REQUIRED)
     private final String title;
 
+    /** 범위별 설정과 연결 상태 */
+    @JsonProperty("writing_settings")
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    @Schema(description = "defaults는 템플릿 사본, overrides는 문서 설정, copies는 표현 참고 분석, changed는 변경 ID, detached는 해제된 자료 이름")
+    private final Map<String, Object> writingSettings;
+
     /** 저장된 가이드 상태 */
     @Schema(description = "저장된 가이드 상태", requiredMode = Schema.RequiredMode.REQUIRED)
     private final GuidStatus status;
@@ -68,6 +76,7 @@ public abstract sealed class GuidDetailsResponse permits GridGuidDetailsResponse
         this.guidId = guid.getGuidId();
         this.guidType = guid.getGuidType();
         this.title = guid.getTitle();
+        this.writingSettings = guid.getWritingSettings();
         this.status = guid.getStatus();
         this.createdAt = guid.getCreatedAt();
         this.updatedAt = guid.getUpdatedAt();
