@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { regenerationOptions, regenerationRequest, ungeneratedAreas } from '../src/regeneration.js'
+import { regenerationOptions, regenerationRequest, ungeneratedAreas, usesDesignPlan } from '../src/regeneration.js'
 
 const design = { mode: 'AI', areas: ['key', 'metric', 'heading', 'todo'].map(id => ({ id, name: id })),
   content: [
@@ -39,4 +39,17 @@ test('legacy grid and paragraph documents preserve positions and expose only bod
   const grid = regenerationOptions({ documentType: 'RESUME', pages: [page] }, { '1:1': '본문', '1:3': '표' })
   assert.deepEqual(grid.blocks, [])
   assert.deepEqual(regenerationRequest('BODY', grid.body, '').targets, [{ page_number: 1, block_id: 1 }])
+})
+
+test('resume and career guides only use design generation when requested', () => {
+  for (const documentType of ['RESUME', 'CAREER_DESCRIPTION']) {
+    const template = { documentType, pages: [page] }
+    assert.equal(usesDesignPlan(template), false)
+    assert.equal(usesDesignPlan(template, 1), true)
+    assert.equal(usesDesignPlan({ documentType, pages: [{ blocks: [] }] }, 1), false)
+    for (const field of ['designBrief', 'designAnalysis']) {
+      const designedPage = { ...page, design: { ...page.design, [field]: '남색 강조' } }
+      assert.equal(usesDesignPlan({ documentType, pages: [designedPage] }), true)
+    }
+  }
 })

@@ -10,7 +10,7 @@ import { plainText } from './richText.js'
 import { FreeformPage } from './FreeformPage.jsx'
 import PortfolioReferences from './PortfolioReferences.jsx'
 import RegenerationDialog from './RegenerationDialog.jsx'
-import { regenerationOptions, ungeneratedAreas } from './regeneration.js'
+import { regenerationOptions, ungeneratedAreas, usesDesignPlan } from './regeneration.js'
 import WritingSettings from './WritingSettings.jsx'
 import { convertGridPage, patchDesign, updateBlocks } from './freeformLayout.js'
 import DocumentHistory from './DocumentHistory.jsx'
@@ -316,15 +316,16 @@ function GuideDraft({
   const target = paragraphPending ? { page_number: pageNumber, paragraph_id: activeId }
     : block?.type === 'TEXT' ? { page_number: pageNumber, block_id: blockId } : null
   const bodyKey = target && guideBodyKey(target)
-  const portfolio = template.documentType === 'PORTFOLIO'
-  const designMode = portfolio && template.pages.some(item => item.design)
+  const hasLayout = template.pages.some(item => item.design)
+  const designMode = usesDesignPlan(template, referenceCount)
+  const needsLayout = !hasLayout && referenceCount > 0
   const designBrief = template.pages[0].design?.designBrief ?? ''
   const analysis = template.pages[0].design?.designAnalysis
   const needsPlan = designMode && template.pages.some(item => item.blocks.some(candidate =>
     candidate.type === 'TEXT' && item.design?.blocks[candidate.id]?.mode === 'AI'))
   const missingBrief = needsPlan && !designBrief.trim() && !referenceCount
   const blockDesign = page.design?.blocks[blockId]
-  const regenerationChoices = regenerationOptions(template, savedBodies)
+  const regenerationChoices = regenerationOptions(template, savedBodies, designMode)
   const generatedPortfolio = regenerationChoices.blocks.length > 0
   const remainingAreas = ungeneratedAreas(blockDesign)
   const selectedAreas = remainingAreas.filter(area => areaSelection[bodyKey]?.includes(area.id))
@@ -569,18 +570,19 @@ function GuideDraft({
         <label className="guid-field guid-title">가이드 제목
           <input required value={title} onChange={event => setTitle(event.target.value)} />
         </label>
-        {designMode && <section className="portfolio-brief" aria-label="문서 디자인">
+        {!paragraphMode && <section className="portfolio-brief" aria-label="문서 디자인">
           <h2>문서 디자인</h2>
-          <label className="guid-field">디자인 요청사항
+          {hasLayout && <label className="guid-field">디자인 요청사항
             <textarea rows={3} value={designBrief} placeholder="예) 남색 제목과 흰 배경을 사용하고 핵심 수치를 강조해 주세요."
               onChange={event => changeDesign(patchDesign(convertGridPage(template.pages[0]),
                 { designBrief: event.target.value }), null, null, 1)} />
-          </label>
+          </label>}
           {editing && <PortfolioReferences documentId={documentId} disabled={editingDisabled} onCountChange={setReferenceCount} />}
           {editing ? <p>레퍼런스는 색상과 배치 분석에만 사용해요.</p>
             : <p>가이드를 저장하면 PDF나 이미지를 레퍼런스로 추가할 수 있어요.</p>}
           {missingBrief && <p>{generatedPortfolio ? '전체 재생성' : 'AI 자동 생성'}에는 문서 디자인 요청사항 또는 레퍼런스 파일이 필요해요.</p>}
-          {!needsPlan && <p>모두 직접 작성으로 설정되어 있어요. AI로 작성할 블록은 최초 작성 방식을 변경해 주세요.</p>}
+          {needsLayout && <p>레퍼런스를 AI 디자인에 반영하려면 자유 배치로 전환하고 AI 자동 생성 블록을 지정해 주세요.</p>}
+          {designMode && !needsPlan && <p>모두 직접 작성으로 설정되어 있어요. AI로 작성할 블록은 최초 작성 방식을 변경해 주세요.</p>}
           {typeof analysis === 'string' && analysis && <details><summary>디자인 분석 결과</summary><p>{analysis}</p></details>}
         </section>}
         <div className={page.design && editing ? 'guid-workspace guid-layout' : 'guid-workspace'}>
@@ -595,7 +597,7 @@ function GuideDraft({
             {editing && !paragraphMode && !page.design && <button type="button"
               onClick={() => changeDesign(convertGridPage(page))}>자유 배치로 전환</button>}
             {page.design && editing ? (
-              <FreeformEditor key={pageNumber} page={page} fixedBlocks portfolio={portfolio} selectedBlockId={activeId ?? undefined}
+              <FreeformEditor key={pageNumber} page={page} fixedBlocks portfolio={designMode} selectedBlockId={activeId ?? undefined}
                 clipboard={clipboard} onCopy={setClipboard}
                 updatePage={(next, editedId) => changeDesign(next, null, editedId)}
                 applyToAll={patch => changeDesign(null, patch)} onSelect={setActiveId}
@@ -701,7 +703,7 @@ function GuideDraft({
         <button className="button-large" type="submit" disabled={editingDisabled || (editing && !dirty)}>
           {submitting && !generating ? '저장 중…' : '가이드 저장'}
         </button>
-        {editing && !showAiSettings && (!designMode || needsPlan) && (
+        {editing && !showAiSettings && !needsLayout && (!designMode || needsPlan) && (
           <GuideGenerationActions
             disabled={editingDisabled} target={generationTarget} onOpenSettings={() => setShowAiSettings(true)}
             generatedPortfolio={generatedPortfolio} missingBrief={missingBrief}
