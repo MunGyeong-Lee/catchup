@@ -91,10 +91,11 @@ export default function WritingScopes({ pages, settings = {}, onChange, document
             change('references', event.target.checked ? [...selected, sourceId] : selected.filter(id => id !== sourceId))} />{name}
         </label>)}
       </fieldset>
-      {[['rules', '작성 규칙'], ['tone', '문체'], ['length', '분량']].map(([field, label]) =>
+      {[['rules', '작성 규칙'], ['tone', '문체'], ['design', '디자인'], ['exclusions', '제외 표현'], ['length', '분량']].map(([field, label]) =>
         <div key={field}><label>{label}<input value={scope[field] ?? ''} placeholder="상속"
           onChange={event => change(field, event.target.value)} /></label>
-          {result(field)} <button type="button" onClick={() => change(field, undefined)}>{label} 상속</button>
+          {result(field)} <button type="button" onClick={() => change(field, '')}>{label} 해제</button>
+          <button type="button" onClick={() => change(field, undefined)}>{label} 상속</button>
         </div>)}
       <label>AI 작성 여부<select value={scope.ai ?? ''} onChange={event =>
         change('ai', event.target.value === '' ? undefined : event.target.value === 'true')}>

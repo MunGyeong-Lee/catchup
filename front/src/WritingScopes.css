@@ -1,8 +1,8 @@
-.writing-scopes { grid-column: 1 / -1; padding: 12px 16px; border: 1px solid #d7dfe7; border-radius: 10px; min-width: 0; overflow-wrap: anywhere; }
-.writing-scopes summary { cursor: pointer; font-weight: 600; }
-.writing-scopes label, .writing-options { display: flex; gap: 8px; align-items: center; margin: 10px 0 4px; }
-.writing-scopes input:not([type=checkbox]), .writing-scopes select { flex: 1; min-width: 0; padding: 7px; }
-.writing-scopes fieldset { display: block; max-height: 230px; overflow: auto; margin-block: 12px; }
-.writing-scopes small { color: #436079; }
-.writing-scopes button { padding: 4px 8px; font-size: 13px; }
-.writing-scopes [role=alert] { color: #9a4c12; }
+:is(.writing-scopes, .writing-preferences) { grid-column: 1 / -1; padding: 12px 16px; border: 1px solid #d7dfe7; border-radius: 10px; min-width: 0; overflow-wrap: anywhere; }
+:is(.writing-scopes, .writing-preferences) summary { cursor: pointer; font-weight: 600; }
+:is(.writing-scopes, .writing-preferences) label, .writing-options { display: flex; gap: 8px; align-items: center; margin: 10px 0 4px; }
+:is(.writing-scopes, .writing-preferences) input:not([type=checkbox]), :is(.writing-scopes, .writing-preferences) select { flex: 1; min-width: 0; padding: 7px; }
+:is(.writing-scopes, .writing-preferences) fieldset { display: block; max-height: 230px; overflow: auto; margin-block: 12px; }
+:is(.writing-scopes, .writing-preferences) small { color: #436079; }
+:is(.writing-scopes, .writing-preferences) button { padding: 4px 8px; font-size: 13px; }
+:is(.writing-scopes, .writing-preferences) [role=alert] { color: #9a4c12; }

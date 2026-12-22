@@ -42,6 +42,7 @@ public final class WritingSettings {
             Map<String, WritingScopeRequest> request, boolean document, List<Long> refreshList) {
         Map<String, Object> previous = fields(stored);
         if (previous.isEmpty() && (request == null || request.isEmpty())) return Map.of();
+        Map<String, Object> personal = fields(previous.get("personal"));
         Map<String, Object> defaults = fields(previous.get("defaults"));
         Map<String, Object> overrides = fields(previous.get("overrides"));
         if (request != null) {
@@ -54,6 +55,8 @@ public final class WritingSettings {
                 if (value.isLinkOnly()) scope.put("linkOnly", true);
                 if (value.getRules() != null) scope.put("rules", value.getRules());
                 if (value.getTone() != null) scope.put("tone", value.getTone());
+                if (value.getDesign() != null) scope.put("design", value.getDesign());
+                if (value.getExclusions() != null) scope.put("exclusions", value.getExclusions());
                 if (value.getLength() != null) scope.put("length", value.getLength());
                 if (value.getAi() != null) scope.put("ai", value.getAi());
                 List<Long> referenceList = value.getReferences();
@@ -70,7 +73,7 @@ public final class WritingSettings {
         List<Long> changedList = new ArrayList<>();
         List<String> detachedList = new ArrayList<>();
         if (previous.get("detached") instanceof List<?> names) names.forEach(name -> detachedList.add(name.toString()));
-        Set<Long> referenceIds = new LinkedHashSet<>();
+        Set<Long> referenceIds = new LinkedHashSet<>(references(personal));
         for (Map<String, Object> scopes : List.of(defaults, overrides)) {
             scopes.values().forEach(scope -> referenceIds.addAll(references(fields(scope))));
         }
@@ -112,9 +115,19 @@ public final class WritingSettings {
                 return scope;
             });
         }
-        if (defaults.isEmpty() && overrides.isEmpty() && detachedList.isEmpty()) return Map.of();
-        return Map.of("defaults", defaults, "overrides", overrides, "copies", copies,
-                "changed", changedList, "detached", detachedList);
+        if (defaults.isEmpty() && overrides.isEmpty() && detachedList.isEmpty() && personal.isEmpty()) return Map.of();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("defaults", defaults);
+        result.put("overrides", overrides);
+        result.put("copies", copies);
+        result.put("changed", changedList);
+        result.put("detached", detachedList);
+        if (personal.containsKey("references")) {
+            personal.put("references", references(personal).stream()
+                    .filter(id -> copies.containsKey(id.toString())).toList());
+        }
+        if (!personal.isEmpty()) result.put("personal", personal);
+        return result;
     }
 
     /**
@@ -125,6 +138,15 @@ public final class WritingSettings {
     private static List<Long> references(Map<String, Object> scope) {
         if (!(scope.get("references") instanceof List<?> ids)) return List.of();
         return ids.stream().map(value -> ((Number) value).longValue()).toList();
+    }
+
+    /** 현재 계정을 다시 읽지 않고 최초 저장한 개인 설정을 적용한다.
+     * @param settings 문서 사본
+     * @param position 블록 또는 문단 키
+     * @return 위치별 적용 결과
+     */
+    public static Map<String, Object> effective(Map<String, Object> settings, String position) {
+        return effective(settings, position, fields(settings.get("personal")));
     }
 
     /**

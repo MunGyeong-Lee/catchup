@@ -36,3 +36,12 @@ test('a proposal keeps explicit conditions in writing order and saves links with
     p12_2: { tone: '수동' },
   })
 })
+
+test('saved personal fields stay below block defaults and explicit document clears', () => {
+  const settings = { personal: { design: '남색', exclusions: '최고', references: [5], rules: '근거' },
+    defaults: { b1: { design: '회색' } }, overrides: { global: { exclusions: '', references: [] } } }
+  assert.deepEqual(resolveField(settings, 'b1', 'design'), { origin: '블록', value: '회색' })
+  assert.deepEqual(resolveField(settings, 'b1', 'rules'), { origin: '개인 기본값', value: '근거' })
+  assert.equal(resolveField(settings, 'b1', 'exclusions').value, '')
+  assert.deepEqual(resolveField(settings, 'b1', 'references').value, [])
+})

@@ -1,6 +1,7 @@
 package com.moon.catchup.controller.guid.dto;
 
 import java.util.Map;
+import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -25,6 +26,11 @@ import lombok.Getter;
 @Schema(description = "문서 유형만 필수인 독립 문서", discriminatorProperty = "guid_type",
         oneOf = {GridDraftRequest.class, CoverLetterDraftRequest.class})
 public abstract sealed class DocumentDraftRequest permits GridDraftRequest, CoverLetterDraftRequest {
+    /** 새 문서에 적용할 개인 설정의 조회 버전 */
+    @JsonProperty("preference_revision")
+    @Schema(description = "생략하면 현재 기본값을 복사한다. 화면과 다른 버전은 409. 템플릿은 직접 선택한 경로를 유지한다.")
+    private UUID preferenceRevision;
+
     /** 미지정 위치의 사실 후보 자동 선택 여부 */
     @JsonProperty("auto_materials")
     @Schema(description = "소재를 생략한 위치에 본인 사실 후보 최대 3개를 연결한다. 명시한 빈 목록과 직접 입력은 유지한다.",

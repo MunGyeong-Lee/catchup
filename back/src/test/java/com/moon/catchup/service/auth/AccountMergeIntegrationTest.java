@@ -64,6 +64,12 @@ public class AccountMergeIntegrationTest {
     public void movesOwnedRowsAndInvalidatesSourceOnly() throws Exception {
         UUID owner = this.source.getUserId();
         UUID targetId = this.target.getUserId();
+        for (UUID userId : new UUID[]{owner, targetId}) {
+            this.jdbcTemplate.update("""
+                    INSERT INTO writing_preferences(user_id, revision, instructions, templates, favorites)
+                    VALUES (?, ?, '{}', '{}', '{}')
+                    """, userId, userId);
+        }
         Long guide = this.jdbcTemplate.queryForObject("""
                 INSERT INTO guids(owner_id, guid_type, title, status, content)
                 VALUES (?, 'RESUME', 'sample', 'DRAFT', '{}') RETURNING guid_id
@@ -102,6 +108,9 @@ public class AccountMergeIntegrationTest {
         AccountMergeVo preview = this.preview();
         assertThat(preview.getIncoming()).isEqualTo(MergeCountsVo.of(1, 1, 1, 1));
         this.accountMergeService.confirm(this.target, preview.getToken(), this.password);
+        assertThat(this.jdbcTemplate.queryForList("""
+                SELECT revision FROM writing_preferences WHERE user_id IN (?, ?)
+                """, UUID.class, owner, targetId)).containsExactly(targetId);
         this.reject(preview, this.target, this.password, ErrorCode.MERGE_INVALID);
         assertThat(this.authService.findSession(this.source.getSessionId(), owner)).isNull();
         assertThat(this.authService.findSession(this.target.getSessionId(), targetId)).isNotNull();

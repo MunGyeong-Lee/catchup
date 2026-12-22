@@ -57,15 +57,16 @@ import com.moon.catchup.domain.template.GridTemplatePageVo;
 import com.moon.catchup.domain.template.GridTemplateStructureVo;
 import com.moon.catchup.domain.template.ParagraphTemplatePageVo;
 import com.moon.catchup.domain.template.ParagraphTemplateStructureVo;
+import com.moon.catchup.domain.template.ReferenceTemplateVo;
 import com.moon.catchup.domain.template.TemplateBlockType;
 import com.moon.catchup.domain.template.TemplateEntity;
-import com.moon.catchup.domain.template.ReferenceTemplateVo;
 import com.moon.catchup.domain.template.TemplateLayoutType;
 import com.moon.catchup.repository.guid.GuidRepository;
 import com.moon.catchup.repository.guid.GuidVersionRepository;
 import com.moon.catchup.repository.guid.PortfolioReferenceRepository;
 import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.repository.template.TemplateRepository;
+import com.moon.catchup.service.preference.WritingPreferenceService;
 import com.moon.catchup.service.source.SourceAttachmentCleanup;
 import com.moon.catchup.service.template.WritingSettings;
 import lombok.RequiredArgsConstructor;
@@ -93,12 +94,14 @@ public class GuidServiceImpl implements GuidService {
     private final ApplicationEventPublisher applicationEventPublisher;
     private final GuidVersionRecorder guidVersionRecorder;
     private final GuidVersionRepository guidVersionRepository;
+    private final WritingPreferenceService writingPreferenceService;
 
     /** {@inheritDoc} */
     @Override
     @Transactional
     public long createDraft(DocumentDraftRequest req, List<String> headingList, List<Long> matchIdList,
-                            ReferenceTemplateVo proposal) {
+                            ReferenceTemplateVo proposal, UUID preferenceRevision) {
+        Map<String, Object> personal = this.writingPreferenceService.get(preferenceRevision).getPersonal();
         GuidMaterialsVo materials = this.createMaterials(req.getMaterials());
         GuidContentVo content;
         boolean customLayout = req instanceof GridDraftRequest grid && (grid.isTwoColumns() || grid.isRepeatProjects());
@@ -113,7 +116,7 @@ public class GuidServiceImpl implements GuidService {
                 pageList.add(ParagraphTemplatePageVo.of(number, paragraphIds));
                 List<CoverLetterParagraphVo> paragraphList = paragraphIds.stream().map(id ->
                         CoverLetterParagraphVo.of(id, number == 1 && id == 1 && letter.getParagraph() != null
-                                ? letter.getParagraph() : topics.get(id - 1))).toList();
+                                ? letter.getParagraph() : personal.containsKey("rules") ? "" : topics.get(id - 1))).toList();
                 String question = number == 1 && letter.getQuestion() != null && !letter.getQuestion().isBlank()
                         ? letter.getQuestion() : String.join(" · ", topics);
                 answerList.add(CoverLetterPageVo.of(number, question, materials, letter.getGuidelines(), paragraphList));
@@ -162,14 +165,17 @@ public class GuidServiceImpl implements GuidService {
             Map<String, Object> global = new LinkedHashMap<>(proposal.getGlobal());
             // 참조는 원래 선택한 위치에만 유지한다.
             global.remove("references");
+            // 자동 제안은 사용자가 저장한 지침보다 낮은 우선순위다.
+            personal.keySet().forEach(global::remove);
             defaults = Map.of("global", global);
-        } else if (req.isManual() && req.getWritingSettings() != null && req.getWritingSettings().values().stream()
+        } else if (personal.containsKey("references") || req.isManual() && req.getWritingSettings() != null
+                && req.getWritingSettings().values().stream()
                 .anyMatch(scope -> scope != null && scope.getReferences() != null && !scope.getReferences().isEmpty())) {
             // 설계 실패 후 직접 작성으로 전환해도 레퍼런스 원문을 문서에 복사하지 않는다.
             defaults = Map.of("global", Map.of("linkOnly", true));
         }
         Map<String, Object> settings = WritingSettings.resolve(this.sourceRepository,
-                (Map<?, ?>) entity.getContent().get("templateStructure"), Map.of("defaults", defaults),
+                (Map<?, ?>) entity.getContent().get("templateStructure"), Map.of("defaults", defaults, "personal", personal),
                 req.getWritingSettings(), true, null);
         return this.saveInitial(entity, settings);
     }
@@ -242,9 +248,10 @@ public class GuidServiceImpl implements GuidService {
         GuidEntity entity = guid.convertToGuidEntity();
         Map<String, Object> defaults = WritingSettings.resolve(this.sourceRepository, template.getStructure(),
                 template.getStructure().get("writingSettings"), null, false, null);
-        Map<String, Object> settings = req.getWritingSettings() == null || req.getWritingSettings().isEmpty()
-                ? defaults : WritingSettings.resolve(this.sourceRepository, template.getStructure(),
-                        defaults, req.getWritingSettings(), true, null);
+        Map<String, Object> inherited = new LinkedHashMap<>(defaults);
+        inherited.put("personal", this.writingPreferenceService.get(req.getPreferenceRevision()).getPersonal());
+        Map<String, Object> settings = WritingSettings.resolve(this.sourceRepository, template.getStructure(),
+                inherited, req.getWritingSettings(), true, null);
         return this.saveInitial(entity, settings);
     }
 
