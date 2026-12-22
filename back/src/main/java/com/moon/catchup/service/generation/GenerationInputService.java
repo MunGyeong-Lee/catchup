@@ -298,6 +298,9 @@ public class GenerationInputService {
                 if (resolved.get("styleHints") instanceof List<?> hints && !hints.isEmpty()) {
                     summary.put("styleHints", hints);
                 }
+                if (resolved.get("design") instanceof String design && !design.isBlank()) {
+                    summary.put("design", design);
+                }
                 Object ai = resolved.get("ai");
                 if (ai != null) summary.put("mode", Boolean.TRUE.equals(ai) ? "AI" : "MANUAL");
                 blockList.add(summary);
@@ -331,7 +334,7 @@ public class GenerationInputService {
             if (!(first.get("commonStyle") instanceof Map<?, ?>)
                     || !(first.get("designAnalysis") instanceof String analysis) || analysis.isBlank()) throw invalidTargets();
         } else if (brief.isBlank() && referenceIdList.isEmpty()
-                && blockList.stream().noneMatch(item -> item.containsKey("styleHints"))) {
+                && blockList.stream().noneMatch(item -> item.containsKey("styleHints") || item.containsKey("design"))) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED, Map.of("designBrief", "디자인 요청사항이나 참조 파일이 필요합니다."));
         }
         return GenerationInputVo.of(guid, targetList, contextList, !selected.isEmpty())
@@ -441,7 +444,7 @@ public class GenerationInputService {
                 ? "p" + letter.getTemplateStructure().getPages().get(position.getPageNumber() - 1).getHeadingId()
                         + "_" + position.getParagraphId()
                 : "b" + position.getBlockId();
-        return WritingSettings.effective(guid.getWritingSettings(), key, Map.of());
+        return WritingSettings.effective(guid.getWritingSettings(), key);
     }
 
     /**

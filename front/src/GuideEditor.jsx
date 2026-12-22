@@ -30,6 +30,7 @@ import {
 } from './careerRequests.js'
 import { sourceTypeLabels } from './sourceTypeLabels.js'
 import { isParagraphTemplate, restoreTemplateDraft, templateDocumentTypes } from './templateDraft.js'
+import WritingPreferences from './WritingPreferences.jsx'
 import './GuideEditor.css'
 
 async function fetchData(url, signal) {
@@ -484,9 +485,11 @@ function GuideDraft({
 }) {
   const editing = documentId !== undefined
   const [showAiSettings, setShowAiSettings] = useState(false)
-  const [template, setTemplate] = useState(() => creation?.global ? {
+  const [draftTemplate, setTemplate] = useState(() => creation?.global ? {
     ...initialTemplate, writing: { ...initialTemplate.writing, overrides: { global: creation.global } },
   } : initialTemplate)
+  const template = editing ? draftTemplate : { ...draftTemplate,
+    writing: { ...draftTemplate.writing, personal: creation.preferences.personal } }
   function changeWriting(writing) {
     if (!editing) creation.setGlobal(writing.overrides?.global)
     setTemplate({ ...template, writing })
@@ -532,13 +535,13 @@ function GuideDraft({
   const creationRequest = useRef(null)
   useEffect(() => () => creationRequest.current?.abort(), [])
   const currentKey = editing ? guideDraftKey(template, title, pageEdits) : null
-  const editingDisabled = submitting || refreshFailed
+  const editingDisabled = submitting || refreshFailed || creation?.savingPreferences
   const settingsDirty = editing && currentKey !== baseline
   const changedBodies = Object.values(bodyEdits)
   const designDirty = Object.keys(designEdits).length > 0
   const dirty = settingsDirty || changedBodies.length > 0 || designDirty
   useUnsavedChanges(editing ? dirty : creation.changed || submitting || designDirty
-    || Object.values(draftDesign).some(Boolean) || Object.keys(localEdits).length > 0 || template !== initialTemplate)
+    || Object.values(draftDesign).some(Boolean) || Object.keys(localEdits).length > 0 || draftTemplate !== initialTemplate)
   const paragraphMode = isParagraphTemplate(template.documentType)
   const page = template.pages[pageNumber - 1]
   const pageSettings = pageEdits[pageNumber] ?? {}
@@ -557,7 +560,9 @@ function GuideDraft({
   const analysis = template.pages[0].design?.designAnalysis
   const needsPlan = designMode && template.pages.some(item => item.blocks.some(candidate =>
     candidate.type === 'TEXT' && writingMode(template.writing, candidate.id, item.design?.blocks[candidate.id]) === 'AI'))
-  const missingBrief = needsPlan && !designBrief.trim() && !referenceCount && !hasAnalyzedReferences(template)
+  const hasDesignDirection = designMode && template.pages.some(item => item.blocks.some(candidate =>
+    resolveField(template.writing, 'b' + candidate.id, 'design').value?.trim()))
+  const missingBrief = needsPlan && !designBrief.trim() && !referenceCount && !hasDesignDirection && !hasAnalyzedReferences(template)
   const layout = page.design?.blocks[blockId]
   const blockDesign = layout && { ...layout, mode: writingMode(template.writing, blockId, layout) }
   const activeKey = paragraphMode ? `p${page.id}_${activeId}` : 'b' + blockId
@@ -843,7 +848,9 @@ function GuideDraft({
       const controller = new AbortController()
       creationRequest.current = controller
       const documentTitle = title.trim() || initialTemplate.title
-      const id = await createDocument({ templateId, template, draftDesign, title: documentTitle, edits: pageEdits,
+      const id = await createDocument({ preferenceRevision: creation.preferences.revision, templateId, template,
+        draftDesign: { ...draftDesign, design_brief: template.writing?.overrides?.global?.design },
+        title: documentTitle, edits: pageEdits,
         designs: designDirty ? designEdits : undefined, mode: scope, automatic: creation.automatic, signal: controller.signal })
       if (controller.signal.aborted) return
       if (scope === 'MANUAL') {
@@ -881,6 +888,15 @@ function GuideDraft({
     }}>
       <fieldset className="guid-draft-fields" disabled={editingDisabled}>
         {!editing && <>
+          {Object.keys(creation.preferences.personal).length > 0 && <div className="document-materials">
+            <strong>전체 작성 설정 · 위치별 적용 결과는 레퍼런스와 작성 설정에서 확인하세요.</strong>
+            {[['tone', '문체'], ['design', '디자인'], ['rules', '작성 방향'], ['exclusions', '제외 표현'],
+              ['references', '레퍼런스']].map(([field, label]) => {
+              const { origin, value } = resolveField(template.writing, 'global', field)
+              const text = Array.isArray(value) ? value.map(id => '#' + id).join(', ') : value
+              return <p key={field}>{label} · {origin}{value != null && ' · ' + (text || '사용 안 함')}</p>
+            })}
+          </div>}
           <TextArea label="작성 요청 (선택)" value={template.writing?.overrides?.global?.rules}
             onChange={rules => {
               const overrides = template.writing?.overrides
@@ -925,8 +941,13 @@ function GuideDraft({
           <h2>{editing ? '디자인 편집' : '문서 디자인'}</h2>
           {!editing && !templateId && <>
             <label className="guid-field">디자인 요청사항
-              <textarea rows={3} value={draftDesign.design_brief ?? ''}
-                onChange={event => setDraftDesign({ ...draftDesign, design_brief: event.target.value })} />
+              <textarea rows={3} value={template.writing?.overrides?.global?.design ?? ''}
+                onChange={event => {
+                  const design = event.target.value
+                  const overrides = template.writing?.overrides
+                  changeWriting({ ...template.writing, overrides: { ...overrides,
+                    global: { ...overrides?.global, design } } })
+                }} />
             </label>
             <label className="checkbox"><input type="checkbox" checked={!!draftDesign.two_columns}
               onChange={event => setDraftDesign({ ...draftDesign, two_columns: event.target.checked })} />
@@ -1150,35 +1171,43 @@ function SavedGuide({ reviewPlan, onReviewClosed, notify, guideId, onBack, sourc
   )
 }
 
+const loadPreferences = (_, signal) => fetchData('/api/writing-preferences', signal)
+
 function NewGuide({ onJobAccepted, notify, onBack, sourceTypes, onOpenGuide }) {
   const [documentType, setDocumentType] = useState('RESUME')
-  const [templateId, setTemplateId] = useState(null)
+  const [loaded, retryPreferences] = useLoad(loadPreferences, 'preferences')
+  const [saved, setSaved] = useState(null)
+  const [savingPreferences, setSavingPreferences] = useState(false)
+  const preferences = saved ?? loaded?.data
+  const [selections, setSelections] = useState({})
+  const templateId = selections[documentType] !== undefined ? selections[documentType]
+    : preferences?.templates[documentType] ?? null
   const [submitting, setSubmitting] = useState(false)
   const [title, setTitle] = useState(null)
   const [common, setCommon] = useState({})
   const [automatic, setAutomatic] = useState(true)
   const [global, setGlobal] = useState(null)
-  const creation = { title, setTitle, global, setGlobal, common, automatic, setAutomatic, updateCommon: patch => setCommon({ ...common, ...patch }),
-    changed: !automatic || templateId !== null || documentType !== 'RESUME' || title !== null || Object.keys(common).length > 0 }
+  const creation = { preferences, savingPreferences, title, setTitle, global, setGlobal, common, automatic, setAutomatic, updateCommon: patch => setCommon({ ...common, ...patch }),
+    changed: !automatic || Object.keys(selections).length > 0 || !!global || documentType !== 'RESUME' || title !== null || Object.keys(common).length > 0 }
   const [templates, retryTemplates] = useLoad(loadTemplates, 'templates')
   const [detail, retryDetail] = useLoad(loadTemplate, templateId)
   const availableTemplates = templates?.data?.filter(template => template.document_type === documentType) ?? []
   const starter = useMemo(() => starterTemplate(documentType), [documentType])
-  const detailTemplate = !templateId ? starter : detail?.data?.documentType === documentType ? detail.data : null
+  const detailTemplate = !preferences ? null : !templateId ? starter : detail?.data?.documentType === documentType ? detail.data : null
   useUnsavedChanges(!detailTemplate && creation.changed)
 
   return (
     <GuideScreen title="문서 만들기" closeLabel="문서 만들기 닫기" onBack={onBack} busy={submitting}>
-      <fieldset className="guid-template-fields ui-panel" disabled={submitting}>
+      <fieldset className="guid-template-fields ui-panel" disabled={submitting || savingPreferences}>
         <h2>문서 기본 설정</h2>
         <label className="guid-field">문서 유형
-          <select required value={documentType} onChange={event => { setDocumentType(event.target.value); setTemplateId(null) }}>
+          <select required value={documentType} onChange={event => setDocumentType(event.target.value)}>
             {Object.entries(templateDocumentTypes).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
           </select>
         </label>
         <label className="guid-field">템플릿
-          <select value={templateId ?? ''} onChange={event => setTemplateId(Number(event.target.value) || null)}
-            disabled={!availableTemplates.length}>
+          <select value={templateId ?? ''} onChange={event => setSelections({ ...selections, [documentType]: Number(event.target.value) || null })}
+            disabled={!preferences || !availableTemplates.length}>
             <option value="">AI 자동 설계</option>
             {availableTemplates.map(template => (
               <option key={template.template_id} value={template.template_id}>{template.title}</option>
@@ -1186,6 +1215,16 @@ function NewGuide({ onJobAccepted, notify, onBack, sourceTypes, onOpenGuide }) {
           </select>
         </label>
       </fieldset>
+      {!loaded && <SectionMessage>개인 설정을 불러오는 중이에요.</SectionMessage>}
+      {loaded?.error && <SectionMessage kind="danger">개인 설정을 불러오지 못했어요.
+        <button type="button" onClick={retryPreferences}>다시 시도</button></SectionMessage>}
+      {preferences && <>
+        <p>템플릿 · {selections[documentType] !== undefined ? '직접 선택' : templateId ? '개인 기본값' : '기본값 없음'}</p>
+        <WritingPreferences key={preferences.revision} saved={preferences} templates={templates?.data ?? []}
+          busy={submitting} saving={savingPreferences} setSaving={setSavingPreferences}
+          onReload={() => { setSaved(null); retryPreferences(); retryTemplates() }}
+          onSave={value => { setSaved(value); notify('success', '개인 작성 설정을 저장했어요.') }} />
+      </>}
       {!templates && <SectionMessage>템플릿 목록을 불러오는 중이에요.</SectionMessage>}
       {templates?.error && (
         <SectionMessage kind="danger">

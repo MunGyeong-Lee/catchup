@@ -268,3 +268,12 @@ ALTER TABLE sources ADD COLUMN IF NOT EXISTS analysis_key text;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS analysis_result jsonb;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS analysis_edit jsonb;
 CREATE INDEX IF NOT EXISTS sources_analysis_cache ON sources(owner_id, analysis_key) WHERE analysis_key IS NOT NULL;
+
+-- 통합 시 대상 계정의 설정을 유지하고 탈퇴하는 원본 계정의 설정만 제거한다.
+CREATE TABLE IF NOT EXISTS writing_preferences (
+    user_id uuid PRIMARY KEY REFERENCES catchup_users(user_id) ON DELETE CASCADE,
+    revision uuid NOT NULL,
+    instructions jsonb NOT NULL,
+    templates jsonb NOT NULL,
+    favorites jsonb NOT NULL
+);

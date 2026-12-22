@@ -20,6 +20,7 @@ import com.moon.catchup.repository.guid.GuidVersionRepository;
 import com.moon.catchup.repository.guid.PortfolioReferenceRepository;
 import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.repository.template.TemplateRepository;
+import com.moon.catchup.service.preference.WritingPreferenceService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -33,7 +34,7 @@ public class GuidListTest {
     private final GuidRepository guidRepository = mock(GuidRepository.class);
     private final GuidService guidService = new GuidServiceImpl(this.guidRepository,
             mock(PortfolioReferenceRepository.class), mock(TemplateRepository.class), mock(SourceRepository.class),
-            event -> {}, mock(GuidVersionRecorder.class), mock(GuidVersionRepository.class));
+            event -> {}, mock(GuidVersionRecorder.class), mock(GuidVersionRepository.class), mock(WritingPreferenceService.class));
 
     /** 변환한 페이지에 페이지 정보와 가이드의 목록 표시 필드를 보존한다. */
     @Test

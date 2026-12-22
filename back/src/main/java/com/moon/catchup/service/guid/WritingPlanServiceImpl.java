@@ -13,6 +13,7 @@ import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.controller.guid.dto.CoverLetterDraftRequest;
 import com.moon.catchup.controller.guid.dto.DocumentDraftRequest;
+import com.moon.catchup.controller.guid.dto.GridDraftRequest;
 import com.moon.catchup.controller.guid.dto.GuidMaterialsRequest;
 import com.moon.catchup.controller.guid.dto.WritingPlanRequest;
 import com.moon.catchup.controller.guid.dto.WritingSectionRequest;
@@ -27,6 +28,7 @@ import com.moon.catchup.domain.guid.GuidVo;
 import com.moon.catchup.domain.guid.JobAnalysisVo;
 import com.moon.catchup.domain.guid.JobMatchVo;
 import com.moon.catchup.domain.guid.WritingPlanVo;
+import com.moon.catchup.domain.preference.WritingPreferenceVo;
 import com.moon.catchup.domain.template.GridTemplateBlockVo;
 import com.moon.catchup.domain.template.ReferenceTemplateVo;
 import com.moon.catchup.domain.template.TemplateDocumentType;
@@ -34,6 +36,7 @@ import com.moon.catchup.repository.guid.GuidRepository;
 import com.moon.catchup.service.ai.AiParagraphGenerationProvider;
 import com.moon.catchup.service.generation.GenerationEvidence;
 import com.moon.catchup.service.generation.GenerationInputService;
+import com.moon.catchup.service.preference.WritingPreferenceService;
 import com.moon.catchup.service.template.ReferenceTemplateService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -54,6 +57,7 @@ public class WritingPlanServiceImpl implements WritingPlanService {
     private final GenerationInputService generationInputService;
     private final JobMatchingService jobMatchingService;
     private final AiParagraphGenerationProvider provider;
+    private final WritingPreferenceService writingPreferenceService;
 
     /** {@inheritDoc} */
     @Override
@@ -61,15 +65,35 @@ public class WritingPlanServiceImpl implements WritingPlanService {
         List<String> headingList = List.of("주요 경험");
         ReferenceTemplateVo proposal = null;
         WritingScopeRequest global = req.getWritingSettings() == null ? null : req.getWritingSettings().get("global");
-        List<Long> referenceList = req.isManual() ? List.of() : draftReferences(req.getWritingSettings());
+        WritingPreferenceVo preferences = this.writingPreferenceService.get(req.getPreferenceRevision());
+        Map<String, Object> settings = new LinkedHashMap<>(preferences.getPersonal());
+        Object favorites = settings.remove("references");
+        if (global != null) {
+            if (global.getRules() != null) settings.put("rules", global.getRules());
+            if (global.getTone() != null) settings.put("tone", global.getTone());
+            if (global.getDesign() != null) settings.put("design", global.getDesign());
+            if (global.getExclusions() != null) settings.put("exclusions", global.getExclusions());
+        }
+        if (req instanceof GridDraftRequest grid) {
+            if (grid.getDesignBrief() != null) settings.put("design", grid.getDesignBrief());
+            if (grid.getWritingStyle() != null) {
+                settings.remove("tone");
+                if (grid.getWritingStyle().getDirectInput() != null) {
+                    settings.put("tone", grid.getWritingStyle().getDirectInput());
+                }
+            }
+        }
+        String rules = settings.size() == 1 && settings.containsKey("rules") ? settings.get("rules").toString()
+                : settings.isEmpty() ? "" : JsonMapper.shared().writeValueAsString(settings);
+        List<Long> referenceList = req.isManual() ? List.of() : draftReferences(req.getWritingSettings(), favorites);
         if (!req.isManual() && !referenceList.isEmpty()) {
             proposal = this.referenceTemplateService.suggest(referenceList,
-                    TemplateDocumentType.valueOf(req.getGuidType().name()), global == null ? null : global.getRules());
+                    TemplateDocumentType.valueOf(req.getGuidType().name()), rules);
             headingList = proposal.getPages().stream().flatMap(page -> page.getBlocks().stream())
                     .map(GridTemplateBlockVo::getTitle).toList();
         } else if (!req.isManual()) {
             String input = JsonMapper.shared().writeValueAsString(Map.of("type", req.getGuidType(),
-                    "rules", global == null ? "" : Objects.toString(global.getRules(), ""),
+                    "rules", rules,
                     "question", req instanceof CoverLetterDraftRequest letter ? Objects.toString(letter.getQuestion(), "") : ""));
             headingList = DocumentOutline.read(this.provider.outlineDocument(input, DocumentOutline.schema()));
         }
@@ -81,17 +105,18 @@ public class WritingPlanServiceImpl implements WritingPlanService {
             matchIdList = this.jobMatchingService.analyze(materials.getCompanyId(), "").getMatchList().stream()
                     .limit(9).map(JobMatchVo::getSourceId).toList();
         }
-        return this.guidService.createDraft(req, headingList, matchIdList, proposal);
+        return this.guidService.createDraft(req, headingList, matchIdList, proposal, preferences.getRevision());
     }
 
     /**
      * 전체 또는 첫 작성 위치에 고른 자료를 한 번씩만 설계에 전달한다.
+     * @param favorites 상속 가능한 개인 레퍼런스
      * @param settings 문서에서 명시한 작성 조건
      * @return 선택 순서를 보존한 참조 ID
      * @throws ApiException 한 위치에서 중복 선택한 자료
      */
-    private static List<Long> draftReferences(Map<String, WritingScopeRequest> settings) {
-        if (settings == null) return List.of();
+    private static List<Long> draftReferences(Map<String, WritingScopeRequest> settings, Object favorites) {
+        if (settings == null) settings = Map.of();
         LinkedHashSet<Long> ids = new LinkedHashSet<>();
         for (WritingScopeRequest scope : settings.values()) {
             if (scope == null || scope.getReferences() == null) continue;
@@ -100,6 +125,10 @@ public class WritingPlanServiceImpl implements WritingPlanService {
                 throw new ApiException(ErrorCode.VALIDATION_FAILED);
             }
             ids.addAll(referenceList);
+        }
+        if (favorites instanceof List<?> values && settings.values().stream()
+                .noneMatch(scope -> scope != null && scope.getReferences() != null)) {
+            values.forEach(id -> ids.add(((Number) id).longValue()));
         }
         return List.copyOf(ids);
     }

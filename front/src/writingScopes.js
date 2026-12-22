@@ -9,7 +9,7 @@ export function templateScopes(pages, settings) {
     .map(([key, , storedKey]) => [storedKey ?? key, settings.defaults[key]]))
 }
 
-export function resolveField(settings, key, field, personal = {}) {
+export function resolveField(settings, key, field, personal = settings?.personal ?? {}) {
   for (const [scope, origin] of [
     [settings?.overrides?.[key], '문서'], [settings?.overrides?.global, '문서 전체'],
     [settings?.defaults?.[key], key === 'global' ? '템플릿 전체' : '블록'],

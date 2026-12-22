@@ -383,6 +383,7 @@ public interface GuidDocs {
     @ApiResponse(responseCode = "404",
             description = "템플릿이 없으면 TEMPLATE_NOT_FOUND, 선택한 소스가 없으면 SOURCE_NOT_FOUND를 반환합니다.",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
+    @ApiResponse(responseCode = "409", description = "개인 설정 변경 후 다시 조회 필요")
     public ResponseVo create(GuidCreateRequest req);
 
     /** OpenAPI에 표시할 정상 상세 응답의 구조다. */

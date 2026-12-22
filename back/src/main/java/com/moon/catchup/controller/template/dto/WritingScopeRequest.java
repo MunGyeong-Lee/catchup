@@ -17,6 +17,14 @@ public class WritingScopeRequest {
     @Schema(description = "표현 문체")
     private String tone;
 
+    /** 디자인 지침 */
+    @Schema(description = "디자인 방향. 빈 문자열은 상속 해제")
+    private String design;
+
+    /** 제외 표현 */
+    @Schema(description = "사용하지 않을 표현. 빈 문자열은 상속 해제")
+    private String exclusions;
+
     /** 분량 */
     @Schema(description = "목표 분량")
     private String length;
