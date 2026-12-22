@@ -1,4 +1,8 @@
 spring:
+  config:
+    import:
+      - "optional:file:./.env[.properties]"
+      - "optional:file:./back/.env[.properties]"
   application:
     name: catchup
   jackson:

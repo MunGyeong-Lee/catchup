@@ -17,6 +17,7 @@ import com.moon.catchup.common.storage.s3.S3ObjectStorage;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
+import software.amazon.awssdk.profiles.ProfileFileSystemSetting;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 
@@ -78,6 +79,7 @@ public class S3SourceAttachmentStorageTest {
     public void wiresSharedClientAndAttachmentSettingsUsingExistingProperties() {
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("attachmentSettings", Map.of(
+                    "AWS_PROFILE", "catchup-test",
                     "catchup.attachments.bucket", BUCKET,
                     "catchup.attachments.prefix", "attachments",
                     "catchup.attachments.region", "ap-southeast-2")));
@@ -92,6 +94,17 @@ public class S3SourceAttachmentStorageTest {
             assertThat(settings.getPrefix()).isEqualTo(PREFIX);
             assertThat(context.getBean(S3Client.class).serviceClientConfiguration().region())
                     .isEqualTo(Region.AP_SOUTHEAST_2);
+            assertThat(context.getBean(S3Client.class).serviceClientConfiguration()
+                    .overrideConfiguration().defaultProfileName()).contains("catchup-test");
+        }
+    }
+
+    /** 공백 프로필은 SDK의 기본 프로필 선택을 덮어쓰지 않는다. */
+    @Test
+    public void keepsSdkProfileSelectionForBlankProfile() {
+        try (S3Client client = new S3ClientConfiguration().s3Client("ap-southeast-2", "  ")) {
+            assertThat(client.serviceClientConfiguration().overrideConfiguration().defaultProfileName())
+                    .isEqualTo(ProfileFileSystemSetting.AWS_PROFILE.getStringValue());
         }
     }
 }
