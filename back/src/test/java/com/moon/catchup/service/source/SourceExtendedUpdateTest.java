@@ -42,7 +42,7 @@ public class SourceExtendedUpdateTest {
 
     /** 요청 유형의 정규화된 상세를 잠근 소스에 저장하고 같은 식별자를 반환한다. */
     @ParameterizedTest
-    @CsvSource({"TARGET_COMPANY,companyName", "WRITING_STYLE,content", "OTHER_TEXT,content"})
+    @CsvSource({"TARGET_COMPANY,companyName", "REFERENCE,content", "OTHER_TEXT,content"})
     public void savesValidatedTargetType(SourceType sourceType, String requiredField) {
         long sourceId = 41L;
         when(this.sourceRepository.find(sourceId, true)).thenReturn(Optional.of(mock(SourceEntity.class)));
@@ -58,7 +58,7 @@ public class SourceExtendedUpdateTest {
         writes.verify(this.sourceRepository).updateTimestamp(sourceId);
         assertThat(details.getValue().getType()).isEqualTo(sourceType);
         assertThat(details.getValue().getName()).isEqualTo("New name");
-        assertThat(details.getValue().toStoredFields()).isEqualTo(Map.of(requiredField, "Saved value"));
+        assertThat(details.getValue().toStoredFields()).containsEntry(requiredField, "Saved value");
         verify(this.sourceAttachmentRepository).getAttachmentIds(sourceId);
         verifyNoInteractions(this.applicationEventPublisher);
     }
@@ -86,10 +86,10 @@ public class SourceExtendedUpdateTest {
 
     /** 필수값을 위반한 수정은 소스를 잠그거나 첨부를 제거하기 전에 실패한다. */
     @ParameterizedTest
-    @CsvSource({"TARGET_COMPANY,companyName", "WRITING_STYLE,content", "OTHER_TEXT,content"})
+    @CsvSource({"TARGET_COMPANY,companyName", "REFERENCE,content", "OTHER_TEXT,content"})
     public void rejectsInvalidTargetBeforeAnyWrite(SourceType sourceType, String requiredField) {
         assertThatThrownBy(() -> this.sourceManagementService.update(41L, sourceType.name(), "Name",
-                Map.of(requiredField, " "), List.of(UUID.randomUUID())))
+                Map.of(requiredField, " "), List.of()))
                 .isInstanceOfSatisfying(ApiException.class, exception -> {
                     assertThat(exception.getCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
                     assertThat(exception.getFieldErrors()).containsOnlyKeys(requiredField);

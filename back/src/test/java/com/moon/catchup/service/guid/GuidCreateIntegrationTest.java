@@ -45,8 +45,8 @@ public class GuidCreateIntegrationTest {
         long materialId = this.insertSource("EXPERIENCE", "경험", """
                 {"contribution":"기존 기여 내용"}
                 """);
-        long styleId = this.insertSource("WRITING_STYLE", "간결체", """
-                {"content":"결론부터 작성"}
+        long styleId = this.insertSource("REFERENCE", "간결체", """
+                {"content":"결론부터 작성","referenceScopes":["WRITING_STYLE"]}
                 """);
         long guidId = this.create("""
                 {"guid_type":"RESUME","template_id":%d,"title":"  이력서 가이드  ","pages":[

@@ -40,13 +40,41 @@ CREATE INDEX IF NOT EXISTS catchup_session_expiry_idx ON catchup_sessions(expire
 CREATE TABLE IF NOT EXISTS sources (
     source_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     source_type text NOT NULL CONSTRAINT sources_source_type_check CHECK (
-        source_type IN ('CAREER_HISTORY', 'EXPERIENCE', 'CERTIFICATION', 'TARGET_COMPANY', 'WRITING_STYLE', 'OTHER_TEXT')
+        source_type IN ('CAREER_HISTORY', 'EXPERIENCE', 'CERTIFICATION', 'TARGET_COMPANY', 'REFERENCE', 'OTHER_TEXT')
     ),
     name text NOT NULL,
     details jsonb NOT NULL,
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- 기존 ID, 시각, 가이드 연결을 유지하며 유형과 범위만 한 트랜잭션에서 변경한다.
+DO 'DECLARE
+    legacy_check text;
+BEGIN
+    -- 이름이 달라도 source_type 단일 열의 이전 유형 목록 제약만 교체한다.
+    FOR legacy_check IN
+        SELECT conname FROM pg_constraint
+        WHERE conrelid = ''sources''::regclass AND contype = ''c''
+            AND conkey = ARRAY[(SELECT attnum FROM pg_attribute
+                WHERE attrelid = ''sources''::regclass AND attname = ''source_type'')]
+            AND pg_get_constraintdef(oid) LIKE ''%WRITING_STYLE%''
+            AND pg_get_constraintdef(oid) LIKE ''%CAREER_HISTORY%''
+    LOOP
+        EXECUTE format(''ALTER TABLE sources DROP CONSTRAINT %I'', legacy_check);
+    END LOOP;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid = ''sources''::regclass
+            AND conname = ''sources_source_type_check''
+    ) THEN
+        UPDATE sources SET source_type = ''REFERENCE'',
+            details = details || jsonb_build_object(''referenceScopes'', jsonb_build_array(''WRITING_STYLE''))
+            WHERE source_type = ''WRITING_STYLE'';
+        ALTER TABLE sources ADD CONSTRAINT sources_source_type_check CHECK (
+            source_type IN (''CAREER_HISTORY'', ''EXPERIENCE'', ''CERTIFICATION'', ''TARGET_COMPANY'', ''REFERENCE'', ''OTHER_TEXT'')
+        );
+    END IF;
+END';
 
 CREATE TABLE IF NOT EXISTS upload_attempts (
     request_id uuid PRIMARY KEY,

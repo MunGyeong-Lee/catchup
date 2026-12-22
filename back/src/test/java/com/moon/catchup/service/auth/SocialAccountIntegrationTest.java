@@ -44,7 +44,7 @@ public class SocialAccountIntegrationTest {
         UserSessionVo original = this.authService.login(this.email, this.password);
         Long sourceId = this.jdbcTemplate.queryForObject("""
                 INSERT INTO sources(source_type, name, details, owner_id)
-                VALUES ('WRITING_STYLE', '등록 예제', '{}', ?) RETURNING source_id
+                VALUES ('REFERENCE', '등록 예제', '{}', ?) RETURNING source_id
                 """, Long.class, original.getUserId());
         this.socialAccountService.link(original, SocialProvider.GOOGLE, this.profile);
         UserSessionVo linked = this.socialAccountService.login(SocialProvider.GOOGLE,

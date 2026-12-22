@@ -111,7 +111,7 @@ test('edits the three extended source types and preserves a failed multipart dra
     assert.ok(attachmentIds.includes(retainedId))
 
     for (const [sourceType, label, value] of [
-      ['WRITING_STYLE', '문체 및 어투', 'Use short sentences.'],
+      ['REFERENCE', '레퍼런스', 'Use short sentences.'],
       ['OTHER_TEXT', '기타', 'Reference notes.'],
     ]) {
       await button(fixtureName + ' 수정').click()

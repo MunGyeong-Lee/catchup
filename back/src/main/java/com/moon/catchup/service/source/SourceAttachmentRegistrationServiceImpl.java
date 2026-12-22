@@ -7,6 +7,7 @@ import java.util.UUID;
 import java.util.stream.IntStream;
 
 import com.moon.catchup.domain.source.SourceDetailsVo;
+import com.moon.catchup.domain.source.SourceType;
 import com.moon.catchup.repository.source.SourceAttachmentRepository;
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
@@ -63,7 +64,10 @@ public class SourceAttachmentRegistrationServiceImpl implements SourceAttachment
     public long updateUpload(UUID requestId, long sourceId, String type, Object name, Map<String, Object> details,
                       List<UUID> attachmentIdList, List<MultipartFile> files) {
         List<SourceAttachmentValidator.File> checkedFiles = validateFiles(files);
-        SourceDetailsVo source = this.sourceService.validate(type, name, details);
+        SourceDetailsVo source = this.sourceService.validate(type, name, details, !checkedFiles.isEmpty());
+        if (source.getType() == SourceType.REFERENCE) {
+            checkedFiles.forEach(file -> SourceServiceImpl.validateReferenceFile(file.getType()));
+        }
         try {
             this.attachmentTransactionService.createEditAttempt(requestId, newKeys(checkedFiles.size()), sourceId);
             return this.attachmentTransactionService.storeEdit(requestId, sourceId, source, attachmentIdList, checkedFiles);
@@ -124,7 +128,10 @@ public class SourceAttachmentRegistrationServiceImpl implements SourceAttachment
      */
     public long register(UUID requestId, String type, Object name, Map<String, Object> details,
                                                  List<SourceAttachmentValidator.File> files) {
-        SourceDetailsVo source = this.sourceService.validate(type, name, details);
+        SourceDetailsVo source = this.sourceService.validate(type, name, details, !files.isEmpty());
+        if (source.getType() == SourceType.REFERENCE) {
+            files.forEach(file -> SourceServiceImpl.validateReferenceFile(file.getType()));
+        }
         List<String> keys = newKeys(files.size());
         try {
             this.attachmentTransactionService.createAttempt(requestId, keys);

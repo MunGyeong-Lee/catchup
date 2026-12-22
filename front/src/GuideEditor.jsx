@@ -95,11 +95,12 @@ function SourcePreview({ source, sourceTypes, onClose }) {
 
 function SourcePicker({ mode, sourceTypes, selected, onSelect }) {
   const styleMode = mode === 'writing'
-  const [category, setCategory] = useState(styleMode ? 'WRITING_STYLE' : '')
+  const [category, setCategory] = useState(styleMode ? 'REFERENCE' : '')
   const [pageNumber, setPageNumber] = useState(1)
   const [preview, setPreview] = useState(null)
   const [result, retry] = useLoad(loadSources, `${category}:${pageNumber}`)
   const page = result?.data
+  const availableSources = page?.items.filter(source => !styleMode || source.referenceScopes?.includes('WRITING_STYLE'))
   const selectedIds = selected.map(source => source.sourceId)
 
   return (
@@ -133,9 +134,9 @@ function SourcePicker({ mode, sourceTypes, selected, onSelect }) {
         </SectionMessage>
       )}
       {page && (
-        page.items.length === 0 ? <p>선택할 소스가 없어요.</p> : (
+        availableSources.length === 0 ? <p>{styleMode ? '이 페이지에 문체 및 어투를 지정한 레퍼런스가 없어요.' : '선택할 소스가 없어요.'}</p> : (
           <ul className="guid-source-list" aria-label="등록 소스">
-            {page.items.map(source => {
+            {availableSources.map(source => {
               const active = selectedIds.includes(source.sourceId)
               return (
                 <li key={source.sourceId}>

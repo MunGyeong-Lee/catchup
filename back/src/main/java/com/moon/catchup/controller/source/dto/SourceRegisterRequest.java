@@ -25,28 +25,30 @@ import lombok.Getter;
         @JsonSubTypes.Type(value = ExperienceRegisterRequest.class, name = "EXPERIENCE"),
         @JsonSubTypes.Type(value = CertificationRegisterRequest.class, name = "CERTIFICATION"),
         @JsonSubTypes.Type(value = TargetCompanyRegisterRequest.class, name = "TARGET_COMPANY"),
-        @JsonSubTypes.Type(value = WritingStyleRegisterRequest.class, name = "WRITING_STYLE"),
+        @JsonSubTypes.Type(value = ReferenceRegisterRequest.class, name = "REFERENCE"),
+        @JsonSubTypes.Type(value = ReferenceRegisterRequest.class, name = "WRITING_STYLE"),
         @JsonSubTypes.Type(value = OtherTextRegisterRequest.class, name = "OTHER_TEXT")
 })
 @Schema(description = "소스 유형별 등록 요청", discriminatorProperty = "source_type",
         oneOf = {CareerHistoryRegisterRequest.class, ExperienceRegisterRequest.class, CertificationRegisterRequest.class,
-                TargetCompanyRegisterRequest.class, WritingStyleRegisterRequest.class, OtherTextRegisterRequest.class},
+                TargetCompanyRegisterRequest.class, ReferenceRegisterRequest.class, OtherTextRegisterRequest.class},
         discriminatorMapping = {
                 @DiscriminatorMapping(value = "CAREER_HISTORY", schema = CareerHistoryRegisterRequest.class),
                 @DiscriminatorMapping(value = "EXPERIENCE", schema = ExperienceRegisterRequest.class),
                 @DiscriminatorMapping(value = "CERTIFICATION", schema = CertificationRegisterRequest.class),
                 @DiscriminatorMapping(value = "TARGET_COMPANY", schema = TargetCompanyRegisterRequest.class),
-                @DiscriminatorMapping(value = "WRITING_STYLE", schema = WritingStyleRegisterRequest.class),
+                @DiscriminatorMapping(value = "WRITING_STYLE", schema = ReferenceRegisterRequest.class),
+                @DiscriminatorMapping(value = "REFERENCE", schema = ReferenceRegisterRequest.class),
                 @DiscriminatorMapping(value = "OTHER_TEXT", schema = OtherTextRegisterRequest.class)
         })
 public sealed class SourceRegisterRequest
         permits CareerHistoryRegisterRequest, ExperienceRegisterRequest, CertificationRegisterRequest,
-                TargetCompanyRegisterRequest, WritingStyleRegisterRequest, OtherTextRegisterRequest {
+                TargetCompanyRegisterRequest, ReferenceRegisterRequest, OtherTextRegisterRequest {
     /** 소스 유형 */
     @JsonProperty("source_type")
     @Schema(description = "소스 유형", requiredMode = Schema.RequiredMode.REQUIRED,
             allowableValues = {"CAREER_HISTORY", "EXPERIENCE", "CERTIFICATION",
-                    "TARGET_COMPANY", "WRITING_STYLE", "OTHER_TEXT"})
+                    "TARGET_COMPANY", "REFERENCE", "WRITING_STYLE", "OTHER_TEXT"})
     private String sourceType;
 
     /** 공통 소스 이름 */

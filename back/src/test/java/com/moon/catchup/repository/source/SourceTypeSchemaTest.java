@@ -38,9 +38,33 @@ public class SourceTypeSchemaTest {
                         INSERT INTO sources(source_type, name, details) VALUES
                             ('CAREER_HISTORY', '이력', '{}'), ('EXPERIENCE', '경험', '{}'),
                             ('CERTIFICATION', '자격증', '{}'), ('TARGET_COMPANY', '지원회사', '{}'),
-                            ('WRITING_STYLE', '문체', '{}'), ('OTHER_TEXT', '기타', '{}')
+                            ('REFERENCE', '문체', '{}'), ('OTHER_TEXT', '기타', '{}')
                         """));
                 assertRejectedType(statement, "UNKNOWN");
+                assertRejectedType(statement, "WRITING_STYLE");
+                for (String constraintName : new String[]{"sources_source_type_check", "legacy_source_types", ""}) {
+                    statement.execute("ALTER TABLE sources DROP CONSTRAINT sources_source_type_check");
+                    statement.execute("""
+                            UPDATE sources SET source_type = 'WRITING_STYLE', details = '{"content":"예문"}',
+                                updated_at = '2026-01-01T00:00:00Z' WHERE source_id = 5
+                            """);
+                    if (!constraintName.isEmpty()) {
+                        statement.execute("""
+                                ALTER TABLE sources ADD CONSTRAINT %s CHECK (
+                                    source_type IN ('CAREER_HISTORY', 'EXPERIENCE', 'CERTIFICATION',
+                                                    'TARGET_COMPANY', 'WRITING_STYLE', 'OTHER_TEXT'))
+                                """.formatted(constraintName));
+                    }
+                    String script = new ClassPathResource("schema.sql").getContentAsString(StandardCharsets.UTF_8);
+                    statement.execute(script);
+                    statement.execute(script);
+                    assertTrue(statement.executeQuery("""
+                            SELECT 1 FROM sources WHERE source_id = 5 AND source_type = 'REFERENCE'
+                                AND details->>'content' = '예문' AND updated_at = '2026-01-01T00:00:00Z'
+                                AND details->'referenceScopes' = '["WRITING_STYLE"]'::jsonb
+                            """).next());
+                    assertRejectedType(statement, "WRITING_STYLE");
+                }
             } finally {
                 connection.setSchema(originalSchema);
                 statement.execute("DROP SCHEMA " + schema + " CASCADE");

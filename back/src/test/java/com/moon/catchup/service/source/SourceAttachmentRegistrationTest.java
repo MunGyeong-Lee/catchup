@@ -45,7 +45,7 @@ public class SourceAttachmentRegistrationTest {
         SourceServiceImpl sources = mock(SourceServiceImpl.class);
         when(transactions.getTransaction(any())).thenAnswer(invocation ->
                 new SimpleTransactionStatus());
-        when(sources.validate(anyString(), anyString(), anyMap())).thenReturn(
+        when(sources.validate(anyString(), anyString(), anyMap(), eq(true))).thenReturn(
                 SourceDetailsVo.fromValidated(SourceType.EXPERIENCE, "소스 제목",
                         Map.of("title", "example", "contribution", "example")));
         when(repository.lockAttempt(any(UUID.class), eq(false)))
@@ -71,7 +71,7 @@ public class SourceAttachmentRegistrationTest {
                 new SimpleTransactionStatus());
         doNothing().doThrow(new TransactionSystemException("Commit response lost"))
                 .doNothing().when(transactions).commit(any());
-        when(sources.validate(anyString(), anyString(), anyMap())).thenReturn(
+        when(sources.validate(anyString(), anyString(), anyMap(), eq(true))).thenReturn(
                 SourceDetailsVo.fromValidated(SourceType.EXPERIENCE, "소스 제목",
                         Map.of("title", "example", "contribution", "example")));
         when(sources.insert(any(SourceDetailsVo.class))).thenReturn(completed);

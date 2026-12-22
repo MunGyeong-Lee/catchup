@@ -52,8 +52,9 @@ public class SourceFilteredListIntegrationTest {
         long originalCount = this.jdbcTemplate.queryForObject("SELECT count(*) FROM sources", Long.class);
         long earlierCompanyId = insertSource(SourceType.TARGET_COMPANY, "earlier", "2999-01-01");
         long newerCompanyId = insertSource(SourceType.TARGET_COMPANY, "newer", "2999-02-01");
-        long writingStyleId = insertSource(SourceType.WRITING_STYLE, "style", "2999-03-01");
+        long writingStyleId = insertSource(SourceType.REFERENCE, "style", "2999-03-01");
 
+        assertEquals(readPage("?sourceType=REFERENCE"), readPage("?sourceType=WRITING_STYLE"));
         JsonNode firstPage = readPage("?sourceType=TARGET_COMPANY&page_size=1");
         assertPage(firstPage, 1, 1, 2, 2, newerCompanyId);
         assertEquals("TARGET_COMPANY", firstPage.path("items").get(0).path("sourceType").asText());
@@ -76,14 +77,14 @@ public class SourceFilteredListIntegrationTest {
     /** 반복 키의 첫 값을 사용하고 유효한 코드의 앞뒤 공백을 제거한다. */
     @ParameterizedTest
     @ValueSource(strings = {
-            "sourceType=TARGET_COMPANY&sourceType=WRITING_STYLE",
+            "sourceType=TARGET_COMPANY&sourceType=REFERENCE",
             "sourceType=TARGET_COMPANY&sourceType=TARGET_COMPANY",
             "sourceType=TARGET_COMPANY&sourceType=UNKNOWN",
             "sourceType=%20TARGET_COMPANY%20"
     })
     public void usesFirstSourceTypeAndTrimsValidCodes(String query) throws Exception {
         long companyId = insertSource(SourceType.TARGET_COMPANY, "company", "2999-01-01");
-        insertSource(SourceType.WRITING_STYLE, "style", "2999-02-01");
+        insertSource(SourceType.REFERENCE, "style", "2999-02-01");
 
         assertPage(readPage("?" + query), 1, 20, 1, 1, companyId);
     }
@@ -93,7 +94,7 @@ public class SourceFilteredListIntegrationTest {
     @ValueSource(strings = {
             "sourceType=target_company", "sourceType=Target_Company",
             "sourceType=UNKNOWN", "sourceType=UNKNOWN&sourceType=TARGET_COMPANY",
-            "sourceType=TARGET_COMPANY,WRITING_STYLE", "sourceType=TARGET_COMPANY%2C",
+            "sourceType=TARGET_COMPANY,REFERENCE", "sourceType=TARGET_COMPANY%2C",
             "sourceType=TARGET_COMPANY,TARGET_COMPANY"
     })
     public void returnsInvalidRequestForUnbindableSourceType(String query) throws Exception {

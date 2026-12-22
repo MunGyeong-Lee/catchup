@@ -1,11 +1,12 @@
 package com.moon.catchup.controller.source.dto;
 
-
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.moon.catchup.domain.source.SourceSummaryVo;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
@@ -31,9 +32,9 @@ public sealed interface SourceListResponse {
                     source.getCreatedAt(), source.isHasAttachments());
             case CERTIFICATION -> new CertificationListResponse(source.getId(), sourceType, source.getName(),
                     source.getCreatedAt(), source.isHasAttachments(), source.getIssuedOn());
-            case TARGET_COMPANY, WRITING_STYLE, OTHER_TEXT ->
+            case TARGET_COMPANY, REFERENCE, OTHER_TEXT ->
                     new TextSourceListResponse(source.getId(), sourceType, source.getName(),
-                            source.getCreatedAt(), source.isHasAttachments());
+                            source.getCreatedAt(), source.isHasAttachments(), source.getReferenceScopes());
         };
     }
 
@@ -55,14 +56,14 @@ public sealed interface SourceListResponse {
         private final boolean hasAttachments;
     }
 
-    /** 지원회사, 문체 및 어투, 기타의 목록에 표시할 공통 요약을 전달한다. */
-    @Schema(description = "지원회사, 문체 및 어투, 기타의 공통 요약")
+    /** 지원회사, 레퍼런스, 기타의 목록에 표시할 공통 요약을 전달한다. */
+    @Schema(description = "지원회사, 레퍼런스, 기타의 공통 요약")
     @Getter
     @AllArgsConstructor
     public final class TextSourceListResponse implements SourceListResponse {
         @Schema(description = "소스 식별자")
         private final long sourceId;
-        @Schema(description = "소스 유형", allowableValues = {"TARGET_COMPANY", "WRITING_STYLE", "OTHER_TEXT"},
+        @Schema(description = "소스 유형", allowableValues = {"TARGET_COMPANY", "REFERENCE", "OTHER_TEXT"},
                 requiredMode = Schema.RequiredMode.REQUIRED)
         private final String sourceType;
         @Schema(description = "저장된 소스 이름")
@@ -72,6 +73,9 @@ public sealed interface SourceListResponse {
         private final Instant createdAt;
         @Schema(description = "저장된 첨부파일이 하나 이상 있는지 여부", requiredMode = Schema.RequiredMode.REQUIRED)
         private final boolean hasAttachments;
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        @Schema(description = "레퍼런스의 참고 범위")
+        private final List<String> referenceScopes;
     }
 
     /** 이력 목록에 표시할 구분과 시작 연월을 전달한다. */

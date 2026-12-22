@@ -9,9 +9,9 @@ import lombok.Getter;
 @Getter
 @Schema(description = "가이드 문체 및 어투")
 public final class GuidWritingStyleRequest {
-    /** 선택한 문체 및 어투 소스 식별자 */
+    /** WRITING_STYLE 범위를 지정한 REFERENCE 소스 식별자 */
     @JsonProperty("source_id")
-    @Schema(description = "선택한 문체 및 어투 소스 식별자", minimum = "1")
+    @Schema(description = "WRITING_STYLE 범위를 지정한 REFERENCE 소스 식별자", minimum = "1")
     @Positive
     private Long sourceId;
 

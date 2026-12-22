@@ -70,7 +70,7 @@ public class SourceServiceImpl implements SourceService {
      * <p>유형, 공통 이름, 상세 객체, 허용되지 않은 필드, 필드 형식, 필수 값, 유형별 값 규칙의
      * 순서로 확인한다. 형식은 필드 이름 오름차순으로, 필수 값은 {@link SourceType}에 선언된 순서로
      * 검사한다. 문자열의 앞뒤 공백은 제거하고 빈 상세 값은 생략한다.
-     * 지원회사는 회사명, 문체 및 어투와 기타는 본문 필드를 필수 문자열로 받는다.
+     * 레퍼런스는 본문 또는 첨부가 필요하며 이전 문체 요청은 문체 범위로 저장한다.
      * 지원회사의 직무, 회사·공고 메모, 인재상, 직무 기술서는 선택 문자열이다.
      * 동일한 규칙을 첨부 포함 여부와 관계없이 적용한다.
      * 첫 실패에서 필드 오류 한 건을 던지므로 요청 객체의 키 순서는 결과에 영향을 주지 않는다.
@@ -82,6 +82,20 @@ public class SourceServiceImpl implements SourceService {
      * @throws ApiException 처음 위반한 입력 규칙이 있는 경우
      */
     public SourceDetailsVo validate(String sourceType, Object name, Map<String, Object> details) {
+        return validate(sourceType, name, details, false);
+    }
+
+    /**
+     * 저장 후 유지하거나 추가할 첨부를 고려해 소스 입력을 검증한다.
+     *
+     * @param sourceType 요청 유형
+     * @param name 공통 이름
+     * @param details 유형별 입력
+     * @param hasAttachments 저장 후 첨부 유무
+     * @return 정규화한 상세 값
+     * @throws ApiException 본문과 첨부가 모두 없거나 입력이 유효하지 않은 경우
+     */
+    public SourceDetailsVo validate(String sourceType, Object name, Map<String, Object> details, boolean hasAttachments) {
         SourceType type = SourceType.fromRequest(sourceType);
         if (type == null) {
             Map<String, String> fieldErrors = Map.of("sourceType", "소스 유형을 선택해 주세요.");
@@ -108,6 +122,9 @@ public class SourceServiceImpl implements SourceService {
         Map<String, Object> normalizedDetails = new HashMap<>();
         for (String field : details.keySet().stream().sorted().toList()) {
             Object value = details.get(field);
+            if (field.equals("referenceScopes")) {
+                continue;
+            }
             if (field.equals("ongoing") && value instanceof Boolean) {
                 normalizedDetails.put(field, value);
             } else if (!field.equals("ongoing") && value instanceof String text) {
@@ -129,6 +146,12 @@ public class SourceServiceImpl implements SourceService {
             }
         }
 
+        if (type == SourceType.REFERENCE) {
+            if (!hasAttachments && !normalizedDetails.containsKey("content")) {
+                throw new ApiException(ErrorCode.VALIDATION_FAILED, Map.of("content", "본문 또는 첨부 파일을 입력해 주세요."));
+            }
+            normalizedDetails.put("referenceScopes", validateScopes(sourceType, details.get("referenceScopes")));
+        }
         validateDetails(type, normalizedDetails);
         return SourceDetailsVo.fromValidated(type, sourceName.strip(), normalizedDetails);
     }
@@ -200,6 +223,11 @@ public class SourceServiceImpl implements SourceService {
         if (!currentIds.containsAll(retainedIds)) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED,
                     Map.of("attachmentIds", "이 소스에 존재하는 첨부 파일만 유지할 수 있어요."));
+        }
+        if (details.getType() == SourceType.REFERENCE && !retainedIds.isEmpty()) {
+            this.sourceAttachmentRepository.getAttachments(id).stream()
+                    .filter(file -> retainedIds.contains(file.getId()))
+                    .forEach(file -> validateReferenceFile(file.getContentType()));
         }
         List<String> removedKeys = new ArrayList<>();
         for (UUID attachmentId : currentIds) {
@@ -283,7 +311,7 @@ public class SourceServiceImpl implements SourceService {
      *
      * <p>이력은 구분, 활동 기간, 진행 상태 순으로 확인하고 경험은 활동 기간과 관련 링크를
      * 차례로 확인한다. 자격증은 취득일·만료일 및 날짜 순서를 확인한 뒤 검증 링크를 확인한다.
-     * 지원회사, 문체 및 어투, 기타에는 {@link #validate}의 공통 입력 검증을 적용한다.
+     * 지원회사, 레퍼런스, 기타에는 {@link #validate}의 공통 입력 검증을 적용한다.
      *
      * @param sourceType 요청 소스 유형 코드
      * @param details 유형별 상세 입력
@@ -311,7 +339,7 @@ public class SourceServiceImpl implements SourceService {
                 validatePeriod(details, "issuedOn", "expiresOn", LocalDate.class, SourceDateFormat::parseDate);
                 validateLink(details, "verificationLink");
             }
-            case TARGET_COMPANY, WRITING_STYLE, OTHER_TEXT -> {
+            case TARGET_COMPANY, REFERENCE, OTHER_TEXT -> {
                 // 공통 입력 검증 이후 추가로 검사할 값 규칙이 없다.
             }
         }
@@ -409,5 +437,41 @@ public class SourceServiceImpl implements SourceService {
         }
         Map<String, String> fieldErrors = Map.of(field, "http 또는 https 웹 주소를 입력해 주세요.");
         throw new ApiException(ErrorCode.VALIDATION_FAILED, fieldErrors, HttpHeaders.EMPTY, null);
+    }
+
+    /**
+     * 참고 범위를 검증하고 이전 문체 요청의 기본 범위를 적용한다.
+     *
+     * @param sourceType 요청 유형 코드
+     * @param value 요청의 참고 범위
+     * @return 정규화한 참고 범위
+     * @throws ApiException 빈 목록, 중복, 미지원 값 또는 자동과 수동 범위를 혼용한 경우
+     */
+    private static List<String> validateScopes(String sourceType, Object value) {
+        boolean legacy = "WRITING_STYLE".equals(sourceType);
+        if (value == null) {
+            return List.of(legacy ? "WRITING_STYLE" : "AUTO");
+        }
+        Set<String> allowed = Set.of("AUTO", "LAYOUT", "STRUCTURE", "WRITING_STYLE", "VISUAL_STYLE");
+        if (!(value instanceof List<?> scopes) || scopes.isEmpty()
+                || scopes.stream().anyMatch(scope -> !(scope instanceof String) || !allowed.contains(scope))
+                || new HashSet<>(scopes).size() != scopes.size()
+                || scopes.contains("AUTO") && scopes.size() > 1
+                || legacy && !scopes.equals(List.of("WRITING_STYLE"))) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, Map.of("referenceScopes", "참고 범위를 확인해 주세요."));
+        }
+        return scopes.stream().map(String.class::cast).toList();
+    }
+
+    /**
+     * 새 파일과 유지하는 파일에 동일한 레퍼런스 형식 제한을 적용한다.
+     *
+     * @param contentType 파일 내용에서 판별한 유형
+     * @throws ApiException PNG, JPEG, PDF 이외의 파일인 경우
+     */
+    public static void validateReferenceFile(String contentType) {
+        if (!Set.of("image/png", "image/jpeg", "application/pdf").contains(contentType)) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, Map.of("attachments", "PNG, JPEG, PDF만 첨부할 수 있어요."));
+        }
     }
 }
