@@ -57,6 +57,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -336,12 +337,14 @@ public class GenerationJobExecutionIntegrationTest {
 
     /**
      * 첨부 원본과 변환 이미지는 접수 기록과 블록별 본문 요청에 넣지 않는다.
+     * @param type 디자인 레퍼런스를 지원하는 문서 유형
      * @param brief 문서 요청을 함께 사용하거나 파일만 제공하는 경우
      */
     @ParameterizedTest
-    @ValueSource(strings = {"", "파란색"})
-    public void sendsReferenceOnceForSelectedArea(String brief) {
+    @CsvSource({"PORTFOLIO,''", "PORTFOLIO,파란색", "RESUME,''", "CAREER_DESCRIPTION,''"})
+    public void sendsReferenceOnceForSelectedArea(String type, String brief) {
         this.insertPortfolio(brief);
+        this.jdbcTemplate.update("UPDATE guids SET guid_type = ? WHERE guid_id = ?", type, this.guidId);
         String image = "data:image/jpeg;base64,ZmFrZQ==";
         this.insertReference(image);
         GenerationInputVo input = this.generationInputService.createForSelected(this.guidId,

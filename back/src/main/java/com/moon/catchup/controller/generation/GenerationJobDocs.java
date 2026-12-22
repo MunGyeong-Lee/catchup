@@ -27,12 +27,13 @@ public interface GenerationJobDocs {
             전체는 {"scope":"ALL"}이며 targets 키를 허용하지 않습니다.
             선택은 {"scope":"SELECTED","targets":[{"page_number":1,"block_id":2}]}처럼 지정합니다.
             자유 배치 포트폴리오는 AI 작성 블록만 대상으로 하며 문서 디자인 요청 또는 참조 파일이 필요합니다.
+            자유 배치 이력서와 경력기술서도 디자인 요청, 첨부 또는 기존 분석이 있으면 AI 작성 블록만 생성합니다.
             같은 블록의 영역은 한 번에 {"page_number":1,"block_id":2,"area_ids":["a","b"]}처럼 선택합니다.
             영역을 생략하면 해당 블록의 전체 작성 영역을 생성하고 고정 콘텐츠를 유지합니다.
             regeneration_mode를 생략하면 최초 생성입니다. 재생성의 instructions는 선택 사항이며 2,000자까지 허용합니다.
             BODY는 SELECTED의 본문, DESIGN은 SELECTED의 디자인, BLOCKS는 SELECTED의 본문과 디자인을 바꿉니다.
             DESIGN과 BLOCKS는 area_ids를 허용하지 않습니다. ALL은 scope=ALL에서만 공통 설계와 전체 대상을 바꿉니다.
-            재생성은 이미 생성한 포트폴리오 AI 블록에만 적용하며 그 외 문서는 BODY만 지원합니다.
+            재생성은 디자인 분석으로 생성한 AI 블록에만 적용하며 그 외 문서는 BODY만 지원합니다.
             자기소개서는 block_id 대신 paragraph_id를 사용합니다. 작업 완료 전에 접수 결과를 반환합니다.
             """, requestBody = @RequestBody(required = true, content = @Content(mediaType = "application/json",
             schema = @Schema(implementation = GenerationJobRequest.class), examples = {

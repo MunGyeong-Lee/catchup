@@ -131,9 +131,16 @@ public class GenerationInputService {
             case GridGuidContentVo grid -> this.addGridInputs(grid, bodyByPosition, inputsByContext);
             case CoverLetterGuidContentVo letter -> this.addCoverLetterInputs(letter, bodyByPosition, inputsByContext);
         }
-        if (guid.getGuidType() == GuidType.PORTFOLIO && guid.getContent() instanceof GridGuidContentVo grid
+        if (guid.getContent() instanceof GridGuidContentVo grid
                 && grid.getTemplateStructure().getPages().stream().anyMatch(page -> !page.getDesign().isEmpty())) {
-            return this.createPortfolio(guid, grid, requestedTargets, inputsByContext, bodyByPosition, mode);
+            Map<String, Object> first = grid.getTemplateStructure().getPages().getFirst().getDesign();
+            List<UUID> referenceIdList = this.portfolioReferenceService.getReferenceIds(documentId);
+            // 기존 이력서와 경력기술서는 디자인을 요청한 경우에만 AI 작성 영역을 사용한다.
+            if (guid.getGuidType() == GuidType.PORTFOLIO || !referenceIdList.isEmpty()
+                    || !Objects.toString(first.get("designBrief"), "").isBlank()
+                    || !Objects.toString(first.get("designAnalysis"), "").isBlank()) {
+                return this.createPortfolio(guid, grid, requestedTargets, inputsByContext, bodyByPosition, mode, referenceIdList);
+            }
         }
         if (mode != null && (mode != RegenerationMode.BODY
                 || requestedTargets.stream().anyMatch(target -> bodyByPosition.getOrDefault(target, "").isBlank()))) {
@@ -161,7 +168,8 @@ public class GenerationInputService {
     /**
      * AI 작성 블록만 생성 대상으로 고르고 수동 블록과 이미지 등은 전체 구성에만 포함한다.
      * @param guid 저장된 가이드
-     * @param grid 포트폴리오 페이지
+     * @param grid 블록형 가이드 페이지
+     * @param referenceIdList 접수 시점의 디자인 첨부 버전 목록
      * @param requestedTargets 선택한 블록과 영역
      * @param inputsByContext 소스 조회를 미룬 블록별 설정
      * @param bodyByPosition 저장된 본문
@@ -171,7 +179,7 @@ public class GenerationInputService {
      */
     private GenerationInputVo createPortfolio(GuidVo guid, GridGuidContentVo grid, Set<GenerationTargetVo> requestedTargets,
             Map<GenerationContextVo, Supplier<GenerationTargetInputVo>> inputsByContext,
-            Map<GenerationTargetVo, String> bodyByPosition, RegenerationMode mode) {
+            Map<GenerationTargetVo, String> bodyByPosition, RegenerationMode mode, List<UUID> referenceIdList) {
         List<GridTemplatePageVo> pageList = grid.getTemplateStructure().getPages();
         List<Map<String, Object>> blockList = new ArrayList<>();
         Map<GenerationTargetVo, GenerationTargetVo> selected = new HashMap<>();
@@ -229,7 +237,6 @@ public class GenerationInputService {
         });
         if (targetList.isEmpty() || !selected.isEmpty() && targetList.size() != selected.size()) throw invalidTargets();
         String brief = Objects.toString(pageList.getFirst().getDesign().get("designBrief"), "").strip();
-        List<UUID> referenceIdList = this.portfolioReferenceService.getReferenceIds(guid.getGuidId());
         if (mode != null && mode != RegenerationMode.ALL) {
             Map<String, Object> first = pageList.getFirst().getDesign();
             if (!(first.get("commonStyle") instanceof Map<?, ?>)
