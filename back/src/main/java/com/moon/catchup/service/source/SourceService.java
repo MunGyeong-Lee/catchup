@@ -11,6 +11,7 @@ public interface SourceService {
     /**
      * 검증된 입력을 등록하고 소스 식별자를 반환한다.
      *
+     * <p>레퍼런스는 저장 커밋 후 비동기로 분석하며 실패해도 원본은 유지한다.
      * @param sourceType 요청 소스 유형 코드
      * @param name 요청의 공통 소스 이름
      * @param details 유형별 상세 입력

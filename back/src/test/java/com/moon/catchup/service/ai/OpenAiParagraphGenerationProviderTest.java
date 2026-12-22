@@ -120,6 +120,26 @@ public class OpenAiParagraphGenerationProviderTest {
         this.httpExecutor.shutdownNow();
     }
 
+    /** 실제 Responses 요청에서 텍스트, 축소본 및 구조화 출력 형식을 함께 검증한다. */
+    @Test
+    public void sendsReferenceSchemaAndRejectsIncompleteAnswers() throws Exception {
+        this.connectReady();
+        JsonMapper mapper = JsonMapper.shared();
+        String answer = """
+                {"layout":"한 열","style":"간결","sequence":"시간순","size":"12pt","color":"남색"}
+                """;
+        this.responseBody = event(COMPLETED.replace(mapper.writeValueAsString(PARAGRAPH),
+                mapper.writeValueAsString(answer)));
+        String image = "data:image/jpeg;base64,dGVzdA==";
+        assertEquals("남색", this.provider.analyzeReference("[AUTO]\n자료", List.of(image)).get("color"));
+        JsonNode request = mapper.readTree(this.requestBody.get());
+        assertEquals(image, request.at("/input/0/content/1/image_url").asString());
+        assertEquals("[AUTO]\n자료", request.at("/input/0/content/0/text").asString());
+        assertEquals(5, request.at("/text/format/schema/required").size());
+        this.responseBody = event(COMPLETED.replace(PARAGRAPH, "{}"));
+        assertThrows(ApiException.class, () -> this.provider.analyzeReference("자료", List.of()));
+    }
+
     @Test
     public void returnsTheCallerTargetAndCompletedParagraphUsingTheRefreshedToken() throws Exception {
         this.connect(Set.of(DIRECT_SCOPE), Instant.now().minusSeconds(10));

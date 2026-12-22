@@ -67,12 +67,21 @@ public final class PortfolioReferenceImages {
             case "pdf" -> "pdf";
             default -> throw invalid("PDF, JPG, JPEG, PNG, WebP 파일만 첨부할 수 있습니다.");
         };
+        String contentType = "pdf".equals(format) ? "application/pdf" : "image/" + format;
+        return new PortfolioReferenceEntity(documentId, fileName, contentType, bytes, convert(contentType, bytes));
+    }
+
+    /**
+     * 원본 저장 방식에 관계없이 검증된 형식에 맞는 분석용 JPEG 목록을 만든다.
+     * @param contentType 등록 시 확인한 PDF 또는 이미지 유형
+     * @param bytes 원본 파일
+     * @return 문서 순서대로 축소한 데이터 URL
+     * @throws ApiException 파일을 읽을 수 없거나 페이지·해상도 제한을 초과한 경우
+     */
+    public static List<String> convert(String contentType, byte[] bytes) {
         try {
-            if ("pdf".equals(format)) {
-                return new PortfolioReferenceEntity(documentId, fileName, "application/pdf", bytes, renderPdf(bytes));
-            }
-            String image = readImage(bytes, format);
-            return new PortfolioReferenceEntity(documentId, fileName, "image/" + format, bytes, List.of(image));
+            if ("application/pdf".equals(contentType)) return renderPdf(bytes);
+            return List.of(readImage(bytes, contentType.substring("image/".length())));
         } catch (ApiException exception) {
             throw exception;
         } catch (IOException | RuntimeException failure) {

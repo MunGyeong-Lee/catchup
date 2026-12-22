@@ -10,10 +10,12 @@ import java.util.LinkedHashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 
+import com.moon.catchup.common.security.CurrentUser;
 import com.moon.catchup.domain.source.SourceDateFormat;
 import com.moon.catchup.domain.source.SourceDetailsVo;
 import com.moon.catchup.domain.source.SourceEntity;
@@ -52,6 +54,7 @@ public class SourceServiceImpl implements SourceService {
      *
      * <p>저장 트랜잭션에서 {@link #validate}를 호출하며 입력 검증에 실패하면 저장소를 호출하지 않는다.
      *
+     * <p>레퍼런스는 저장 커밋 후 비동기로 분석하며 실패해도 원본은 유지한다.
      * @param sourceType 요청 소스 유형 코드
      * @param name 요청의 공통 소스 이름
      * @param details 유형별 상세 입력
@@ -186,7 +189,11 @@ public class SourceServiceImpl implements SourceService {
      * @return 저장된 소스 식별자
      */
     public long insert(SourceDetailsVo details) {
-        return this.sourceRepository.insert(details).getId();
+        SourceEntity source = this.sourceRepository.insert(details);
+        if (details.getType() == SourceType.REFERENCE) {
+            ReferenceAnalysisWorker.schedule(source, true, this.applicationEventPublisher);
+        }
+        return source.getId();
     }
 
     /**
@@ -206,6 +213,7 @@ public class SourceServiceImpl implements SourceService {
      * 잠금을 획득한 시점의 첨부 중 목록에 없는 항목을 제거하고 원본의 삭제는 커밋 후에 요청한다.
      * 유지 목록이 비어 있으면 기존 첨부를 모두 제거한다.
      * 소스 필드와 첨부가 그대로면 수정 시각을 보존한다.
+     * 레퍼런스 본문·범위 또는 첨부 변경 시 기존 작업을 무효화하고 커밋 후 분석한다.
      *
      * @param id 소스 식별자
      * @param details 유형별 상세 입력
@@ -233,6 +241,15 @@ public class SourceServiceImpl implements SourceService {
         for (UUID attachmentId : currentIds) {
             if (!retainedIds.contains(attachmentId)) {
                 this.sourceAttachmentRepository.remove(id, attachmentId).ifPresent(removedKeys::add);
+            }
+        }
+        if (details.getType() == SourceType.REFERENCE && CurrentUser.id() != null) {
+            SourceEntity source = this.sourceRepository.findById(id).orElseThrow();
+            SourceDetailsVo previous = SourceDetailsVo.from(source);
+            if (addingAttachments || !removedKeys.isEmpty() || previous.getType() != SourceType.REFERENCE
+                    || !Objects.equals(previous.getFields().get("content"), details.getFields().get("content"))
+                    || !Set.copyOf(previous.getReferenceScopes()).equals(Set.copyOf(details.getReferenceScopes()))) {
+                ReferenceAnalysisWorker.schedule(source, true, this.applicationEventPublisher);
             }
         }
         boolean sourceChanged = this.sourceRepository.update(id, details);

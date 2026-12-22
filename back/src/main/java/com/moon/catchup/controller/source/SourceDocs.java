@@ -30,7 +30,9 @@ public interface SourceDocs {
     public static final String REFERENCE_INPUT =
             "REFERENCE는 content 또는 저장 후 남는 PNG·JPEG·PDF 첨부가 필요합니다. 파일당 20MiB, 요청당 합계 100MiB입니다. "
                     + "reference_scopes는 생략하면 AUTO 단독이며 LAYOUT, STRUCTURE, WRITING_STYLE, VISUAL_STYLE을 "
-                    + "중복 없이 하나 이상 지정할 수 있습니다. 이전 source_type WRITING_STYLE은 문체 범위로 저장합니다. ";
+                    + "중복 없이 하나 이상 지정할 수 있습니다. 이전 source_type WRITING_STYLE은 문체 범위로 저장합니다. "
+                    + "등록이나 원본·범위 변경 커밋 후 ChatGPT 분석을 예약합니다. 분석 상태는 /api/sources/{sourceId}/analysis에서 "
+                    + "확인합니다. 이미지·PDF는 축소 전송하며 PDF당 10쪽, 전체 50장 초과 또는 변환 실패 시 수동 편집할 수 있습니다. ";
 
     /** 소스 등록의 JSON 예시다. */
     public static final String SOURCE_REGISTER_EXAMPLE = """
