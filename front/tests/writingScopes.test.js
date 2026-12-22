@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { resolveField, templateScopes } from '../src/writingScopes.js'
+import { proposalSettings, resolveField, templateScopes } from '../src/writingScopes.js'
 import { buildGuideUpdateRequest, guideDraftKey } from '../src/careerRequests.js'
 
 test('field precedence preserves false, empty selection and cleared instructions', () => {
@@ -24,4 +24,15 @@ test('document saves only overrides and refresh IDs, never client supplied analy
     guid_type: 'RESUME', title: '문서', pages: [], refresh_references: [2], writing_settings: template.writing.overrides,
   })
   assert.notEqual(guideDraftKey(template, '문서', {}), guideDraftKey({ ...template, writing: {} }, '문서', {}))
+})
+
+test('a proposal keeps explicit conditions in writing order and saves links without analysis', () => {
+  const next = [{ id: 12, paragraphs: [13, 14] }]
+  const changed = proposalSettings([{ blocks: [{ id: 1 }, { id: 2 }, { id: 3 }] }], next,
+    { defaults: { global: { rules: '', ai: false }, b2: { tone: '수동' }, b3: { rules: '제외' } } },
+    { rules: '제안', tone: '간결한 개조식', references: [5] })
+  assert.deepEqual(templateScopes(next, changed), {
+    global: { rules: '', ai: false, tone: '간결한 개조식', references: [5], linkOnly: true },
+    p12_2: { tone: '수동' },
+  })
 })

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.times;
@@ -23,8 +24,13 @@ import javax.imageio.ImageIO;
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.common.security.CurrentUser;
+import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
 import com.moon.catchup.domain.source.ReferenceAnalysisVo;
+import com.moon.catchup.domain.template.ReferenceTemplateVo;
+import com.moon.catchup.domain.template.TemplateDocumentType;
 import com.moon.catchup.service.ai.AiParagraphGenerationProvider;
+import com.moon.catchup.service.template.ReferenceTemplateService;
+import com.moon.catchup.service.template.TemplateService;
 import com.moon.catchup.storage.source.SourceAttachmentStorage;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -37,6 +43,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
 
 /** 실제 커밋과 소유자 전환, 지연된 제공자 응답 사이의 순서를 검증한다. */
 @SpringBootTest
@@ -44,6 +51,9 @@ public class ReferenceAnalysisIntegrationTest {
     @MockitoBean private SourceAttachmentStorage sourceAttachmentStorage;
     @Autowired private SourceAttachmentRegistrationService sourceAttachmentRegistrationService;
     @Autowired private SourceService sourceService;
+    @Autowired private ReferenceTemplateService referenceTemplateService;
+    @Autowired private TemplateService templateService;
+    @Autowired private JsonMapper jsonMapper;
     @Autowired private SourceManagementService sourceManagementService;
     @Autowired private ReferenceAnalysisService referenceAnalysisService;
     @Autowired private TransactionTemplate transactionTemplate;
@@ -59,6 +69,7 @@ public class ReferenceAnalysisIntegrationTest {
 
     @AfterEach
     public void deleteOwners() {
+        this.jdbcTemplate.update("DELETE FROM templates WHERE owner_id = ?", this.owner);
         this.jdbcTemplate.update("DELETE FROM upload_attempts WHERE owner_id = ?", this.owner);
         this.jdbcTemplate.update("DELETE FROM attachments WHERE source_id IN (SELECT source_id FROM sources WHERE owner_id = ?)", this.owner);
         this.jdbcTemplate.update("DELETE FROM sources WHERE owner_id IN (?, ?)", this.owner, this.other);
@@ -73,6 +84,49 @@ public class ReferenceAnalysisIntegrationTest {
         await().pollInSameThread().atMost(Duration.ofSeconds(6)).until(
                 () -> status.equals(this.referenceAnalysisService.get(id).getStatus()));
         return this.referenceAnalysisService.get(id);
+    }
+
+    /** 범위와 편집본을 우선하고 실제 저장 구조와 재조회 사본에 분석 원문을 남기지 않는다. */
+    @Test
+    public void designsWithScopedEditsAndStoresOnlyLinks() {
+        when(this.provider.analyzeReference(anyString(), anyList())).thenReturn(
+                Map.of("layout", "자동 세로", "style", "간결한 문장"));
+        when(this.provider.designTemplate(anyString(), anyMap())).thenAnswer(call -> {
+            String input = call.getArgument(0);
+            assertThat(input).contains("편집 가로", "간결한 문장")
+                    .doesNotContain("자동 세로", "잘못된 문체", "원문 이력", "외계회사");
+            return """
+                    {"candidates":["RESUME"],"rules":"결론부터 작성","tone":"간결한 개조식",
+                     "pages":[{"orientation":"LANDSCAPE","color":"#17365D","fontSize":12,
+                     "blocks":[{"id":1,"title":"기술","x":5,"y":8,"width":185,"height":120}]}]}
+                    """;
+        });
+        CurrentUser.runAs(this.owner, () -> {
+            long automatic = this.create("원문 이력");
+            long layout = this.sourceService.register("REFERENCE", "가상문 외계회사",
+                    Map.of("content", "원문 이력", "referenceScopes", List.of("LAYOUT")));
+            this.result(automatic, "READY");
+            this.result(layout, "READY");
+            this.referenceAnalysisService.update(layout, Map.of("layout", "편집 가로 771122", "style", "잘못된 문체"));
+            List<Long> referenceList = List.of(automatic, layout);
+            CurrentUser.runAs(this.other, () -> assertThatThrownBy(() ->
+                    this.referenceTemplateService.suggest(referenceList, null, null)).isInstanceOf(ApiException.class));
+            ReferenceTemplateVo proposal = this.referenceTemplateService.suggest(referenceList, null, null);
+            verify(this.provider, times(1)).designTemplate(anyString(), anyMap());
+            String request = """
+                    {"document_type":"RESUME","title":"새 템플릿","writing_settings":{"global":%s},
+                     "structure":{"pages":[{"orientation":"LANDSCAPE","design":%s,"blocks":[
+                     {"id":1,"type":"TEXT","title":"기술","placement":{"row":1,"column":1,"column_span":12}}]}]}}
+                    """.formatted(this.jsonMapper.writeValueAsString(proposal.getGlobal()),
+                    this.jsonMapper.writeValueAsString(proposal.getPages().getFirst().getDesign()));
+            long templateId = this.templateService.createGrid(TemplateDocumentType.RESUME,
+                    this.jsonMapper.readValue(request, TemplateCreateRequest.class));
+            String stored = this.jdbcTemplate.queryForObject("SELECT structure::text FROM templates WHERE template_id = ?",
+                    String.class, templateId);
+            assertThat(stored).contains("linkOnly").doesNotContain("원문 이력", "가상문", "외계회사", "771122", "analysis");
+            assertThat(this.templateService.getTemplate(templateId).getWritingSettings().toString())
+                    .contains("references=" + referenceList).doesNotContain("가상문", "외계회사", "771122", "analysis");
+        });
     }
 
     @Test

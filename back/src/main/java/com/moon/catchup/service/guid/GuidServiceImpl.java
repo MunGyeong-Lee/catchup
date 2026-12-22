@@ -59,6 +59,7 @@ import com.moon.catchup.domain.template.ParagraphTemplatePageVo;
 import com.moon.catchup.domain.template.ParagraphTemplateStructureVo;
 import com.moon.catchup.domain.template.TemplateBlockType;
 import com.moon.catchup.domain.template.TemplateEntity;
+import com.moon.catchup.domain.template.ReferenceTemplateVo;
 import com.moon.catchup.domain.template.TemplateLayoutType;
 import com.moon.catchup.repository.guid.GuidRepository;
 import com.moon.catchup.repository.guid.GuidVersionRepository;
@@ -96,35 +97,57 @@ public class GuidServiceImpl implements GuidService {
     /** {@inheritDoc} */
     @Override
     @Transactional
-    public long createDraft(DocumentDraftRequest req, List<String> headingList, List<Long> matchIdList) {
+    public long createDraft(DocumentDraftRequest req, List<String> headingList, List<Long> matchIdList,
+                            ReferenceTemplateVo proposal) {
         GuidMaterialsVo materials = this.createMaterials(req.getMaterials());
         GuidContentVo content;
-        List<Integer> idList = IntStream.rangeClosed(1, headingList.size()).boxed().toList();
+        boolean customLayout = req instanceof GridDraftRequest grid && (grid.isTwoColumns() || grid.isRepeatProjects());
         if (req instanceof CoverLetterDraftRequest letter) {
-            ParagraphTemplatePageVo page = ParagraphTemplatePageVo.of(1, idList);
-            List<CoverLetterParagraphVo> paragraphList = idList.stream().map(id ->
-                    CoverLetterParagraphVo.of(id, id == 1 && letter.getParagraph() != null
-                            ? letter.getParagraph() : headingList.get(id - 1))).toList();
-            String question = letter.getQuestion() == null || letter.getQuestion().isBlank()
-                    ? String.join(" · ", headingList) : letter.getQuestion();
-            content = CoverLetterGuidContentVo.of(ParagraphTemplateStructureVo.of(List.of(page)),
-                    List.of(CoverLetterPageVo.of(1, question, materials, letter.getGuidelines(), paragraphList)));
+            List<List<String>> questionList = proposal == null ? List.of(headingList) : proposal.getPages().stream()
+                    .map(page -> page.getBlocks().stream().map(GridTemplateBlockVo::getTitle).toList()).toList();
+            List<ParagraphTemplatePageVo> pageList = new ArrayList<>();
+            List<CoverLetterPageVo> answerList = new ArrayList<>();
+            for (List<String> topics : questionList) {
+                int number = pageList.size() + 1;
+                List<Integer> paragraphIds = IntStream.rangeClosed(1, topics.size()).boxed().toList();
+                pageList.add(ParagraphTemplatePageVo.of(number, paragraphIds));
+                List<CoverLetterParagraphVo> paragraphList = paragraphIds.stream().map(id ->
+                        CoverLetterParagraphVo.of(id, number == 1 && id == 1 && letter.getParagraph() != null
+                                ? letter.getParagraph() : topics.get(id - 1))).toList();
+                String question = number == 1 && letter.getQuestion() != null && !letter.getQuestion().isBlank()
+                        ? letter.getQuestion() : String.join(" · ", topics);
+                answerList.add(CoverLetterPageVo.of(number, question, materials, letter.getGuidelines(), paragraphList));
+            }
+            content = CoverLetterGuidContentVo.of(ParagraphTemplateStructureVo.of(pageList), answerList);
         } else {
             GridDraftRequest grid = (GridDraftRequest) req;
             GuidWritingStyleVo style = this.createWritingStyle(grid.getWritingStyle());
-            List<GridTemplateBlockVo> blockList = idList.stream().map(id ->
-                    GridTemplateBlockVo.of(id, TemplateBlockType.TEXT, headingList.get(id - 1),
-                            GridTemplateBlockPlacementVo.of(1 + (id - 1) * 3, 1, 12, 3))).toList();
-            GridTemplatePageVo page = GridTemplatePageVo.of(null, blockList);
-            List<GuidBlockVo> settingList = idList.stream().map(id ->
-                    GuidBlockVo.of(id, materials, style, grid.getExample())).toList();
-            content = GridGuidContentVo.of(GridTemplateStructureVo.of(List.of(page)),
-                    List.of(GridGuidPageVo.of(1, settingList)));
+            List<GridTemplatePageVo> pageList = new ArrayList<>();
+            List<GridGuidPageVo> settingList = new ArrayList<>();
+            if (proposal == null || customLayout) {
+                List<GridTemplateBlockVo> blockList = IntStream.rangeClosed(1, headingList.size()).mapToObj(id ->
+                        GridTemplateBlockVo.of(id, TemplateBlockType.TEXT, headingList.get(id - 1),
+                                GridTemplateBlockPlacementVo.of(1 + (id - 1) * 3, 1, 12, 3))).toList();
+                pageList.add(GridTemplatePageVo.of(null, blockList));
+            } else {
+                for (GridTemplatePageVo page : proposal.getPages()) {
+                    Map<String, Object> design = new LinkedHashMap<>(page.getDesign());
+                    if (grid.getDesignBrief() != null && !grid.getDesignBrief().isBlank()) {
+                        design.put("designBrief", grid.getDesignBrief());
+                    }
+                    pageList.add(page.withDesign(design));
+                }
+            }
+            for (GridTemplatePageVo page : pageList) {
+                settingList.add(GridGuidPageVo.of(settingList.size() + 1, page.getBlocks().stream().map(block ->
+                        GuidBlockVo.of(block.getId(), materials, style, grid.getExample())).toList()));
+            }
+            content = GridGuidContentVo.of(GridTemplateStructureVo.of(pageList), settingList);
         }
         if (!req.isManual() && req.isAutoMaterials()) {
             content = new DocumentMaterials(this.sourceRepository, req.getGuidType(), matchIdList).assign(content);
         }
-        if (!req.isManual() && req instanceof GridDraftRequest grid) {
+        if (!req.isManual() && req instanceof GridDraftRequest grid && (proposal == null || customLayout)) {
             content = new DraftLayout(this.sourceRepository).prepare((GridGuidContentVo) content, grid);
         }
         String title = req.getTitle() == null || req.getTitle().isBlank() ? switch (req.getGuidType()) {
@@ -134,8 +157,20 @@ public class GuidServiceImpl implements GuidService {
             case COVER_LETTER -> "자기소개서";
         } : req.getTitle().strip();
         GuidEntity entity = GuidVo.of(req.getGuidType(), title, content).convertToGuidEntity();
+        Map<String, Object> defaults = Map.of();
+        if (proposal != null) {
+            Map<String, Object> global = new LinkedHashMap<>(proposal.getGlobal());
+            // 참조는 원래 선택한 위치에만 유지한다.
+            global.remove("references");
+            defaults = Map.of("global", global);
+        } else if (req.isManual() && req.getWritingSettings() != null && req.getWritingSettings().values().stream()
+                .anyMatch(scope -> scope != null && scope.getReferences() != null && !scope.getReferences().isEmpty())) {
+            // 설계 실패 후 직접 작성으로 전환해도 레퍼런스 원문을 문서에 복사하지 않는다.
+            defaults = Map.of("global", Map.of("linkOnly", true));
+        }
         Map<String, Object> settings = WritingSettings.resolve(this.sourceRepository,
-                (Map<?, ?>) entity.getContent().get("templateStructure"), null, req.getWritingSettings(), true, null);
+                (Map<?, ?>) entity.getContent().get("templateStructure"), Map.of("defaults", defaults),
+                req.getWritingSettings(), true, null);
         return this.saveInitial(entity, settings);
     }
 

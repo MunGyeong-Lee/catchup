@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -26,10 +27,14 @@ import com.moon.catchup.domain.guid.GuidVo;
 import com.moon.catchup.domain.guid.JobAnalysisVo;
 import com.moon.catchup.domain.guid.JobMatchVo;
 import com.moon.catchup.domain.guid.WritingPlanVo;
+import com.moon.catchup.domain.template.GridTemplateBlockVo;
+import com.moon.catchup.domain.template.ReferenceTemplateVo;
+import com.moon.catchup.domain.template.TemplateDocumentType;
 import com.moon.catchup.repository.guid.GuidRepository;
 import com.moon.catchup.service.ai.AiParagraphGenerationProvider;
 import com.moon.catchup.service.generation.GenerationEvidence;
 import com.moon.catchup.service.generation.GenerationInputService;
+import com.moon.catchup.service.template.ReferenceTemplateService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,6 +47,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 @RequiredArgsConstructor
 public class WritingPlanServiceImpl implements WritingPlanService {
+    private final ReferenceTemplateService referenceTemplateService;
     private final GuidService guidService;
     private final GuidRepository guidRepository;
     private final GuidVersionRecorder guidVersionRecorder;
@@ -53,8 +59,15 @@ public class WritingPlanServiceImpl implements WritingPlanService {
     @Override
     public long createDraft(DocumentDraftRequest req) {
         List<String> headingList = List.of("주요 경험");
-        if (!req.isManual()) {
-            WritingScopeRequest global = req.getWritingSettings() == null ? null : req.getWritingSettings().get("global");
+        ReferenceTemplateVo proposal = null;
+        WritingScopeRequest global = req.getWritingSettings() == null ? null : req.getWritingSettings().get("global");
+        List<Long> referenceList = req.isManual() ? List.of() : draftReferences(req.getWritingSettings());
+        if (!req.isManual() && !referenceList.isEmpty()) {
+            proposal = this.referenceTemplateService.suggest(referenceList,
+                    TemplateDocumentType.valueOf(req.getGuidType().name()), global == null ? null : global.getRules());
+            headingList = proposal.getPages().stream().flatMap(page -> page.getBlocks().stream())
+                    .map(GridTemplateBlockVo::getTitle).toList();
+        } else if (!req.isManual()) {
             String input = JsonMapper.shared().writeValueAsString(Map.of("type", req.getGuidType(),
                     "rules", global == null ? "" : Objects.toString(global.getRules(), ""),
                     "question", req instanceof CoverLetterDraftRequest letter ? Objects.toString(letter.getQuestion(), "") : ""));
@@ -68,7 +81,27 @@ public class WritingPlanServiceImpl implements WritingPlanService {
             matchIdList = this.jobMatchingService.analyze(materials.getCompanyId(), "").getMatchList().stream()
                     .limit(9).map(JobMatchVo::getSourceId).toList();
         }
-        return this.guidService.createDraft(req, headingList, matchIdList);
+        return this.guidService.createDraft(req, headingList, matchIdList, proposal);
+    }
+
+    /**
+     * 전체 또는 첫 작성 위치에 고른 자료를 한 번씩만 설계에 전달한다.
+     * @param settings 문서에서 명시한 작성 조건
+     * @return 선택 순서를 보존한 참조 ID
+     * @throws ApiException 한 위치에서 중복 선택한 자료
+     */
+    private static List<Long> draftReferences(Map<String, WritingScopeRequest> settings) {
+        if (settings == null) return List.of();
+        LinkedHashSet<Long> ids = new LinkedHashSet<>();
+        for (WritingScopeRequest scope : settings.values()) {
+            if (scope == null || scope.getReferences() == null) continue;
+            List<Long> referenceList = scope.getReferences();
+            if (new HashSet<>(referenceList).size() != referenceList.size() || referenceList.stream().anyMatch(Objects::isNull)) {
+                throw new ApiException(ErrorCode.VALIDATION_FAILED);
+            }
+            ids.addAll(referenceList);
+        }
+        return List.copyOf(ids);
     }
 
     /** {@inheritDoc} */

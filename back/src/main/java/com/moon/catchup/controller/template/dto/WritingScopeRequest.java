@@ -25,6 +25,10 @@ public class WritingScopeRequest {
     @Schema(description = "false는 생성에서 제외, 생략은 상속")
     private Boolean ai;
 
+    /** 자료명과 분석 사본 제외 여부 */
+    @Schema(description = "자동 설계 시 전체 설정에 true를 지정해 이름과 분석 없이 참조만 유지", defaultValue = "false")
+    private boolean linkOnly;
+
     /** 레퍼런스 식별자 */
     @Schema(description = "소유한 REFERENCE ID 목록. 빈 배열은 상속 해제")
     private List<Long> references;

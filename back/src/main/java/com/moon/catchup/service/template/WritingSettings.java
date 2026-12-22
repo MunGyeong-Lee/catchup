@@ -20,6 +20,7 @@ import com.moon.catchup.repository.source.SourceRepository;
 /**
  * 템플릿과 가이드에 저장하는 작성 조건과 표현 분석 사본을 관리한다.
  * <p>원본이 사라진 과거 버전도 읽을 때마다 연결을 검사한다. 조회는 이력을 변경하지 않으며
+ * 자동 설계와 템플릿 없는 직접 작성은 linkOnly로 자료명과 분석 대신 참조 번호와 변경 정보만 저장한다.
  * 다음 저장 시 해제 상태를 기록한다. 새 문서는 템플릿에 연결된 최신 자료로 시작한다.
  */
 public final class WritingSettings {
@@ -50,6 +51,7 @@ public final class WritingSettings {
             request.forEach((key, value) -> {
                 if (!positions.contains(key) || value == null) throw invalid();
                 Map<String, Object> scope = new LinkedHashMap<>();
+                if (value.isLinkOnly()) scope.put("linkOnly", true);
                 if (value.getRules() != null) scope.put("rules", value.getRules());
                 if (value.getTone() != null) scope.put("tone", value.getTone());
                 if (value.getLength() != null) scope.put("length", value.getLength());
@@ -78,6 +80,8 @@ public final class WritingSettings {
                 if (source.getType() == SourceType.REFERENCE) available.put(source.getId(), source);
             }
         }
+        boolean linkOnly = Boolean.TRUE.equals(fields(defaults.get("global")).get("linkOnly"))
+                || Boolean.TRUE.equals(fields(overrides.get("global")).get("linkOnly"));
         for (long id : referenceIds) {
             String copyKey = String.valueOf(id);
             SourceEntity source = available.get(id);
@@ -89,8 +93,8 @@ public final class WritingSettings {
                 if (!detachedList.contains(name)) detachedList.add(name);
                 continue;
             }
-            Map<String, Object> current = snapshot(source);
-            if (document && !old.isEmpty() && !current.equals(old)
+            Map<String, Object> current = snapshot(source, linkOnly);
+            if (document && !old.isEmpty() && (!linkOnly || old.containsKey("linkOnly")) && !current.equals(old)
                     && (refreshList == null || !refreshList.contains(id))) {
                 changedList.add(id);
                 copies.put(copyKey, old);
@@ -138,6 +142,7 @@ public final class WritingSettings {
             result.putAll(fields(scopes.get("global")));
             result.putAll(fields(scopes.get(position)));
         }
+        result.remove("linkOnly");
         if (result.remove("references") instanceof List<?> ids) {
             Map<String, Object> copies = fields(settings.get("copies"));
             result.put("styleHints", ids.stream().map(id -> fields(copies.get(id.toString())).get("analysis"))
@@ -147,12 +152,17 @@ public final class WritingSettings {
     }
 
     /** @param source 소유자 검증을 마친 자료
+     * @param linkOnly 이름과 분석을 보관하지 않는 자동 설계 여부
      * @return 원문을 제외한 분석과 변경 판별 정보 */
-    private static Map<String, Object> snapshot(SourceEntity source) {
+    private static Map<String, Object> snapshot(SourceEntity source, boolean linkOnly) {
         Map<String, Object> copy = new HashMap<>();
-        copy.put("name", source.getName());
+        copy.put("name", linkOnly ? "레퍼런스 #" + source.getId() : source.getName());
         if (source.getReferenceGeneration() != null) copy.put("generation", source.getReferenceGeneration().toString());
         copy.put("revision", Objects.toString(source.getUpdatedAt(), ""));
+        if (linkOnly) {
+            copy.put("linkOnly", true);
+            return copy;
+        }
         Map<String, String> analysis = source.getAnalysisEdit() == null
                 ? source.getAnalysisResult() : source.getAnalysisEdit();
         if (analysis != null) copy.put("analysis", analysis);

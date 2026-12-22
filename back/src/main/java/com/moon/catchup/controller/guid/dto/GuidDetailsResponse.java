@@ -43,7 +43,8 @@ public abstract sealed class GuidDetailsResponse permits GridGuidDetailsResponse
     /** 범위별 설정과 연결 상태 */
     @JsonProperty("writing_settings")
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
-    @Schema(description = "defaults는 템플릿 사본, overrides는 문서 설정, copies는 표현 참고 분석, changed는 변경 ID, detached는 해제된 자료 이름")
+    @Schema(description = "defaults는 템플릿 사본, overrides는 문서 설정, copies는 표현 참고 분석(linkOnly이면 이름과 분석 제외), "
+            + "changed는 변경 ID, detached는 해제된 자료 표시명")
     private final Map<String, Object> writingSettings;
 
     /** 검토 후 저장한 문서 작성 계획 */

@@ -1,5 +1,6 @@
+import ReferenceSuggestion from './ReferenceSuggestion.jsx'
 import WritingScopes from './WritingScopes.jsx'
-import { templateScopes } from './writingScopes.js'
+import { proposalSettings, templateScopes } from './writingScopes.js'
 import { useUnsavedChanges } from './workspaceNavigation.js'
 import { apiFetch } from './apiFetch.js'
 import { useEffect, useRef, useState } from 'react'
@@ -337,6 +338,9 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
   const savingRequest = useRef(false)
   const [documentType, setDocumentType] = useState(draft?.documentType ?? 'RESUME')
   const [title, setTitle] = useState(draft?.title ?? '')
+  const [fixedType, setFixedType] = useState()
+  const [designRequested, setDesignRequested] = useState(false)
+  const [candidates, setCandidates] = useState([])
   const [history, setHistory] = useState(() => ({
     past: [], current: draft && !storedParagraphMode ? draft.pages : [createFreeformPage(1)], future: [],
   }))
@@ -386,6 +390,29 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
     navigateHistory(key === 'y' || event.shiftKey)
   }
 
+  function applyProposal(proposal) {
+    const type = fixedType ?? proposal.candidates[0]
+    const grid = restoreTemplateDraft({ document_type: 'RESUME', title: '', structure: proposal.structure })
+    const nextPages = grid.pages.map(page => {
+      const blocks = {}
+      const items = page.blocks.map(block => {
+        const id = createId()
+        blocks[id] = page.design.blocks[block.id]
+        return { ...block, id }
+      })
+      return { ...page, id: createId(), blocks: items, design: { ...page.design, blocks } }
+    })
+    setHistory({ past: [], current: nextPages, future: [] })
+    const questions = nextPages.map(page => ({ id: createId(), paragraphs: page.blocks.map(() => createId()) }))
+    setParagraphPages(questions)
+    setCandidates(proposal.candidates)
+    setDocumentType(type)
+    if (!title.trim()) setTitle(templateDocumentTypes[type] + ' 템플릿')
+    setWriting(proposalSettings(pages, isParagraphTemplate(type) ? questions : nextPages, writing, proposal.global))
+    setClipboard([])
+    clearFieldErrors()
+  }
+
   function replacePage(page) {
     updatePages(current => current.map(item => item.id === page.id ? page : item))
   }
@@ -407,6 +434,9 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
     if (savingRequest.current || hasOverlap) return
     const { payload, fieldErrors: errors } = buildTemplateRequest(documentType, title, pages)
     if (writing) payload.writing_settings = templateScopes(pages, writing)
+    if (designRequested && payload.writing_settings?.global?.references?.length) {
+      payload.writing_settings.global = { ...payload.writing_settings.global, linkOnly: true }
+    }
     setFieldErrors(errors)
     if (Object.keys(errors).length) return
 
@@ -449,6 +479,7 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
               <select id="template-document-type" value={documentType} disabled={editingStoredTemplate}
                 onChange={event => {
                   clearFieldErrors()
+                  setFixedType(event.target.value)
                   setDocumentType(event.target.value)
                 }} aria-invalid={Boolean(fieldErrors.documentType)}
               aria-describedby={fieldErrors.documentType ? 'template-type-error' : undefined}>
@@ -467,6 +498,10 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
             </div>
           </div>
           <WritingScopes pages={pages} settings={writing} onChange={setWriting} />
+          {!editingStoredTemplate && <ReferenceSuggestion global={writing?.defaults?.global} snapshot={snapshot}
+            fixedType={fixedType} onRequest={() => setDesignRequested(true)} onApply={applyProposal} />}
+          {!!candidates.length && <p>추천 유형 · {candidates.map(type => templateDocumentTypes[type]).join(' / ')}.
+            위에서 문서 유형을 변경할 수 있어요.</p>}
           {!paragraphMode && (
             <div className="template-actions">
               <button type="button" disabled={!history.past.length} onClick={() => navigateHistory(false)}>실행 취소</button>

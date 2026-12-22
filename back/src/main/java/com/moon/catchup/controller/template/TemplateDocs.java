@@ -4,6 +4,8 @@ import com.moon.catchup.common.http.PageResponse;
 import com.moon.catchup.common.http.ResponseVo;
 import com.moon.catchup.controller.template.dto.BlockCapacityRequest;
 import com.moon.catchup.controller.template.dto.BlockCapacityResponse;
+import com.moon.catchup.controller.template.dto.ReferenceTemplateRequest;
+import com.moon.catchup.controller.template.dto.ReferenceTemplateResponse;
 import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
 import com.moon.catchup.controller.template.dto.TemplateCreateResponse;
 import com.moon.catchup.controller.template.dto.TemplateListResponse;
@@ -22,6 +24,25 @@ import lombok.Getter;
 /** 템플릿 등록, 수정, 삭제와 목록·상세 조회 API의 요청과 응답을 문서화한다. */
 @Tag(name = "Templates")
 public interface TemplateDocs {
+    /** 레퍼런스 기반 템플릿 제안
+     * @param req 본인 자료와 유형, 지침
+     * @return 추천 순서의 유형, 빈 편집 구조와 전체 작성 조건 */
+    @Operation(summary = "레퍼런스 기반 템플릿 제안", description = "범위별 분석 편집본을 우선한다. "
+            + "저장이나 자동 재시도 없이 1~10쪽, 쪽당 1~12개 빈 블록과 서식을 제안한다. "
+            + "global을 writing_settings.global로 저장하면 자료명과 분석 사본 없이 연결한다.")
+    @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = SuggestionEnvelope.class)))
+    @ApiResponse(responseCode = "400", description = "자료 접근 불가, 분석 미완료 또는 중복")
+    @ApiResponse(responseCode = "404", description = "ChatGPT 미연결")
+    @ApiResponse(responseCode = "429", description = "ChatGPT 사용 한도 도달")
+    @ApiResponse(responseCode = "502", description = "허용되지 않은 구조 또는 서식")
+    public ResponseVo suggest(ReferenceTemplateRequest req);
+
+    /** 제안 응답의 OpenAPI 구조다. */
+    @Getter
+    public static final class SuggestionEnvelope {
+        private ReferenceTemplateResponse response;
+    }
+
     /**
      * 블록 작성 분량 확인
      * @param req 블록 치수와 현재 콘텐츠, 공통 서식
