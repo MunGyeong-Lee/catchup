@@ -37,7 +37,7 @@ public class SourceFilteredListTest {
         this.earlierCompanyId = insertSource(SourceType.TARGET_COMPANY, "Alpha", "2999-01-01");
         this.firstTiedCompanyId = insertSource(SourceType.TARGET_COMPANY, "Zulu", "2999-02-01");
         this.secondTiedCompanyId = insertSource(SourceType.TARGET_COMPANY, "Alpha", "2999-02-01");
-        this.writingStyleId = insertSource(SourceType.WRITING_STYLE, "Style", "2999-03-01");
+        this.writingStyleId = insertSource(SourceType.REFERENCE, "Style", "2999-03-01");
         this.jdbcTemplate.update("""
                 INSERT INTO attachments(attachment_id, source_id, original_name, content_type, size_bytes, object_key)
                 VALUES (gen_random_uuid(), ?, 'source.pdf', 'application/pdf', 10, gen_random_uuid()::text)
@@ -58,7 +58,7 @@ public class SourceFilteredListTest {
         assertEquals(List.of(this.earlierCompanyId), sourceIds(
                 this.sourceService.list(2, 2, null, SourceType.TARGET_COMPANY)));
 
-        Page<SourceSummaryVo> stylePage = this.sourceService.list(1, 2, null, SourceType.WRITING_STYLE);
+        Page<SourceSummaryVo> stylePage = this.sourceService.list(1, 2, null, SourceType.REFERENCE);
         assertEquals(List.of(this.writingStyleId), sourceIds(stylePage));
         assertEquals(1, stylePage.getTotalElements());
 

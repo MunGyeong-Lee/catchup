@@ -30,28 +30,30 @@ import lombok.Getter;
         @JsonSubTypes.Type(value = ExperienceUpdateRequest.class, name = "EXPERIENCE"),
         @JsonSubTypes.Type(value = CertificationUpdateRequest.class, name = "CERTIFICATION"),
         @JsonSubTypes.Type(value = TargetCompanyUpdateRequest.class, name = "TARGET_COMPANY"),
-        @JsonSubTypes.Type(value = WritingStyleUpdateRequest.class, name = "WRITING_STYLE"),
+        @JsonSubTypes.Type(value = ReferenceUpdateRequest.class, name = "REFERENCE"),
+        @JsonSubTypes.Type(value = ReferenceUpdateRequest.class, name = "WRITING_STYLE"),
         @JsonSubTypes.Type(value = OtherTextUpdateRequest.class, name = "OTHER_TEXT")
 })
 @Schema(description = "소스 유형별 수정 요청", discriminatorProperty = "source_type",
         oneOf = {CareerHistoryUpdateRequest.class, ExperienceUpdateRequest.class, CertificationUpdateRequest.class,
-                TargetCompanyUpdateRequest.class, WritingStyleUpdateRequest.class, OtherTextUpdateRequest.class},
+                TargetCompanyUpdateRequest.class, ReferenceUpdateRequest.class, OtherTextUpdateRequest.class},
         discriminatorMapping = {
                 @DiscriminatorMapping(value = "CAREER_HISTORY", schema = CareerHistoryUpdateRequest.class),
                 @DiscriminatorMapping(value = "EXPERIENCE", schema = ExperienceUpdateRequest.class),
                 @DiscriminatorMapping(value = "CERTIFICATION", schema = CertificationUpdateRequest.class),
                 @DiscriminatorMapping(value = "TARGET_COMPANY", schema = TargetCompanyUpdateRequest.class),
-                @DiscriminatorMapping(value = "WRITING_STYLE", schema = WritingStyleUpdateRequest.class),
+                @DiscriminatorMapping(value = "WRITING_STYLE", schema = ReferenceUpdateRequest.class),
+                @DiscriminatorMapping(value = "REFERENCE", schema = ReferenceUpdateRequest.class),
                 @DiscriminatorMapping(value = "OTHER_TEXT", schema = OtherTextUpdateRequest.class)
         })
 public sealed class SourceUpdateRequest
         permits CareerHistoryUpdateRequest, ExperienceUpdateRequest, CertificationUpdateRequest,
-                TargetCompanyUpdateRequest, WritingStyleUpdateRequest, OtherTextUpdateRequest {
+                TargetCompanyUpdateRequest, ReferenceUpdateRequest, OtherTextUpdateRequest {
     /** 소스 유형 */
     @JsonProperty("source_type")
     @Schema(description = "소스 유형", requiredMode = Schema.RequiredMode.REQUIRED,
             allowableValues = {"CAREER_HISTORY", "EXPERIENCE", "CERTIFICATION",
-                    "TARGET_COMPANY", "WRITING_STYLE", "OTHER_TEXT"})
+                    "TARGET_COMPANY", "REFERENCE", "WRITING_STYLE", "OTHER_TEXT"})
     private String sourceType;
 
     /** 공통 소스 이름 */

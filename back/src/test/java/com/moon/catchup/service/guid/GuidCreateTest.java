@@ -13,7 +13,6 @@ import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.domain.source.SourceEntity;
-import com.moon.catchup.domain.source.SourceType;
 import com.moon.catchup.domain.template.TemplateDocumentType;
 import com.moon.catchup.domain.template.TemplateEntity;
 import com.moon.catchup.repository.guid.GuidRepository;
@@ -104,12 +103,12 @@ public class GuidCreateTest {
                 """.formatted(settingJson), ErrorCode.SOURCE_NOT_FOUND, null);
     }
 
-    /** 문체 선택에는 문체 및 어투 유형의 소스만 허용한다. */
+    /** 문체 선택에는 문체 범위를 지정한 레퍼런스만 허용한다. */
     @Test
     public void rejectsNonWritingStyleSource() {
         this.prepareGridTemplate();
         when(this.sourceRepository.findById(20L)).thenReturn(Optional.of(this.source));
-        when(this.source.getType()).thenReturn(SourceType.TARGET_COMPANY);
+        when(this.source.supportsWritingStyle()).thenReturn(false);
 
         this.assertFailure("RESUME", """
                 [{"page_number":1,"blocks":[{"block_id":3,"writing_style":{"source_id":20}}]}]

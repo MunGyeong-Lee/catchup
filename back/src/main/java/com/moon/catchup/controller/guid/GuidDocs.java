@@ -339,7 +339,7 @@ public interface GuidDocs {
             description = "선택한 템플릿의 구조와 작성 설정을 작성 중 가이드로 저장합니다. "
                     + "모든 페이지와 각 페이지의 블록 또는 문단을 한 번씩 보내야 하며, "
                     + "작성 순서는 템플릿 순서를 따릅니다. 자기소개서의 문단별 guidelines는 빈 문자열을 허용합니다. "
-                    + "기존 소재와 문체는 소스 식별자로 연결하며 문체에는 문체 및 어투 유형만 선택할 수 있습니다.",
+                    + "기존 소재와 문체는 소스 식별자로 연결하며 문체에는 WRITING_STYLE 범위를 지정한 REFERENCE만 선택할 수 있습니다.",
             requestBody = @RequestBody(required = true, content = @Content(mediaType = "application/json",
                     schema = @Schema(implementation = GuidCreateRequest.class),
                     examples = {

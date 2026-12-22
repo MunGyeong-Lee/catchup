@@ -37,8 +37,8 @@ public class GenerationInputIntegrationTest {
         long companyId = this.insertSource("TARGET_COMPANY", """
                 {"companyName":"지원회사","jobTitle":"백엔드"}
                 """);
-        long styleId = this.insertSource("WRITING_STYLE", """
-                {"content":"간결하게"}
+        long styleId = this.insertSource("REFERENCE", """
+                {"content":"간결하게","referenceScopes":["WRITING_STYLE"]}
                 """);
         long guidId = this.insertGrid(companyId, styleId);
         this.guidService.updateBody(guidId, GuidBodyVo.of(2, 8, " 최신 편집 "));
@@ -121,6 +121,18 @@ public class GenerationInputIntegrationTest {
             assertThat(context.getTitle()).isEqualTo("지원 동기");
             assertThat(context.getOrderInPage()).isEqualTo(2);
         });
+    }
+
+    /** 연결된 레퍼런스의 문체 범위가 제거되면 생성 시점에 다시 거절한다. */
+    @Test
+    public void rejectsLayoutOnlyReferenceForWritingStyle() {
+        long sourceId = this.insertSource("REFERENCE", """
+                {"content":"참고","referenceScopes":["LAYOUT"]}
+                """);
+        long guidId = this.insertGrid(sourceId, sourceId);
+        assertThatExceptionOfType(ApiException.class)
+                .isThrownBy(() -> this.generationInputService.createForAll(guidId))
+                .satisfies(error -> assertThat(error.getFieldErrors()).containsKey("writing_style"));
     }
 
     /** 잘못된 위치는 거부하고, 관련 없는 블록의 삭제된 소재는 참고 문맥에 영향을 주지 않는다. */

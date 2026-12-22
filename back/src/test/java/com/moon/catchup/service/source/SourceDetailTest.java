@@ -39,7 +39,7 @@ public class SourceDetailTest {
     @ParameterizedTest
     @CsvSource({
             "TARGET_COMPANY, companyName, 지원 회사",
-            "WRITING_STYLE, content, 간결한 문장",
+            "REFERENCE, content, 간결한 문장",
             "OTHER_TEXT, content, 참고 자료 본문"
     })
     public void returnsStoredDetailsAndAttachments(SourceType sourceType, String fieldName, String fieldValue) {

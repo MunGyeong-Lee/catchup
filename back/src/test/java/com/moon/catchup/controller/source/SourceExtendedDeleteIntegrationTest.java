@@ -89,7 +89,7 @@ public class SourceExtendedDeleteIntegrationTest {
 
     /** 신규 유형을 삭제하면 목록·상세·원본 접근이 차단되고 다른 소스와 첨부는 유지된다. */
     @ParameterizedTest
-    @CsvSource({"TARGET_COMPANY,companyName", "WRITING_STYLE,content", "OTHER_TEXT,content"})
+    @CsvSource({"TARGET_COMPANY,companyName", "REFERENCE,content", "OTHER_TEXT,content"})
     public void deletesExtendedSourceAndItsOriginalOnly(String sourceType, String field) throws Exception {
         long sourceId = createTarget(sourceType, field);
         long retainedSourceId = insertSource(sourceType, field);
@@ -115,7 +115,7 @@ public class SourceExtendedDeleteIntegrationTest {
     /** 소스 행의 삭제가 DB에서 거부되면 첨부와 완료 예약의 변경도 롤백한다. */
     @Test
     public void rollsBackMetadataAndKeepsOriginalOnDatabaseFailure() throws Exception {
-        long sourceId = createTarget("WRITING_STYLE", "content");
+        long sourceId = createTarget("REFERENCE", "content");
         JsonNode before = getSuccessResponse(sourcePath(sourceId));
         OffsetDateTime completedAt = completedAt();
         this.jdbcTemplate.execute("CREATE TABLE extended_delete_guard (source_id bigint REFERENCES sources(source_id))");
@@ -125,7 +125,7 @@ public class SourceExtendedDeleteIntegrationTest {
             assertError(send(sourcePath(sourceId), "DELETE"), 500, "INTERNAL_ERROR");
 
             assertEquals(before, getSuccessResponse(sourcePath(sourceId)));
-            assertListContains("WRITING_STYLE", sourceId, true);
+            assertListContains("REFERENCE", sourceId, true);
             assertArrayEquals(PDF, send(sourcePath(sourceId) + attachmentDownload(this.removedAttachmentId), "GET").body());
             assertEquals(sourceId, completedSourceId());
             assertEquals(completedAt, completedAt());

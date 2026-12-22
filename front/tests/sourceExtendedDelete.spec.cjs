@@ -128,7 +128,7 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
     assert.equal((await page.request.get(originalUrl)).status(), 404)
 
     for (const [source, sourceType, label] of [
-      [style, 'WRITING_STYLE', '문체 및 어투'],
+      [style, 'REFERENCE', '레퍼런스'],
       [note, 'OTHER_TEXT', '기타'],
     ]) {
       await category(label).click()

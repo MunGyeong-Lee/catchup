@@ -46,7 +46,6 @@ import com.moon.catchup.domain.guid.GuidVersionReason;
 import com.moon.catchup.domain.guid.GuidVo;
 import com.moon.catchup.domain.guid.GuidWritingStyleVo;
 import com.moon.catchup.domain.source.SourceEntity;
-import com.moon.catchup.domain.source.SourceType;
 import com.moon.catchup.domain.template.GridTemplateBlockVo;
 import com.moon.catchup.domain.template.GridTemplatePageVo;
 import com.moon.catchup.domain.template.GridTemplateStructureVo;
@@ -540,11 +539,11 @@ public class GuidServiceImpl implements GuidService {
     }
 
     /**
-     * 선택한 문체 소스의 유형을 확인하고 직접 입력값과 결합한다.
+     * 선택한 레퍼런스의 문체 범위을 확인하고 직접 입력값과 결합한다.
      *
      * @param request 선택한 문체 소스와 직접 입력값
      * @return 문체 작성 설정 또는 요청에 문체 항목이 없으면 null
-     * @throws ApiException 선택한 소스가 없거나 문체 및 어투 유형이 아닌 경우
+     * @throws ApiException 선택한 소스가 없거나 문체 범위가 없는 경우
      */
     private GuidWritingStyleVo createWritingStyle(GuidWritingStyleRequest request) {
         if (request == null) {
@@ -553,9 +552,9 @@ public class GuidServiceImpl implements GuidService {
         Long sourceId = request.getSourceId();
         if (sourceId != null) {
             SourceEntity source = this.getSource(sourceId);
-            if (source.getType() != SourceType.WRITING_STYLE) {
+            if (!source.supportsWritingStyle()) {
                 throw new ApiException(ErrorCode.VALIDATION_FAILED,
-                        Map.of("sourceId", "문체 및 어투 유형의 소스를 선택해 주세요."));
+                        Map.of("sourceId", "문체 및 어투 범위를 지정한 레퍼런스를 선택해 주세요."));
             }
         }
         return GuidWritingStyleVo.of(sourceId, request.getDirectInput());

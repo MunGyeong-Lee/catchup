@@ -32,7 +32,6 @@ import com.moon.catchup.domain.guid.GuidType;
 import com.moon.catchup.domain.guid.GuidVo;
 import com.moon.catchup.domain.guid.GuidWritingStyleVo;
 import com.moon.catchup.domain.source.SourceEntity;
-import com.moon.catchup.domain.source.SourceType;
 import com.moon.catchup.domain.template.GridTemplateBlockVo;
 import com.moon.catchup.domain.template.GridTemplatePageVo;
 import com.moon.catchup.domain.template.TemplateBlockType;
@@ -318,9 +317,9 @@ public class GenerationInputService {
         GenerationSourceInputVo styleSource = null;
         if (writingStyle != null && writingStyle.getSourceId() != null) {
             SourceEntity source = this.getSource(writingStyle.getSourceId());
-            if (source.getType() != SourceType.WRITING_STYLE) {
+            if (!source.supportsWritingStyle()) {
                 throw new ApiException(ErrorCode.VALIDATION_FAILED,
-                        Map.of("writing_style", "선택한 소스는 문체 및 어투 유형이어야 합니다."));
+                        Map.of("writing_style", "문체 및 어투 범위를 지정한 레퍼런스를 선택해 주세요."));
             }
             styleSource = GenerationSourceInputVo.from(source);
         }

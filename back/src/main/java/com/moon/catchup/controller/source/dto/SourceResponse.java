@@ -13,18 +13,18 @@ import lombok.Getter;
 @Getter
 @Schema(description = "소스 상세 조회 응답", discriminatorProperty = "sourceType",
         oneOf = {CareerHistoryResponse.class, ExperienceResponse.class, CertificationResponse.class,
-                TargetCompanyResponse.class, WritingStyleResponse.class, OtherTextResponse.class},
+                TargetCompanyResponse.class, ReferenceResponse.class, OtherTextResponse.class},
         discriminatorMapping = {
                 @DiscriminatorMapping(value = "CAREER_HISTORY", schema = CareerHistoryResponse.class),
                 @DiscriminatorMapping(value = "EXPERIENCE", schema = ExperienceResponse.class),
                 @DiscriminatorMapping(value = "CERTIFICATION", schema = CertificationResponse.class),
                 @DiscriminatorMapping(value = "TARGET_COMPANY", schema = TargetCompanyResponse.class),
-                @DiscriminatorMapping(value = "WRITING_STYLE", schema = WritingStyleResponse.class),
+                @DiscriminatorMapping(value = "REFERENCE", schema = ReferenceResponse.class),
                 @DiscriminatorMapping(value = "OTHER_TEXT", schema = OtherTextResponse.class)
         })
 public abstract sealed class SourceResponse
         permits CareerHistoryResponse, ExperienceResponse, CertificationResponse,
-                TargetCompanyResponse, WritingStyleResponse, OtherTextResponse {
+                TargetCompanyResponse, ReferenceResponse, OtherTextResponse {
     @Schema(description = "소스 식별자")
     private final long sourceId;
     @Schema(description = "현재 소스 유형")
@@ -67,7 +67,7 @@ public abstract sealed class SourceResponse
             case EXPERIENCE -> new ExperienceResponse(edit);
             case CERTIFICATION -> new CertificationResponse(edit);
             case TARGET_COMPANY -> new TargetCompanyResponse(edit);
-            case WRITING_STYLE -> new WritingStyleResponse(edit);
+            case REFERENCE -> new ReferenceResponse(edit);
             case OTHER_TEXT -> new OtherTextResponse(edit);
         };
     }

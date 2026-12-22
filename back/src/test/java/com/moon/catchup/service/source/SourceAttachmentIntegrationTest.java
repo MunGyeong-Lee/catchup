@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -344,28 +345,28 @@ public class SourceAttachmentIntegrationTest {
                 "EXPERIENCE", "ExperienceRegisterRequest",
                 "CERTIFICATION", "CertificationRegisterRequest",
                 "TARGET_COMPANY", "TargetCompanyRegisterRequest",
-                "WRITING_STYLE", "WritingStyleRegisterRequest",
+                "REFERENCE", "ReferenceRegisterRequest",
                 "OTHER_TEXT", "OtherTextRegisterRequest");
         String componentPath = "#/components/schemas/";
         assertEquals(registrationSchemas.values().stream().map(name -> componentPath + name).sorted().toList(),
                 registerSchema.path("oneOf").valueStream().map(schema -> schema.path("$ref").asText()).sorted().toList());
-        assertEquals(registrationSchemas.keySet().stream().sorted().toList(),
+        assertEquals(Stream.concat(registrationSchemas.keySet().stream(), Stream.of("WRITING_STYLE")).sorted().toList(),
                 registerSchema.path("properties").path("source_type").path("enum")
                         .valueStream().map(JsonNode::asText).sorted().toList());
         registrationSchemas.forEach((type, schema) -> assertEquals(componentPath + schema,
                 registerSchema.path("discriminator").path("mapping").path(type).asText()));
         assertRegistrationFields(schemas.path("TargetCompanyRegisterRequest"), "company_name",
                 List.of("job_title", "content", "ideal_candidate_profile", "job_description"));
-        assertRegistrationFields(schemas.path("WritingStyleRegisterRequest"), "content", List.of());
+        assertTrue(schemas.path("ReferenceRegisterRequest").toString().contains("reference_scopes"));
         assertRegistrationFields(schemas.path("OtherTextRegisterRequest"), "content", List.of());
         assertFalse(registerSchema.path("properties").has("details"));
         JsonNode sourceResponse = schemas.path("SourceResponse");
         assertEquals("sourceType", sourceResponse.path("discriminator").path("propertyName").asText());
         assertEquals(List.of("CareerHistoryResponse", "CertificationResponse", "ExperienceResponse",
-                        "OtherTextResponse", "TargetCompanyResponse", "WritingStyleResponse")
+                        "OtherTextResponse", "ReferenceResponse", "TargetCompanyResponse")
                         .stream().map(name -> componentPath + name).toList(),
                 sourceResponse.path("oneOf").valueStream().map(schema -> schema.path("$ref").asText()).sorted().toList());
-        Map.of("TARGET_COMPANY", "TargetCompanyResponse", "WRITING_STYLE", "WritingStyleResponse",
+        Map.of("TARGET_COMPANY", "TargetCompanyResponse", "REFERENCE", "ReferenceResponse",
                 "OTHER_TEXT", "OtherTextResponse").forEach((type, name) -> assertEquals(componentPath + name,
                 sourceResponse.path("discriminator").path("mapping").path(type).asText()));
         JsonNode attachmentView = paths.path(SOURCE_PATH + "/{sourceId}/attachments/{attachmentId}/view")
@@ -805,12 +806,12 @@ public class SourceAttachmentIntegrationTest {
                  "idealCandidateProfile":"Collaborative","jobDescription":"Develop services"}
                 """,
                 """
-                {"content":"Use short sentences."}
+                {"content":"Use short sentences.","referenceScopes":["WRITING_STYLE","LAYOUT"]}
                 """,
                 """
                 {"content":"Reference text"}
                 """);
-        List<String> typeList = List.of("TARGET_COMPANY", "WRITING_STYLE", "OTHER_TEXT");
+        List<String> typeList = List.of("TARGET_COMPANY", "REFERENCE", "OTHER_TEXT");
         try {
             for (int index = 0; index < typeList.size(); index++) {
                 String sourceType = typeList.get(index);
@@ -884,12 +885,26 @@ public class SourceAttachmentIntegrationTest {
         }
     }
 
+    /** 첨부가 없는 빈 레퍼런스와 자동·수동 범위 혼용을 거절한다. */
+    @Test
+    public void rejectsMissingReferenceAndMixedScopes() throws Exception {
+        HttpResponse<byte[]> empty = send(request(SOURCE_PATH).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"source_type":"REFERENCE","name":"참고 자료","content":"  "}
+                        """)));
+        assertEquals(400, empty.statusCode());
+        assertTrue(this.mapper.readTree(empty.body()).path("field_errors").has("content"));
+        assertNewSourceFieldError("""
+                {"source_type":"REFERENCE","name":"참고 자료","content":"본문","reference_scopes":["AUTO","LAYOUT"]}
+                """, "referenceScopes", "참고 범위를 확인해 주세요.");
+    }
+
     /** 필수 상세값과 공통 이름의 오류는 첨부 여부와 무관하며 기존 파일 형식을 검증한다. */
     @Test
     public void rejectsInvalidNewSourceRegistrations() throws Exception {
         String name = "실패 등록 검증 " + UUID.randomUUID();
         Map<String, String> requiredFields = Map.of(
-                "TARGET_COMPANY", "companyName", "WRITING_STYLE", "content", "OTHER_TEXT", "content");
+                "TARGET_COMPANY", "companyName", "OTHER_TEXT", "content");
         for (Map.Entry<String, String> entry : requiredFields.entrySet()) {
             String sourceType = entry.getKey();
             String field = entry.getValue();

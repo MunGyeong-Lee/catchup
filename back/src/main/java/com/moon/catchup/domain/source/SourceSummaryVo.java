@@ -4,6 +4,7 @@ package com.moon.catchup.domain.source;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -22,6 +23,7 @@ public final class SourceSummaryVo {
     private final LocalDate issuedOn;
     private final Instant createdAt;
     private final boolean hasAttachments;
+    private final List<String> referenceScopes;
 
     /**
      * 저장된 이름과 유형별 요약 필드를 초기화한다.
@@ -30,7 +32,9 @@ public final class SourceSummaryVo {
      * @param hasAttachments 저장된 첨부 메타데이터가 있는지 여부
      */
     private SourceSummaryVo(SourceEntity source, boolean hasAttachments) {
-        Map<String, Object> fields = SourceDetailsVo.from(source).getFields();
+        SourceDetailsVo details = SourceDetailsVo.from(source);
+        Map<String, Object> fields = details.getFields();
+        this.referenceScopes = details.getReferenceScopes();
         this.id = source.getId();
         this.type = source.getType();
         this.name = source.getName();

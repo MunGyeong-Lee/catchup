@@ -3,6 +3,7 @@ package com.moon.catchup.domain.source;
 import java.util.List;
 import java.util.Set;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
@@ -26,8 +27,9 @@ public enum SourceType {
     TARGET_COMPANY(
             List.of("companyName"),
             Set.of("jobTitle", "content", "idealCandidateProfile", "jobDescription")),
-    /** 문체 설명 또는 예문을 담는 문체 및 어투다. */
-    WRITING_STYLE(List.of("content"), Set.of()),
+    /** 텍스트 또는 첨부와 참고 범위를 담는 레퍼런스다. */
+    @JsonAlias("WRITING_STYLE")
+    REFERENCE(List.of(), Set.of("content", "referenceScopes")),
     /** 참고 자료의 본문을 담는 기타다. */
     OTHER_TEXT(List.of("content"), Set.of());
 
@@ -45,7 +47,7 @@ public enum SourceType {
             return null;
         }
         try {
-            return valueOf(value);
+            return "WRITING_STYLE".equals(value) ? REFERENCE : valueOf(value);
         } catch (IllegalArgumentException exception) {
             return null;
         }

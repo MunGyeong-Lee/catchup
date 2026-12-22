@@ -26,6 +26,12 @@ import org.springframework.web.multipart.MultipartFile;
 /** 소스 목록, 등록, 상세 조회, 수정 및 삭제 API의 OpenAPI 문서를 정의한다. */
 @Tag(name = "Sources")
 public interface SourceDocs {
+    /** 등록과 수정에 사용하는 참고 자료 계약이다. */
+    public static final String REFERENCE_INPUT =
+            "REFERENCE는 content 또는 저장 후 남는 PNG·JPEG·PDF 첨부가 필요합니다. 파일당 20MiB, 요청당 합계 100MiB입니다. "
+                    + "reference_scopes는 생략하면 AUTO 단독이며 LAYOUT, STRUCTURE, WRITING_STYLE, VISUAL_STYLE을 "
+                    + "중복 없이 하나 이상 지정할 수 있습니다. 이전 source_type WRITING_STYLE은 문체 범위로 저장합니다. ";
+
     /** 소스 등록의 JSON 예시다. */
     public static final String SOURCE_REGISTER_EXAMPLE = """
             {"source_type":"CERTIFICATION","name":"자격증","certificate_name":"자격증 이름","issued_on":"2026-11-01"}
@@ -43,7 +49,7 @@ public interface SourceDocs {
                     + "자격증 이름은 certificate_name으로 보냅니다. 연월과 날짜는 등록 요청과 같은 형식을 사용합니다. "
                     + "지원회사(TARGET_COMPANY)는 company_name이 필수이며 job_title, content, "
                     + "ideal_candidate_profile, job_description은 선택 문자열입니다. "
-                    + "문체 및 어투(WRITING_STYLE)와 기타(OTHER_TEXT)는 content가 필수 문자열입니다. "
+                    + REFERENCE_INPUT + "기타(OTHER_TEXT)는 content가 필수 문자열입니다. "
                     + "attachment_ids는 저장 후 유지할 기존 첨부의 전체 목록입니다. 생략하거나 null을 보낼 수 없습니다. "
                     + "빈 배열은 기존 첨부를 모두 제거합니다. 중복되거나 이 소스에 없는 ID는 입력 오류입니다. "
                     + "저장 시점의 첨부를 기준으로 목록에 없는 항목을 제거합니다. "
@@ -79,7 +85,7 @@ public interface SourceDocs {
                     + "누락된 createdAt과 sourceId는 각 내림차순으로 덧붙입니다.",
                     example = "name:ASC,createdAt:DESC") String orderBy,
             @Parameter(description = "대문자 소스 유형 코드를 지정합니다. 반복된 키는 첫 값을 사용하고 코드의 앞뒤 공백은 제거합니다. "
-                    + "쉼표로 연결한 코드는 유효하지 않습니다.") SourceType sourceType);
+                    + "WRITING_STYLE은 REFERENCE의 호환 별칭입니다. 쉼표로 연결한 코드는 유효하지 않습니다.") SourceType sourceType);
 
     /**
      * 파일 없이 소스를 등록하는 작업을 문서화한다.
@@ -88,7 +94,7 @@ public interface SourceDocs {
      * @return 요청 결과를 담은 공통 응답
      */
     @Operation(summary = "소스 등록",
-            description = "JSON 본문에서 공통 이름과 유형별 입력을 최상위로 받습니다. 유형은 source_type, 자격증 이름은 certificate_name입니다. "
+            description = REFERENCE_INPUT + "JSON 본문에서 공통 이름과 유형별 입력을 최상위로 받습니다. 유형은 source_type, 자격증 이름은 certificate_name입니다. "
                     + "연월과 날짜는 ISO 문자열 또는 정수 배열 [연, 월]과 [연, 월, 일]을 받습니다. 빈 배열은 입력 없음으로 처리합니다.",
             requestBody = @RequestBody(required = true, content = @Content(mediaType = "application/json",
                     schema = @Schema(implementation = SourceRegisterRequest.class),
@@ -106,7 +112,7 @@ public interface SourceDocs {
      * @return 요청 결과를 담은 공통 응답
      */
     @Operation(summary = "첨부 파일이 있는 소스 등록",
-            description = "source JSON 파트는 일반 등록과 동일한 최상위 입력과 날짜 변환 규칙을 사용합니다. "
+            description = REFERENCE_INPUT + "source JSON 파트는 일반 등록과 동일한 최상위 입력과 날짜 변환 규칙을 사용합니다. "
                     + "requestId와 files도 전송합니다. 재시도 시 같은 requestId를 사용합니다.",
             requestBody = @RequestBody(required = true, content = {
                     @Content(mediaType = "application/json", schema = @Schema(implementation = SourceRegisterRequest.class),
@@ -164,13 +170,14 @@ public interface SourceDocs {
                                       }
                                     }
                                     """),
-                            @ExampleObject(name = "WRITING_STYLE", summary = "문체 및 어투", value = """
+                            @ExampleObject(name = "REFERENCE", summary = "레퍼런스", value = """
                                     {
                                       "error": null,
                                       "error_message": null,
                                       "response": {
                                         "sourceId": 102,
-                                        "sourceType": "WRITING_STYLE",
+                                        "sourceType": "REFERENCE",
+                                        "referenceScopes": ["WRITING_STYLE"],
                                         "name": "자기소개서 문체",
                                         "createdAt": "2026-11-20T02:00:00Z",
                                         "updatedAt": "2026-11-20T02:00:00Z",

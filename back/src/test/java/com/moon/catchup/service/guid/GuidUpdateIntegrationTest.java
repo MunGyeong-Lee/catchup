@@ -69,7 +69,7 @@ public class GuidUpdateIntegrationTest {
     @Test
     public void restoresGridBodiesAndPreservesSettingsAndReferences() {
         long materialId = this.insertSource("EXPERIENCE");
-        long styleId = this.insertSource("WRITING_STYLE");
+        long styleId = this.insertSource("REFERENCE");
         String storedContent = """
                 {"templateStructure":%s,"pages":[
                   {"pageNumber":1,"blocks":[{"blockId":7,"materials":{"sourceIds":[%d]},
@@ -191,7 +191,7 @@ public class GuidUpdateIntegrationTest {
         this.jdbcTemplate.update("UPDATE templates SET structure = CAST(? AS jsonb) WHERE template_id = ?",
                 currentStructure, templateId);
         long materialId = this.insertSource("EXPERIENCE");
-        long styleId = this.insertSource("WRITING_STYLE");
+        long styleId = this.insertSource("REFERENCE");
 
         this.update(guidId, """
                 {"guid_type":"RESUME","title":"  새 그리드 제목  ","pages":[
@@ -249,7 +249,7 @@ public class GuidUpdateIntegrationTest {
     @Test
     public void preservesLegacySettingsAndTimestampForUnchangedSave() {
         long materialId = this.insertSource("EXPERIENCE");
-        long styleId = this.insertSource("WRITING_STYLE");
+        long styleId = this.insertSource("REFERENCE");
         String legacyContent = """
                 {"templateStructure":%s,"pages":[
                   {"pageNumber":1,"blocks":[{"blockId":7,
@@ -435,6 +435,6 @@ public class GuidUpdateIntegrationTest {
         return this.jdbcTemplate.queryForObject("""
                 INSERT INTO sources (source_type, name, details)
                 VALUES (?, '수정 요청 검증 소스', CAST(? AS jsonb)) RETURNING source_id
-                """, Long.class, type, "{}");
+                """, Long.class, type, "REFERENCE".equals(type) ? "{\"referenceScopes\":[\"WRITING_STYLE\"]}" : "{}");
     }
 }

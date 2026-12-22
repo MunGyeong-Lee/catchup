@@ -3,6 +3,7 @@ package com.moon.catchup.domain.source;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -92,5 +93,15 @@ public final class SourceDetailsVo {
         storedFields.replaceAll((field, value) ->
                 value instanceof YearMonth || value instanceof LocalDate ? value.toString() : value);
         return Map.copyOf(storedFields);
+    }
+
+    /**
+     * 저장된 참고 범위를 반환한다.
+     *
+     * @return 레퍼런스의 참고 범위 목록, 다른 유형은 빈 목록
+     */
+    public List<String> getReferenceScopes() {
+        return this.fields.get("referenceScopes") instanceof List<?> scopes
+                ? scopes.stream().map(String.class::cast).toList() : List.of();
     }
 }

@@ -59,9 +59,12 @@ const sourceTypes = {
       { name: 'jobDescription', label: '직무 기술서 (JD)', type: 'textarea' },
     ],
   },
-  WRITING_STYLE: {
+  REFERENCE: {
     fields: [
-      { name: 'content', label: '문체 설명 또는 예문', type: 'textarea', required: true },
+      { name: 'referenceScopes', label: '참고 범위', type: 'scopes', options: {
+        AUTO: '자동', LAYOUT: '레이아웃', STRUCTURE: '구성', WRITING_STYLE: '문체 및 어투', VISUAL_STYLE: '시각 스타일',
+      } },
+      { name: 'content', label: '참고 본문 (파일이 없으면 필수)', type: 'textarea' },
     ],
   },
   OTHER_TEXT: {
@@ -223,6 +226,29 @@ function SourceForm({ edit, onList, onSaved, notify }) {
   }
 
   function renderDetailField(field) {
+    if (field.type === 'scopes') {
+      const scopes = details.referenceScopes ?? ['AUTO']
+      function toggleScope(scope) {
+        const selected = scopes.filter(value => value !== 'AUTO' && value !== scope)
+        if (scope !== 'AUTO' && !scopes.includes(scope)) selected.push(scope)
+        changeField(field.name, scope === 'AUTO' || !selected.length ? ['AUTO'] : selected)
+      }
+      return (
+        <div className="career-editor-wide" key={field.name} role="group" aria-label={field.label}>
+          <strong>{field.label}</strong>
+          <div className="reference-scopes">
+            {Object.entries(field.options).map(([scope, label]) => (
+              <label className="checkbox" key={scope}>
+                <input type="checkbox" checked={scopes.includes(scope)} onChange={() => toggleScope(scope)} />
+                {label}
+              </label>
+            ))}
+          </div>
+          <small>자동 또는 여러 범위를 선택하세요. 가이드 문체로 쓰려면 문체 및 어투를 선택하세요.</small>
+          {fieldErrors.referenceScopes && <small role="alert">{fieldErrors.referenceScopes}</small>}
+        </div>
+      )
+    }
     return (
       <div key={field.name} className={field.type === 'textarea' || field.name === 'ongoing' ? 'career-editor-wide' : undefined}>
         <SourceField field={field} prefix={field.name === 'name' ? `${prefix}details-` : prefix}
@@ -387,7 +413,8 @@ function SourceForm({ edit, onList, onSaved, notify }) {
               <input id={`${prefix}attachments`} type="file" multiple
                 className="career-attachment-input"
                 aria-describedby={`${prefix}attachment-limits`}
-                accept="image/jpeg,image/png,image/webp,application/pdf"
+                accept={sourceType === 'REFERENCE' ? 'image/jpeg,image/png,application/pdf'
+                  : 'image/jpeg,image/png,image/webp,application/pdf'}
                 onChange={event => {
                   const selected = Array.from(event.target.files)
                   setFiles(previous => [...previous, ...selected])
@@ -397,7 +424,7 @@ function SourceForm({ edit, onList, onSaved, notify }) {
                 }} />
               <div className="career-attachment-picker">
                 <label htmlFor={`${prefix}attachments`}>파일 선택</label>
-                <small id={`${prefix}attachment-limits`}>JPEG, PNG, WebP, PDF · 파일당 20MiB, 첨부 합계 100MiB</small>
+                <small id={`${prefix}attachment-limits`}>{sourceType === 'REFERENCE' ? 'JPEG, PNG, PDF' : 'JPEG, PNG, WebP, PDF'} · 파일당 20MiB, 첨부 합계 100MiB</small>
               </div>
               {fieldErrors.attachments && <small className="error" role="alert">{fieldErrors.attachments}</small>}
               {files.length > 0 && (

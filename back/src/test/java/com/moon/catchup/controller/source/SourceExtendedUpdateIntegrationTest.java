@@ -99,7 +99,7 @@ public class SourceExtendedUpdateIntegrationTest {
 
     /** JSON은 기존 첨부를 유지하고 multipart는 지정한 첨부만 교체한다. */
     @ParameterizedTest
-    @CsvSource({"TARGET_COMPANY,companyName", "WRITING_STYLE,content", "OTHER_TEXT,content"})
+    @CsvSource({"TARGET_COMPANY,companyName", "REFERENCE,content", "OTHER_TEXT,content"})
     public void updatesTargetAndReplacesSelectedAttachment(String sourceType, String field) throws Exception {
         assertUpdated(sendJson(updateBody(sourceType, field, "First value")));
         JsonNode stored = readDetail();
@@ -124,9 +124,34 @@ public class SourceExtendedUpdateIntegrationTest {
         assertArrayEquals(PDF, this.objects.get(this.retainedKey));
     }
 
-    /** 잘못된 세 유형 입력은 첨부 제거를 포함한 어떤 변경도 확정하지 않는다. */
+    /** 일반 소스의 WebP는 레퍼런스 전환 시 제거해야 한다. */
+    @Test
+    public void rejectsRetainedWebpOnReferenceConversion() throws Exception {
+        this.jdbcTemplate.update("UPDATE attachments SET content_type = 'image/webp' WHERE attachment_id = ?",
+                this.retainedId);
+        ObjectNode update = updateBody("REFERENCE", "content", "본문");
+        JsonNode before = readDetail();
+        assertEquals(400, sendJson(update).statusCode());
+        assertEquals(before, readDetail());
+        update.putArray("attachment_ids").add(this.removedId.toString());
+        assertUpdated(sendJson(update));
+    }
+
+    /** 마지막 첨부를 지우면 본문이 필요하며 실패 시 기존 첨부를 보존한다. */
+    @Test
+    public void requiresContentAfterRemovingLastAttachment() throws Exception {
+        ObjectNode update = updateBody("REFERENCE", "content", " ");
+        assertUpdated(sendJson(update));
+        JsonNode before = readDetail();
+        assertEquals("AUTO", before.at("/referenceScopes/0").asText());
+        update.putArray("attachment_ids");
+        assertEquals(400, sendJson(update).statusCode());
+        assertEquals(before, readDetail());
+    }
+
+    /** 잘못된 입력은 첨부 제거를 포함한 어떤 변경도 확정하지 않는다. */
     @ParameterizedTest
-    @CsvSource({"TARGET_COMPANY,companyName", "WRITING_STYLE,content", "OTHER_TEXT,content"})
+    @CsvSource({"TARGET_COMPANY,companyName", "OTHER_TEXT,content"})
     public void rejectsInvalidInputAndKeepsOriginals(String sourceType, String field) throws Exception {
         JsonNode before = readDetail();
         ObjectNode invalid = updateBody(sourceType, field, " ");
@@ -191,7 +216,7 @@ public class SourceExtendedUpdateIntegrationTest {
         doAnswer(call -> {
             throw new IOException("Injected object upload failure");
         }).when(this.sourceAttachmentStorage).put(anyString(), anyString(), anyLong(), any());
-        ObjectNode update = updateBody("WRITING_STYLE", "content", "Uncommitted value");
+        ObjectNode update = updateBody("REFERENCE", "content", "Uncommitted value");
         update.putArray("attachment_ids").add(this.retainedId.toString());
 
         HttpResponse<byte[]> response = sendMultipart(update, UUID.randomUUID());
@@ -225,7 +250,9 @@ public class SourceExtendedUpdateIntegrationTest {
         JsonNode updateSchema = schemas.path("SourceUpdateRequest");
         assertEquals("source_type", updateSchema.path("discriminator").path("propertyName").asText());
         JsonNode mappings = updateSchema.path("discriminator").path("mapping");
-        assertEquals(6, mappings.size());
+        assertEquals(7, mappings.size());
+        assertEquals("#/components/schemas/ReferenceUpdateRequest", mappings.path("REFERENCE").asText());
+        assertEquals(mappings.path("REFERENCE"), mappings.path("WRITING_STYLE"));
         assertEquals("#/components/schemas/CertificationUpdateRequest", mappings.path("CERTIFICATION").asText());
         assertEquals("#/components/schemas/ExperienceUpdateRequest", mappings.path("EXPERIENCE").asText());
         JsonNode updateFields = updateSchema.path("properties");

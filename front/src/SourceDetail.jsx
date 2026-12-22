@@ -7,6 +7,7 @@ import { formatSourceCreatedAt, formatSourceDate, formatSourceMonth } from './so
 import { sourceTypeLabels } from './sourceTypeLabels.js'
 
 function SourceDetailValue({ field, value }) {
+  if (field.type === 'scopes') return value.map(scope => field.options[scope]).join(', ')
   if (field.options) return field.options[value] ?? value
   if (field.type === 'checkbox') return value ? '예' : '아니요'
   if (field.type === 'month') return formatSourceMonth(value)
