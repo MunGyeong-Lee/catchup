@@ -28,7 +28,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
-/** 포트폴리오 가이드의 레퍼런스 업로드와 원본 관리를 처리한다. */
+/** 블록형 가이드의 레퍼런스 업로드와 원본 관리를 처리한다. */
 @RestController
 @RequestMapping("/api/documents/{documentId}/references")
 @RequiredArgsConstructor

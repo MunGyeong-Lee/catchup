@@ -20,7 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 포트폴리오 행의 잠금으로 첨부 추가·교체·삭제와 생성 입력 조회를 직렬화한다.
+ * 가이드 행의 잠금으로 첨부 추가·교체·삭제와 생성 입력 조회를 직렬화한다.
  *
  * <p>가이드 자체는 수정하지 않아 본문 저장의 기준 시각이 유지된다.
  */
@@ -34,14 +34,14 @@ public class PortfolioReferenceServiceImpl implements PortfolioReferenceService 
     /** {@inheritDoc} */
     @Override
     public List<PortfolioReferenceVo> getReferences(long documentId) {
-        requirePortfolio(this.guidRepository.findById(documentId));
+        requireGridGuide(this.guidRepository.findById(documentId));
         return this.portfolioReferenceRepository.getReferences(documentId);
     }
 
     /** {@inheritDoc} */
     @Override
     public PortfolioOriginalVo getOriginal(long documentId, UUID referenceId) {
-        requirePortfolio(this.guidRepository.findById(documentId));
+        requireGridGuide(this.guidRepository.findById(documentId));
         return PortfolioOriginalVo.from(this.portfolioReferenceRepository.findByGuidIdAndReferenceId(documentId, referenceId)
                 .orElseThrow(() -> new ApiException(ErrorCode.ATTACHMENT_NOT_FOUND)));
     }
@@ -50,9 +50,9 @@ public class PortfolioReferenceServiceImpl implements PortfolioReferenceService 
     @Override
     @Transactional
     public PortfolioReferenceVo saveReference(long documentId, UUID referenceId, String fileName, byte[] original) {
-        requirePortfolio(this.guidRepository.findById(documentId));
+        requireGridGuide(this.guidRepository.findById(documentId));
         PortfolioReferenceEntity attachment = PortfolioReferenceImages.prepare(documentId, fileName, original);
-        requirePortfolio(this.guidRepository.findForUpdateByGuidId(documentId));
+        requireGridGuide(this.guidRepository.findForUpdateByGuidId(documentId));
         if (referenceId != null) {
             this.deleteCurrent(documentId, referenceId);
         } else if (this.portfolioReferenceRepository.getReferenceIds(documentId).size() >= 5) {
@@ -65,14 +65,14 @@ public class PortfolioReferenceServiceImpl implements PortfolioReferenceService 
     @Override
     @Transactional
     public void deleteReference(long documentId, UUID referenceId) {
-        requirePortfolio(this.guidRepository.findForUpdateByGuidId(documentId));
+        requireGridGuide(this.guidRepository.findForUpdateByGuidId(documentId));
         this.deleteCurrent(documentId, referenceId);
     }
 
     /** {@inheritDoc} */
     @Override
     public List<UUID> getReferenceIds(long documentId) {
-        requirePortfolio(this.guidRepository.findById(documentId));
+        requireGridGuide(this.guidRepository.findById(documentId));
         return List.copyOf(this.portfolioReferenceRepository.getReferenceIds(documentId));
     }
 
@@ -80,7 +80,7 @@ public class PortfolioReferenceServiceImpl implements PortfolioReferenceService 
     @Override
     @Transactional
     public List<String> getAnalysisImages(long documentId, List<UUID> referenceIdList) {
-        requirePortfolio(this.guidRepository.findForShareByGuidId(documentId));
+        requireGridGuide(this.guidRepository.findForShareByGuidId(documentId));
         if (!this.portfolioReferenceRepository.getReferenceIds(documentId).equals(referenceIdList)) {
             throw new ApiException(ErrorCode.GUID_BODY_CONFLICT);
         }
@@ -99,13 +99,13 @@ public class PortfolioReferenceServiceImpl implements PortfolioReferenceService 
     }
 
     /**
-     * 저장된 포트폴리오 외의 문서를 거절한다.
+     * 블록 기반 디자인을 지원하는 가이드인지 확인한다.
      * @param guid 조회 결과
-     * @throws ApiException 문서가 삭제됐거나 포트폴리오가 아닐 때
+     * @throws ApiException 문서가 삭제됐거나 자기소개서일 때
      */
-    private static void requirePortfolio(Optional<GuidEntity> guid) {
-        if (guid.orElseThrow(() -> new ApiException(ErrorCode.GUID_NOT_FOUND)).getGuidType() != GuidType.PORTFOLIO) {
-            throw new ApiException(ErrorCode.VALIDATION_FAILED, Map.of("documentId", "포트폴리오에만 첨부할 수 있습니다."));
+    private static void requireGridGuide(Optional<GuidEntity> guid) {
+        if (guid.orElseThrow(() -> new ApiException(ErrorCode.GUID_NOT_FOUND)).getGuidType() == GuidType.COVER_LETTER) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, Map.of("documentId", "이력서, 경력기술서, 포트폴리오에만 첨부할 수 있습니다."));
         }
     }
 }
