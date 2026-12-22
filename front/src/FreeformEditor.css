@@ -87,13 +87,17 @@
 .freeform-bar { font-size: 13px; justify-content: space-between; }
 .freeform-bar label { display: flex; align-items: center; gap: 8px; }
 .freeform-board > .freeform-bar { padding: 10px 14px; }
-.freeform-workspace .freeform-bar select { width: auto; }
 .freeform-settings .field { gap: 4px; font-size: 13px; }
 .freeform-workspace :is(input:not([type=checkbox]),select) {
   padding: 6px 8px;
   min-height: 36px;
   min-width: 0;
   font-size: 14px;
+}
+.freeform-workspace .freeform-bar select {
+  width: auto;
+  min-width: 104px;
+  padding-inline: 12px 36px;
 }
 .freeform-settings button { min-height: 32px; font-size: 13px; padding: 4px 8px; overflow-wrap: anywhere; }
 .freeform-settings .freeform-layer-list button[aria-pressed=true] { background: var(--color-brand-subtle); border-color: var(--color-brand); }
