@@ -3,6 +3,7 @@ package com.moon.catchup.service.ai;
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.domain.ai.AiGeneratedParagraphVo;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /** 승인된 AI 연결로 개별 문단 또는 자기소개서 문항의 답변을 생성한다. */
@@ -55,4 +56,13 @@ public interface AiParagraphGenerationProvider {
      */
     public String generatePortfolio(UUID requesterId, UUID connectionId, String input,
                                     List<String> imageDataList, boolean planning);
+
+    /**
+     * 현재 사용자의 연결로 레퍼런스의 표현 방식만 추출한다.
+     * @param input 참고 범위와 신뢰하지 않는 원문
+     * @param imageList 축소한 JPEG 데이터 URL 목록
+     * @return 다섯 가지 분석 항목
+     * @throws ApiException 연결, 한도, 제공자 응답 오류
+     */
+    public Map<String, String> analyzeReference(String input, List<String> imageList);
 }

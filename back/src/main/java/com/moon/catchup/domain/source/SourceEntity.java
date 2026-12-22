@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 import com.moon.catchup.domain.OwnedEntity;
 import jakarta.persistence.Column;
@@ -31,6 +32,67 @@ import org.hibernate.type.SqlTypes;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class SourceEntity extends OwnedEntity {
+    private UUID analysisJob;
+    private Instant analysisRequestedAt;
+    private Integer analysisVersion;
+    private String analysisStatus;
+    private String analysisKey;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    private Map<String, String> analysisResult;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    private Map<String, String> analysisEdit;
+
+    /**
+     * 새 분석을 예약하고 이전 작업의 쓰기 권한을 폐기한다.
+     * @param version 분석 규격
+     * @param changed 원본 또는 규격이 바뀌어 기존 AI 결과를 비울지 여부
+     */
+    public void beginAnalysis(int version, boolean changed) {
+        this.analysisJob = UUID.randomUUID();
+        this.analysisRequestedAt = Instant.now();
+        this.analysisVersion = version;
+        this.analysisStatus = "RUNNING";
+        if (changed) {
+            this.analysisKey = null;
+            this.analysisResult = null;
+        }
+    }
+
+    /** 다른 소스 유형으로 전환할 때 캐시와 편집본을 함께 제거한다. */
+    private void clearAnalysis() {
+        this.analysisJob = null;
+        this.analysisRequestedAt = null;
+        this.analysisVersion = null;
+        this.analysisStatus = null;
+        this.analysisKey = null;
+        this.analysisResult = null;
+        this.analysisEdit = null;
+    }
+
+    /**
+     * 성공한 AI 결과만 재사용하도록 저장한다. 실패하면 마지막 성공본을 유지한다.
+     * @param status 성공 또는 실패 사유
+     * @param key 분석 입력 해시
+     * @param result 성공한 결과 또는 null
+     */
+    public void finishAnalysis(String status, String key, Map<String, String> result) {
+        this.analysisStatus = status;
+        if (result != null) {
+            this.analysisKey = key;
+            this.analysisResult = Map.copyOf(result);
+        }
+    }
+
+    /**
+     * 원본 AI 결과와 별도로 수동 편집 내용을 보관한다.
+     * @param edit 편집본 또는 최신 AI 결과를 적용할 때 null
+     */
+    public void updateAnalysisEdit(Map<String, String> edit) {
+        this.analysisEdit = edit == null ? null : Map.copyOf(edit);
+    }
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "source_id")
@@ -72,6 +134,7 @@ public class SourceEntity extends OwnedEntity {
             return false;
         }
         this.type = details.getType();
+        if (this.type != SourceType.REFERENCE) clearAnalysis();
         this.name = details.getName();
         this.details = storedFields;
         return true;

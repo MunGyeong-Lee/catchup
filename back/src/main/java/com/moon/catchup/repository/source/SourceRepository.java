@@ -106,4 +106,13 @@ public interface SourceRepository extends OwnedRepository<SourceEntity> {
     @NativeQuery("DELETE FROM sources WHERE source_id = :id "
             + "AND owner_id IS NOT DISTINCT FROM " + CURRENT_OWNER)
     public void delete(@Param("id") long id);
+
+    /**
+     * 현재 사용자에게 남아 있는 같은 입력 중 마지막으로 요청한 AI 결과를 재사용한다.
+     * @param key 원본 바이트, 본문, 범위 및 규격의 해시
+     * @return 편집본과 분리된 캐시를 가진 소스
+     */
+    @Query("SELECT item FROM SourceEntity item WHERE item.analysisKey = :key AND " + OWNER_CONDITION
+            + " ORDER BY item.analysisRequestedAt DESC, item.id DESC LIMIT 1")
+    public Optional<SourceEntity> getCachedAnalysis(String key);
 }

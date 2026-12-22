@@ -1,3 +1,4 @@
+import ReferenceAnalysis from './ReferenceAnalysis.jsx'
 import { apiFetch } from './apiFetch.js'
 import { useEffect, useRef, useState } from 'react'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
@@ -96,6 +97,7 @@ export default function SourceDetail({ sourceId, sourceTypes, onList, embedded =
                 )
               })}
             </dl>
+            {source.sourceType === 'REFERENCE' && <ReferenceAnalysis key={source.sourceId} sourceId={source.sourceId} />}
             <section className="career-editor-files" aria-labelledby="source-detail-attachments">
               <h2 id="source-detail-attachments">첨부 파일</h2>
               <SourceAttachmentList sourceId={sourceId} files={source.attachments} />

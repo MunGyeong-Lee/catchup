@@ -247,3 +247,13 @@ CREATE TABLE IF NOT EXISTS account_merge_history (
     provider text NOT NULL,
     merged_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- 분석 캐시와 편집본은 원본 소스의 소유권과 삭제 수명을 따른다.
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS analysis_job uuid;
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS analysis_requested_at timestamptz;
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS analysis_version integer;
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS analysis_status text;
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS analysis_key text;
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS analysis_result jsonb;
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS analysis_edit jsonb;
+CREATE INDEX IF NOT EXISTS sources_analysis_cache ON sources(owner_id, analysis_key) WHERE analysis_key IS NOT NULL;
