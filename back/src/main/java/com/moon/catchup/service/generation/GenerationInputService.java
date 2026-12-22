@@ -39,6 +39,7 @@ import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.service.export.DocumentExportInputReader;
 import com.moon.catchup.service.guid.GuidService;
 import com.moon.catchup.service.guid.PortfolioReferenceService;
+import com.moon.catchup.service.template.WritingSettings;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -54,7 +55,7 @@ public class GenerationInputService {
     private final PortfolioReferenceService portfolioReferenceService;
 
     /**
-     * 저장된 모든 텍스트 블록 또는 자기소개서 문단의 생성 입력을 만든다.
+     * 직접 작성으로 지정한 위치를 제외하고 텍스트 블록 또는 자기소개서 문단의 생성 입력을 만든다.
      *
      * <p>가이드 상세 조회로 구조·설정·본문과 기준 시각을 한 번에 읽는다.
      * @param documentId 가이드 식별자
@@ -130,6 +131,10 @@ public class GenerationInputService {
             case GridGuidContentVo grid -> this.addGridInputs(grid, bodyByPosition, inputsByContext);
             case CoverLetterGuidContentVo letter -> this.addCoverLetterInputs(letter, bodyByPosition, inputsByContext);
         }
+        inputsByContext.entrySet().removeIf(entry ->
+                Boolean.FALSE.equals(preferences(guid, entry.getKey().getPosition()).get("ai")));
+        inputsByContext.replaceAll((context, input) ->
+                () -> input.get().withPreferences(preferences(guid, context.getPosition())));
         if (guid.getContent() instanceof GridGuidContentVo grid
                 && grid.getTemplateStructure().getPages().stream().anyMatch(page -> !page.getDesign().isEmpty())) {
             Map<String, Object> first = grid.getTemplateStructure().getPages().getFirst().getDesign();
@@ -211,8 +216,15 @@ public class GenerationInputService {
                     Object value = layout.get(field);
                     if (value instanceof Number || value instanceof String) summary.put(field, value);
                 }
+                Map<String, Object> resolved = preferences(guid, position);
+                if (resolved.get("styleHints") instanceof List<?> hints && !hints.isEmpty()) {
+                    summary.put("styleHints", hints);
+                }
+                Object ai = resolved.get("ai");
+                if (ai != null) summary.put("mode", Boolean.TRUE.equals(ai) ? "AI" : "MANUAL");
                 blockList.add(summary);
-                if (block.getType() != TemplateBlockType.TEXT || !"AI".equals(layout.get("mode"))) continue;
+                if (block.getType() != TemplateBlockType.TEXT
+                        || !(ai == null ? "AI".equals(layout.get("mode")) : Boolean.TRUE.equals(ai))) continue;
                 List<Map<String, Object>> areaList = PortfolioComponents.areas(layout);
                 summary.put("areas", areaList);
                 if (!selected.isEmpty() && !selected.containsKey(position)) continue;
@@ -240,7 +252,8 @@ public class GenerationInputService {
             Map<String, Object> first = pageList.getFirst().getDesign();
             if (!(first.get("commonStyle") instanceof Map<?, ?>)
                     || !(first.get("designAnalysis") instanceof String analysis) || analysis.isBlank()) throw invalidTargets();
-        } else if (brief.isBlank() && referenceIdList.isEmpty()) {
+        } else if (brief.isBlank() && referenceIdList.isEmpty()
+                && blockList.stream().noneMatch(item -> item.containsKey("styleHints"))) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED, Map.of("designBrief", "디자인 요청사항이나 참조 파일이 필요합니다."));
         }
         return GenerationInputVo.of(guid, targetList, contextList, !selected.isEmpty())
@@ -326,6 +339,20 @@ public class GenerationInputService {
         return GenerationTargetInputVo.of(context, selectedSourceList, materials == null ? null : materials.getDirectInput(),
                 styleSource, writingStyle == null ? null : writingStyle.getDirectInput(), example,
                 pageGuidelines, paragraphGuidelines);
+    }
+
+    /**
+     * 문항마다 1부터 시작하는 문단 번호를 소제목 번호와 함께 해석한다.
+     * @param guid 대상 문서
+     * @param position 생성 위치
+     * @return 위치별 작성 지침
+     */
+    private static Map<String, Object> preferences(GuidVo guid, GenerationTargetVo position) {
+        String key = guid.getContent() instanceof CoverLetterGuidContentVo letter
+                ? "p" + letter.getTemplateStructure().getPages().get(position.getPageNumber() - 1).getHeadingId()
+                        + "_" + position.getParagraphId()
+                : "b" + position.getBlockId();
+        return WritingSettings.effective(guid.getWritingSettings(), key, Map.of());
     }
 
     /**

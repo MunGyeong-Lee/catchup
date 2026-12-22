@@ -1,6 +1,8 @@
 package com.moon.catchup.repository.source;
 
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import com.moon.catchup.domain.source.SourceDetailsVo;
 import com.moon.catchup.domain.source.SourceEntity;
@@ -24,6 +26,14 @@ public interface SourceRepository extends OwnedRepository<SourceEntity> {
      */
     @Query("SELECT item FROM SourceEntity item WHERE item.type = :sourceType AND " + OWNER_CONDITION)
     public Page<SourceEntity> findByType(SourceType sourceType, Pageable pageable);
+
+    /**
+     * 여러 범위에서 선택된 소스를 한 번에 소유자 범위로 조회한다.
+     * @param ids 중복을 제거한 비어 있지 않은 소스 식별자 집합
+     * @return 요청자 소유의 소스 목록
+     */
+    @Query("SELECT item FROM SourceEntity item WHERE item.id IN :ids AND " + OWNER_CONDITION)
+    public List<SourceEntity> findOwnedSources(@Param("ids") Set<Long> ids);
 
     /**
      * 지정한 유형에 해당하는 소스의 전체 건수를 조회한다.

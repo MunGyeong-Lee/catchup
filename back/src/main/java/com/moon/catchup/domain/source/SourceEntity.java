@@ -32,6 +32,8 @@ import org.hibernate.type.SqlTypes;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class SourceEntity extends OwnedEntity {
+    /** 유형 변경 후 같은 ID를 다시 레퍼런스로 사용해도 과거 연결을 살리지 않는 식별자 */
+    private UUID referenceGeneration;
     private UUID analysisJob;
     private Instant analysisRequestedAt;
     private Integer analysisVersion;
@@ -132,6 +134,9 @@ public class SourceEntity extends OwnedEntity {
         if (this.type == details.getType() && Objects.equals(this.name, details.getName())
                 && Objects.equals(this.details, storedFields)) {
             return false;
+        }
+        if (this.type == SourceType.REFERENCE && details.getType() != SourceType.REFERENCE) {
+            this.referenceGeneration = UUID.randomUUID();
         }
         this.type = details.getType();
         if (this.type != SourceType.REFERENCE) clearAnalysis();

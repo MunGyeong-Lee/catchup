@@ -83,7 +83,7 @@ export function restoreTemplateDraft(template) {
       },
     })),
   })
-  return { documentType, title, pages }
+  return { documentType, title, pages, ...(template.writing_settings && { writing: template.writing_settings }) }
 }
 
 function gridPagePayload(page, fieldErrors) {

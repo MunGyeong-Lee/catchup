@@ -122,6 +122,7 @@ public interface GuidDocs {
      */
     @Operation(summary = "가이드 상세 조회",
             description = "등록 응답의 guid_id로 가이드를 조회합니다. "
+                    + "writing_settings의 changed는 사본과 다른 레퍼런스 ID, detached는 삭제·유형 변경으로 해제된 이름입니다. "
                     + "가이드의 같은 저장 상태에서 템플릿 복사본, 작성 설정과 본문을 반환합니다. "
                     + "그리드에는 tables와 빈 자리를 제외한 images를 제공합니다. 본문은 저장 순서의 bodies 배열에 있으며, 저장한 본문이 없으면 빈 배열입니다. "
                     + "그리드형은 block_id, 자기소개서는 paragraph_id를 page_number와 함께 반환합니다. "
@@ -221,7 +222,8 @@ public interface GuidDocs {
      * @return 응답 데이터가 없는 공통 성공 응답
      */
     @Operation(summary = "가이드 수정",
-            description = "제목과 기존 작성 설정을 수정합니다. guid_type은 저장된 유형과 일치해야 합니다. "
+            description = "제목과 기존 작성 설정을 수정합니다. refresh_references에 선택한 ID의 분석만 최신 값으로 교체합니다. "
+                    + "writing_settings 생략 시 문서 설정을 보존하며 빈 객체를 보내면 템플릿 사본을 상속합니다. guid_type은 저장된 유형과 일치해야 합니다. "
                     + "저장된 JSONB 템플릿 복사본의 모든 페이지와 각 페이지의 블록 또는 문단을 한 번씩 보내야 하며, "
                     + "작성 위치는 복사본을 기준으로 검증하고 작성 설정은 복사본 순서로 저장합니다. "
                     + "원본 템플릿이 변경되거나 삭제된 뒤에도 저장된 복사본을 기준으로 수정할 수 있습니다. "
@@ -336,7 +338,9 @@ public interface GuidDocs {
      * @return 등록한 가이드 식별자를 담은 공통 응답
      */
     @Operation(summary = "가이드 등록",
-            description = "선택한 템플릿의 구조와 작성 설정을 작성 중 가이드로 저장합니다. "
+            description = "선택한 템플릿의 구조와 작성 설정, 레퍼런스 분석을 독립 사본으로 저장합니다. "
+                    + "writing_settings는 문서 위치, 문서 전체, 템플릿 위치, 템플릿 전체, 개인 기본값, AI 순으로 적용합니다. "
+                    + "ai=false는 생성 제외, references=[]는 선택 해제이며 레퍼런스는 사실 근거로 사용하지 않습니다. "
                     + "모든 페이지와 각 페이지의 블록 또는 문단을 한 번씩 보내야 하며, "
                     + "작성 순서는 템플릿 순서를 따릅니다. 자기소개서의 문단별 guidelines는 빈 문자열을 허용합니다. "
                     + "기존 소재와 문체는 소스 식별자로 연결하며 문체에는 WRITING_STYLE 범위를 지정한 REFERENCE만 선택할 수 있습니다.",

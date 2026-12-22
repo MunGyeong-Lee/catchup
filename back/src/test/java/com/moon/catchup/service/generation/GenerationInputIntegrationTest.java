@@ -32,6 +32,32 @@ public class GenerationInputIntegrationTest {
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private EntityManager entityManager;
 
+    /** 문단별 상속 결과만 전달하며 직접 작성 위치와 원본 레퍼런스 사실은 제외한다. */
+    @Test
+    public void resolvesDocumentPreferencesWithoutAddingFacts() {
+        long referenceId = this.insertSource("REFERENCE", """
+                {"content":"타인의 경력","referenceScopes":["AUTO"]}
+                """);
+        long guidId = this.insertGuide("COVER_LETTER", """
+                {"templateStructure":{"pages":[{"headingId":5,"paragraphIds":[1,2]}]},
+                 "writingSettings":{"defaults":{"global":{"tone":"기본","rules":"요약","references":[%d]},
+                   "p5_1":{"tone":"블록"},"p5_2":{"ai":false}},
+                   "overrides":{"global":{"tone":"문서"}},
+                   "copies":{"%d":{"name":"이전","analysis":{"style":"간결하게"}}}},
+                 "pages":[{"pageNumber":1,"question":"지원 동기",
+                   "paragraphs":[{"paragraphId":1,"guidelines":""},{"paragraphId":2,"guidelines":""}]}]}
+                """.formatted(referenceId, referenceId));
+        GenerationInputVo input = this.generationInputService.createForAll(guidId);
+        assertThat(input.getTargetList()).singleElement().satisfies(target -> {
+            assertThat(target.getPreferences()).containsEntry("tone", "문서").containsEntry("rules", "요약")
+                    .containsEntry("styleHints", List.of(Map.of("style", "간결하게")));
+            assertThat(target.getMaterialList()).isEmpty();
+            assertThat(GenerationEvidence.writingContext(target).toString()).doesNotContain("타인의 경력");
+        });
+        assertThatExceptionOfType(ApiException.class).isThrownBy(() ->
+                this.generationInputService.createForSelected(guidId, List.of(GenerationTargetVo.ofParagraph(1, 2))));
+    }
+
     /** 선택한 그리드 블록의 입력과 다른 페이지의 편집 본문을 같은 저장 시각 기준으로 복사한다. */
     @Test
     public void copiesGridMaterialsAndOtherPagesWithEditedBody() {

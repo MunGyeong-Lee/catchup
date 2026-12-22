@@ -64,6 +64,27 @@ public class TemplateCreateIntegrationTest {
         this.jdbcTemplate.update("DELETE FROM templates WHERE title LIKE ?", TITLE_PREFIX + "%");
     }
 
+    /** 문단별 빈 선택과 직접 작성 설정은 생략과 구분해 보관한다. */
+    @Test
+    public void storesParagraphOverrides() throws Exception {
+        ObjectNode request = (ObjectNode) this.jsonMapper.readTree(PARAGRAPH_REQUEST);
+        ObjectNode settings = request.putObject("writing_settings");
+        settings.putObject("global").put("tone", "공손하게").put("ai", true);
+        settings.putObject("p1_2").put("ai", false).putArray("references");
+        JsonNode stored = this.readStoredStructure(this.create(request.toString())).path("writingSettings");
+        assertThat(stored.path("defaults")).isEqualTo(settings);
+    }
+
+    /** 존재하지 않는 위치, 중복 ID, 없는 자료는 저장하지 않는다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"b3\":{\"ai\":false}}", "{\"global\":{\"references\":[1,1]}}",
+            "{\"global\":{\"references\":[9223372036854775807]}}"})
+    public void rejectsInvalidWritingScopes(String scopes) throws Exception {
+        ObjectNode request = (ObjectNode) this.jsonMapper.readTree(GRID_REQUEST);
+        request.set("writing_settings", this.jsonMapper.readTree(scopes));
+        this.readError(request.toString(), "VALIDATION_FAILED");
+    }
+
     /** 그리드형 등록은 식별자를 반환하고 생략한 방향을 세로로 저장한다. */
     @Test
     public void createsGridTemplate() throws Exception {

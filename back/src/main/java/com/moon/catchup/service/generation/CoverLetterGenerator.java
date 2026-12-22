@@ -82,11 +82,13 @@ public final class CoverLetterGenerator {
         request.put("guidelines", first.getPageGuidelines());
         ObjectNode evidenceByParagraph = request.putObject("evidenceByParagraph");
         request.set("styleHints", JSON.valueToTree(GenerationEvidence.styleHints(first)));
+        ObjectNode preferences = request.putObject("preferencesByParagraph");
         request.put("directMaterial", first.getDirectMaterial());
         List<GenerationContextVo> contextList = new ArrayList<>();
         Map<Integer, String> guidelinesById = new LinkedHashMap<>();
         for (GenerationTargetInputVo target : targetList) {
             String paragraphId = target.getCurrent().getPosition().getParagraphId().toString();
+            preferences.set(paragraphId, JSON.valueToTree(target.getPreferences()));
             evidenceByParagraph.put(paragraphId, new GenerationEvidence(target).instructions());
             contextList.add(target.getCurrent());
             guidelinesById.put(target.getCurrent().getPosition().getParagraphId(), target.getParagraphGuidelines());

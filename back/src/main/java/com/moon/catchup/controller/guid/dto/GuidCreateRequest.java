@@ -1,8 +1,11 @@
 package com.moon.catchup.controller.guid.dto;
 
+import java.util.Map;
+
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import com.moon.catchup.controller.template.dto.WritingScopeRequest;
 import com.moon.catchup.domain.guid.GuidType;
 import io.swagger.v3.oas.annotations.media.DiscriminatorMapping;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -48,4 +51,9 @@ public abstract sealed class GuidCreateRequest permits GridGuidCreateRequest, Co
     @Schema(description = "가이드 제목", requiredMode = Schema.RequiredMode.REQUIRED)
     @NotBlank
     private String title;
+
+    /** 범위별 작성 설정 */
+    @JsonProperty("writing_settings")
+    @Schema(description = "global, b{블록ID}, p{소제목ID}_{문단번호}별 설정. 생략하면 기존 값 유지, 빈 객체는 초기화")
+    private Map<String, WritingScopeRequest> writingSettings;
 }

@@ -2,7 +2,9 @@ package com.moon.catchup.domain.guid;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 import com.moon.catchup.domain.guid.GuidEntity.GuidStatus;
 import lombok.Getter;
@@ -13,6 +15,7 @@ public final class GuidVo {
     private final Long guidId;
     private final GuidType guidType;
     private final String title;
+    private final Map<String, Object> writingSettings;
     private final GuidStatus status;
     private final Instant createdAt;
     private final Instant updatedAt;
@@ -30,6 +33,7 @@ public final class GuidVo {
         this.guidId = null;
         this.guidType = guidType;
         this.title = title;
+        this.writingSettings = Map.of();
         this.status = GuidStatus.DRAFT;
         this.createdAt = null;
         this.updatedAt = null;
@@ -42,8 +46,10 @@ public final class GuidVo {
      *
      * @param guid 저장된 가이드 엔티티
      * @param content 유형에 맞게 복원한 콘텐츠
+     * @param writingSettings 확인된 범위별 작성 설정
      */
-    private GuidVo(GuidEntity guid, GuidContentVo content) {
+    private GuidVo(GuidEntity guid, GuidContentVo content, Map<String, Object> writingSettings) {
+        this.writingSettings = writingSettings;
         this.guidId = guid.getGuidId();
         this.guidType = guid.getGuidType();
         this.title = guid.getTitle();
@@ -64,6 +70,9 @@ public final class GuidVo {
         this.guidId = guid.getGuidId();
         this.guidType = guid.getGuidType();
         this.title = version.getTitle();
+        this.writingSettings = version.getContent().get("writingSettings") instanceof Map<?, ?> stored
+                ? stored.entrySet().stream().collect(Collectors.toMap(
+                        entry -> entry.getKey().toString(), Map.Entry::getValue)) : Map.of();
         this.status = guid.getStatus();
         this.createdAt = guid.getCreatedAt();
         this.updatedAt = updatedAt;
@@ -107,7 +116,18 @@ public final class GuidVo {
      * @return 복원한 가이드
      */
     public static GuidVo from(GuidEntity guid, GuidContentVo content) {
-        return new GuidVo(guid, content);
+        return from(guid, content, Map.of());
+    }
+
+    /**
+     * 소유자와 연결 상태를 확인한 작성 설정을 상세 조회에 포함한다.
+     * @param guid 원본 엔티티
+     * @param content 편집 구조
+     * @param writingSettings 범위별 설정과 연결 상태
+     * @return 상세 조회 값
+     */
+    public static GuidVo from(GuidEntity guid, GuidContentVo content, Map<String, Object> writingSettings) {
+        return new GuidVo(guid, content, writingSettings);
     }
 
     /**

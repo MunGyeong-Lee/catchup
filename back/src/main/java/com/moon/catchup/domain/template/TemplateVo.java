@@ -15,6 +15,7 @@ public final class TemplateVo {
     private final Long templateId;
     private final TemplateDocumentType documentType;
     private final String title;
+    private final Map<String, Object> writingSettings;
     private final TemplateStructureVo structure;
     private final Instant createdAt;
 
@@ -29,6 +30,7 @@ public final class TemplateVo {
         this.templateId = null;
         this.documentType = documentType;
         this.title = title;
+        this.writingSettings = Map.of();
         this.structure = structure;
         this.createdAt = null;
     }
@@ -50,8 +52,10 @@ public final class TemplateVo {
      *
      * @param template DB에서 조회한 템플릿 엔티티
      * @param structure 저장된 문서 유형에 맞게 읽은 편집 구조
+     * @param writingSettings 확인된 범위별 작성 설정
      */
-    private TemplateVo(TemplateEntity template, TemplateStructureVo structure) {
+    private TemplateVo(TemplateEntity template, TemplateStructureVo structure, Map<String, Object> writingSettings) {
+        this.writingSettings = writingSettings;
         this.templateId = template.getId();
         this.documentType = template.getDocumentType();
         this.title = template.getTitle();
@@ -67,7 +71,18 @@ public final class TemplateVo {
      * @return 저장된 템플릿 값
      */
     public static TemplateVo from(TemplateEntity template, TemplateStructureVo structure) {
-        return new TemplateVo(template, structure);
+        return from(template, structure, Map.of());
+    }
+
+    /**
+     * 소유자와 연결 상태를 확인한 작성 설정을 상세 조회에 포함한다.
+     * @param template 원본 엔티티
+     * @param structure 편집 구조
+     * @param writingSettings 범위별 설정과 연결 상태
+     * @return 상세 조회 값
+     */
+    public static TemplateVo from(TemplateEntity template, TemplateStructureVo structure, Map<String, Object> writingSettings) {
+        return new TemplateVo(template, structure, writingSettings);
     }
 
     /**

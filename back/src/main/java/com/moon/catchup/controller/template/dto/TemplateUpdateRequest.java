@@ -1,5 +1,7 @@
 package com.moon.catchup.controller.template.dto;
 
+import java.util.Map;
+
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
@@ -45,4 +47,9 @@ public abstract sealed class TemplateUpdateRequest permits GridTemplateUpdateReq
     @Schema(description = "템플릿 제목", requiredMode = Schema.RequiredMode.REQUIRED)
     @NotBlank(message = "템플릿 제목을 입력해 주세요.")
     private String title;
+
+    /** 범위별 작성 설정 */
+    @JsonProperty("writing_settings")
+    @Schema(description = "global, b{블록ID}, p{소제목ID}_{문단번호}별 설정. 생략하면 기존 값 유지, 빈 객체는 초기화")
+    private Map<String, WritingScopeRequest> writingSettings;
 }

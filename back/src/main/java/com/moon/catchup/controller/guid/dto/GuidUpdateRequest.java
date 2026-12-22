@@ -1,8 +1,12 @@
 package com.moon.catchup.controller.guid.dto;
 
+import java.util.List;
+import java.util.Map;
+
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import com.moon.catchup.controller.template.dto.WritingScopeRequest;
 import com.moon.catchup.domain.guid.GuidType;
 import io.swagger.v3.oas.annotations.media.DiscriminatorMapping;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -40,4 +44,14 @@ public abstract sealed class GuidUpdateRequest permits GridGuidUpdateRequest, Co
     @Schema(description = "가이드 제목", requiredMode = Schema.RequiredMode.REQUIRED)
     @NotBlank
     private String title;
+
+    /** 범위별 작성 설정 */
+    @JsonProperty("writing_settings")
+    @Schema(description = "global, b{블록ID}, p{소제목ID}_{문단번호}별 설정. 생략하면 기존 값 유지, 빈 객체는 초기화")
+    private Map<String, WritingScopeRequest> writingSettings;
+
+    /** 원본 변경을 반영할 레퍼런스 */
+    @JsonProperty("refresh_references")
+    @Schema(description = "현재 문서 사본에 최신 분석을 반영할 연결 ID 목록")
+    private List<Long> refreshReferences;
 }

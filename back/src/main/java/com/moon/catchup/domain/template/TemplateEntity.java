@@ -1,5 +1,6 @@
 package com.moon.catchup.domain.template;
 
+import java.util.HashMap;
 import java.util.Map;
 
 import com.moon.catchup.domain.OwnedEntity;
@@ -58,6 +59,16 @@ public class TemplateEntity extends OwnedEntity {
      */
     public void updateTemplate(String title, TemplateStructureVo structure) {
         this.title = title;
-        this.structure = structure.toStoredFields();
+        Object settings = this.structure.get("writingSettings");
+        this.structure = new HashMap<>(structure.toStoredFields());
+        if (settings != null) this.structure.put("writingSettings", settings);
+    }
+
+    /** 원래 배치를 보존하고 범위별 설정만 교체한다.
+     * @param settings 검증된 작성 설정 */
+    public void updateWritingSettings(Map<String, Object> settings) {
+        this.structure = new HashMap<>(this.structure);
+        if (settings.isEmpty()) this.structure.remove("writingSettings");
+        else this.structure.put("writingSettings", settings);
     }
 }

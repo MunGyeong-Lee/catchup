@@ -1,3 +1,5 @@
+import { hasAnalyzedReferences, resolveField, writingMode } from './writingScopes.js'
+import WritingScopes from './WritingScopes.jsx'
 import { useUnsavedChanges } from './workspaceNavigation.js'
 import { apiFetch } from './apiFetch.js'
 import { useEffect, useRef, useState } from 'react'
@@ -329,15 +331,18 @@ function GuideDraft({
   const designBrief = template.pages[0].design?.designBrief ?? ''
   const analysis = template.pages[0].design?.designAnalysis
   const needsPlan = designMode && template.pages.some(item => item.blocks.some(candidate =>
-    candidate.type === 'TEXT' && item.design?.blocks[candidate.id]?.mode === 'AI'))
-  const missingBrief = needsPlan && !designBrief.trim() && !referenceCount
-  const blockDesign = page.design?.blocks[blockId]
+    candidate.type === 'TEXT' && writingMode(template.writing, candidate.id, item.design?.blocks[candidate.id]) === 'AI'))
+  const missingBrief = needsPlan && !designBrief.trim() && !referenceCount && !hasAnalyzedReferences(template)
+  const layout = page.design?.blocks[blockId]
+  const blockDesign = layout && { ...layout, mode: writingMode(template.writing, blockId, layout) }
+  const activeKey = paragraphMode ? `p${page.id}_${activeId}` : 'b' + blockId
+  const manual = resolveField(template.writing, activeKey, 'ai').value === false
   const regenerationChoices = regenerationOptions(template, savedBodies, designMode)
   const generatedPortfolio = regenerationChoices.blocks.length > 0
   const remainingAreas = ungeneratedAreas(blockDesign)
   const selectedAreas = remainingAreas.filter(area => areaSelection[bodyKey]?.includes(area.id))
   const initialAreas = selectedAreas.length ? selectedAreas : remainingAreas
-  const generationTarget = !designMode ? target : !target || !initialAreas.length ? null
+  const generationTarget = manual ? null : !designMode ? target : !target || !initialAreas.length ? null
     : selectedAreas.length || generatedPortfolio ? { ...target, area_ids: initialAreas.map(area => area.id) } : target
 
   function applyGuideDetail(detail) {
@@ -399,6 +404,14 @@ function GuideDraft({
     }
     setDesignEdits(edits)
     setTemplate({ ...template, pages })
+  }
+
+  function changeWritingMode(mode) {
+    changeDesign(updateBlocks(page, [blockId], { mode }))
+    const overrides = template.writing?.overrides ?? {}
+    setTemplate(previous => ({ ...previous, writing: { ...previous.writing,
+      overrides: { ...overrides, [activeKey]: { ...overrides[activeKey], ai: mode === 'AI' } },
+    } }))
   }
 
   function renderGuideTable(item) {
@@ -529,6 +542,9 @@ function GuideDraft({
           await refreshSavedGuide()
         }
         if (generate) {
+          const latest = template.writing && await fetchGuideDraft(documentId)
+          const detached = latest?.template.writing?.detached
+          if (detached?.length && !window.confirm(`${detached.join(', ')} 연결이 해제되었습니다. 제외하고 재생성할까요?`)) return
           setGenerating(true)
           try {
             const acceptedId = await requestGuideGeneration(documentId, scope === 'SELECTED' ? generationTarget : null,
@@ -576,6 +592,8 @@ function GuideDraft({
         <label className="guid-field guid-title">가이드 제목
           <input required value={title} onChange={event => setTitle(event.target.value)} />
         </label>
+        <WritingScopes documentMode pageEdits={pageEdits} pages={template.pages} settings={template.writing}
+          onChange={writing => setTemplate({ ...template, writing })} />
         {!paragraphMode && <section className="portfolio-brief" aria-label="문서 디자인">
           <h2>문서 디자인</h2>
           {hasLayout && <label className="guid-field">디자인 요청사항
@@ -584,7 +602,7 @@ function GuideDraft({
                 { designBrief: event.target.value }), null, null, 1)} />
           </label>}
           {editing && <PortfolioReferences documentId={documentId} disabled={editingDisabled} onCountChange={setReferenceCount} />}
-          {editing ? <p>레퍼런스는 색상과 배치 분석에만 사용해요.</p>
+          {editing ? <p>여기에 첨부한 파일은 색상과 배치 분석에만 사용해요.</p>
             : <p>가이드를 저장하면 PDF나 이미지를 레퍼런스로 추가할 수 있어요.</p>}
           {missingBrief && <p>{generatedPortfolio ? '전체 재생성' : 'AI 자동 생성'}에는 문서 디자인 요청사항 또는 레퍼런스 파일이 필요해요.</p>}
           {needsLayout && <p>레퍼런스를 AI 디자인에 반영하려면 자유 배치로 전환하고 AI 자동 생성 블록을 지정해 주세요.</p>}
@@ -647,7 +665,7 @@ function GuideDraft({
             {designMode && blockDesign && target && !editing && <>
               <label className="guid-field">최초 작성 방식
                 <select value={blockDesign.mode ?? 'MANUAL'} onChange={event =>
-                  changeDesign(updateBlocks(page, [blockId], { mode: event.target.value }))}>
+                  changeWritingMode(event.target.value)}>
                   <option value="MANUAL">직접 작성</option><option value="AI">AI 자동 생성</option>
                 </select>
               </label>

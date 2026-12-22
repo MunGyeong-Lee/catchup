@@ -78,7 +78,8 @@ public interface TemplateDocs {
      * @return 문서 유형별 편집 구조를 담은 공통 응답
      */
     @Operation(summary = "템플릿 상세 조회",
-            description = "저장된 템플릿의 메타데이터와 문서 유형에 맞는 편집 구조를 반환합니다.")
+            description = "저장된 편집 구조와 선택 설정 writing_settings를 반환합니다. "
+                    + "defaults는 범위별 설정, copies는 최신 분석이며 삭제 또는 유형 변경으로 제외한 이름은 detached로 제공합니다.")
     @ApiResponse(responseCode = "200", description = "문서 유형별 템플릿 상세",
             content = @Content(mediaType = "application/json",
                     schema = @Schema(implementation = TemplateDetailEnvelope.class)))
@@ -96,6 +97,8 @@ public interface TemplateDocs {
      */
     @Operation(summary = "템플릿 등록",
             description = "이력서, 포트폴리오, 경력기술서는 그리드형이고 자기소개서는 문단형입니다. "
+                    + "writing_settings의 global과 b{블록 ID}, p{소제목 ID}_{문단 번호}에 rules, tone, length, ai, "
+                    + "references를 선택해 보냅니다. 레퍼런스는 소유한 REFERENCE ID만 중복 없이 허용합니다. "
                     + "그리드형은 12열이며 행과 열은 1부터 시작합니다. 방향을 생략하면 세로이며 row_span을 생략하면 한 행을 차지합니다. "
                     + "그리드 페이지는 선택적으로 design을 보내 여백, 배경, 블록 ID별 좌표와 서식을 저장합니다. "
                     + "블록 좌표는 여백 안쪽 기준 mm이며 겹칠 수 있습니다. 배경은 장당 최대 5 MiB, 2천만 픽셀의 PNG·JPEG data URL입니다. "
@@ -145,6 +148,7 @@ public interface TemplateDocs {
      */
     @Operation(summary = "템플릿 수정",
             description = "기존 제목과 전체 편집 구조를 요청에 담은 내용으로 교체합니다. "
+                    + "writing_settings는 생략하면 유지하고 빈 객체를 보내면 초기화합니다. 기존 문서 사본에는 영향이 없습니다. "
                     + "document_type은 저장된 문서 유형과 일치해야 합니다. "
                     + "이력서, 포트폴리오, 경력기술서는 그리드형, 자기소개서는 문단형 구조를 사용합니다. "
                     + "전체 교체이므로 기존 자유 배치를 유지하려면 각 페이지의 design도 함께 보냅니다. "
