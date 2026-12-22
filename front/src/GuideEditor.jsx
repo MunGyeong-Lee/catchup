@@ -247,7 +247,7 @@ function TemplatePreview({ page, paragraphMode, activeId, onSelect }) {
 }
 
 function GuideDraft({
-  templateId, template: initialTemplate, sourceTypes, onBusy, onSaved, onOpenGuide, savedGuide, documentId, onBack, onRequestDelete,
+  notify, templateId, template: initialTemplate, sourceTypes, onBusy, onOpenGuide, savedGuide, documentId, onBack, onRequestDelete,
   onJobAccepted,
 }) {
   const editing = documentId !== undefined
@@ -258,12 +258,10 @@ function GuideDraft({
   const [activeId, setActiveId] = useState(null)
   const [pageEdits, setPageEdits] = useState(savedGuide?.pageEdits ?? {})
   const [submitting, setSubmitting] = useState(false)
-  const [guidId, setGuidId] = useState(null)
   const [error, setError] = useState(null)
   const [fieldErrors, setFieldErrors] = useState({})
   const [baseline, setBaseline] = useState(() => editing
     ? guideDraftKey(initialTemplate, initialTemplate.title, savedGuide.pageEdits) : null)
-  const [updateSaved, setUpdateSaved] = useState(false)
   const [refreshFailed, setRefreshFailed] = useState(false)
   const [confirmExit, setConfirmExit] = useState(false)
   const [savedBodies, setSavedBodies] = useState(savedGuide?.bodies ?? {})
@@ -278,11 +276,10 @@ function GuideDraft({
   const [bodyEdits, setBodyEdits] = useState({})
   const bodyInput = useRef(null)
   const settingsPanel = useRef(null)
-  const [jobId, setJobId] = useState(null)
   const [generating, setGenerating] = useState(false)
   const inFlight = useRef(false)
   const currentKey = editing ? guideDraftKey(template, title, pageEdits) : null
-  const editingDisabled = submitting || refreshFailed || guidId !== null
+  const editingDisabled = submitting || refreshFailed
   const settingsDirty = editing && currentKey !== baseline
   const changedBodies = Object.values(bodyEdits)
   const designDirty = Object.keys(designEdits).length > 0
@@ -373,7 +370,6 @@ function GuideDraft({
     }
     setDesignEdits(edits)
     setTemplate({ ...template, pages })
-    setUpdateSaved(false)
   }
 
   function renderGuideTable(item) {
@@ -477,7 +473,6 @@ function GuideDraft({
       setTitle(payload.title)
       setBaseline(currentKey)
     }
-    setUpdateSaved(true)
   }
 
   async function submitGuide(scope, regeneration) {
@@ -496,26 +491,26 @@ function GuideDraft({
     setSubmitting(true)
     onBusy?.(true)
     setError(null)
-    if (generate) setJobId(null)
-    setUpdateSaved(false)
     setFieldErrors({})
     const fallback = '가이드를 저장하지 못했어요. 다시 시도해 주세요.'
     try {
       if (editing) {
-        if (dirty) await saveChanges()
+        if (dirty) {
+          await saveChanges()
+          if (!generate && scope !== 'DOWNLOAD') notify('success', '저장했어요.')
+          await refreshSavedGuide()
+        }
         if (generate) {
           setGenerating(true)
           try {
             const acceptedId = await requestGuideGeneration(documentId, scope === 'SELECTED' ? generationTarget : null,
               regeneration)
             if (regeneration) setShowRegeneration(false)
-            setJobId(acceptedId)
             onJobAccepted(acceptedId, title.trim())
           } catch (requestError) {
             setError(requestError.message)
           }
         }
-        if (settingsDirty) await refreshSavedGuide()
         return true
       }
       const response = await apiFetch('/api/documents', {
@@ -531,8 +526,8 @@ function GuideDraft({
         setFieldErrors(body.field_errors ?? {})
         return
       }
-      setGuidId(body.response.guid_id)
-      onSaved(true)
+      onOpenGuide(body.response.guid_id)
+      notify('success', '저장했어요.')
     } catch (saveError) {
       setError(saveError.fieldErrors ? saveError.message : fallback)
       setFieldErrors(saveError.fieldErrors ?? {})
@@ -655,13 +650,6 @@ function GuideDraft({
           </div>
         </SectionMessage>
       )}
-      {jobId && <SectionMessage kind="success">
-        생성 요청을 접수했어요. 진행 상황과 결과는 AI 생성 작업에서 확인할 수 있어요.
-        <small className="generation-receipt">작업 ID {jobId}</small>
-      </SectionMessage>}
-      {guidId !== null && <SectionMessage kind="success">가이드를 저장했어요. 가이드 ID {guidId}</SectionMessage>}
-      {updateSaved && !dirty && !refreshFailed && !submitting &&
-        <SectionMessage kind="success">가이드를 저장했어요.</SectionMessage>}
       {refreshFailed && (
         <SectionMessage kind="danger">
           <div>
@@ -682,11 +670,9 @@ function GuideDraft({
           onRestore={detail => {
             applyGuideDetail(detail)
             setActiveId(null)
-            setUpdateSaved(true)
-            setJobId(null)
+            notify('success', '저장했어요.')
             setError(null)
           }} />}
-        {guidId !== null && <button type="button" onClick={() => onOpenGuide(guidId)}>저장한 가이드 열기</button>}
         <button className="button-large" type="submit" disabled={editingDisabled || (editing && !dirty)}>
           {submitting && !generating ? '저장 중…' : '가이드 저장'}
         </button>
@@ -761,11 +747,11 @@ function GuideScreen({ title, closeLabel, onBack, busy, onCloseSettings, childre
   )
 }
 
-function SavedGuide({ guideId, onBack, sourceTypes, onRequestDelete, onJobAccepted }) {
+function SavedGuide({ notify, guideId, onBack, sourceTypes, onRequestDelete, onJobAccepted }) {
   const [result, retry] = useLoad(fetchGuideDraft, guideId)
 
   if (result?.data) {
-    return <GuideDraft onJobAccepted={onJobAccepted} onRequestDelete={onRequestDelete} documentId={guideId} template={result.data.template} savedGuide={result.data}
+    return <GuideDraft notify={notify} onJobAccepted={onJobAccepted} onRequestDelete={onRequestDelete} documentId={guideId} template={result.data.template} savedGuide={result.data}
       sourceTypes={sourceTypes} onBack={onBack} />
   }
 
@@ -782,11 +768,10 @@ function SavedGuide({ guideId, onBack, sourceTypes, onRequestDelete, onJobAccept
   )
 }
 
-function NewGuide({ onBack, sourceTypes, onOpenGuide }) {
+function NewGuide({ notify, onBack, sourceTypes, onOpenGuide }) {
   const [documentType, setDocumentType] = useState('RESUME')
   const [templateId, setTemplateId] = useState(null)
   const [submitting, setSubmitting] = useState(false)
-  const [saved, setSaved] = useState(false)
   const [templates, retryTemplates] = useLoad(loadTemplates, 'templates')
   const [detail, retryDetail] = useLoad(loadTemplate, templateId)
   const availableTemplates = templates?.data?.filter(template => template.document_type === documentType) ?? []
@@ -794,7 +779,7 @@ function NewGuide({ onBack, sourceTypes, onOpenGuide }) {
 
   return (
     <GuideScreen title="가이드 만들기" closeLabel="가이드 작성 닫기" onBack={onBack} busy={submitting}>
-      <fieldset className="guid-template-fields ui-panel" disabled={submitting || saved}>
+      <fieldset className="guid-template-fields ui-panel" disabled={submitting}>
         <h2>템플릿 선택</h2>
         <label className="guid-field">가이드 유형
           <select value={documentType} onChange={event => { setDocumentType(event.target.value); setTemplateId(null) }}>
@@ -824,15 +809,15 @@ function NewGuide({ onBack, sourceTypes, onOpenGuide }) {
       </SectionMessage>}
       {detail?.data && !detailTemplate && <SectionMessage kind="danger">가이드 유형과 템플릿의 유형이 달라요.</SectionMessage>}
       {detailTemplate && (
-        <GuideDraft key={templateId} templateId={templateId} template={detailTemplate} sourceTypes={sourceTypes}
-          onBusy={setSubmitting} onSaved={setSaved} onOpenGuide={onOpenGuide} />
+        <GuideDraft notify={notify} key={templateId} templateId={templateId} template={detailTemplate} sourceTypes={sourceTypes}
+          onBusy={setSubmitting} onOpenGuide={onOpenGuide} />
       )}
     </GuideScreen>
   )
 }
 
-export default function GuideEditor({ guideId, onBack, sourceTypes, onOpenGuide, onRequestDelete, onJobAccepted }) {
+export default function GuideEditor({ notify, guideId, onBack, sourceTypes, onOpenGuide, onRequestDelete, onJobAccepted }) {
   return guideId === null
-    ? <NewGuide onBack={onBack} sourceTypes={sourceTypes} onOpenGuide={onOpenGuide} />
-    : <SavedGuide onJobAccepted={onJobAccepted} onRequestDelete={onRequestDelete} guideId={guideId} onBack={onBack} sourceTypes={sourceTypes} />
+    ? <NewGuide notify={notify} onBack={onBack} sourceTypes={sourceTypes} onOpenGuide={onOpenGuide} />
+    : <SavedGuide notify={notify} onJobAccepted={onJobAccepted} onRequestDelete={onRequestDelete} guideId={guideId} onBack={onBack} sourceTypes={sourceTypes} />
 }

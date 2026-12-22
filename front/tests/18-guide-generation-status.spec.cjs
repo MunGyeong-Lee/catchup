@@ -75,23 +75,18 @@ async function openGuide(t, handleRequest, handleConnection, onSubmit = () => ({
   return { page, button, jobs, reads, send, body: page.getByRole('textbox', { name: '본문', exact: true }) }
 }
 
+async function expectGenerationList(page) {
+  await page.locator('.toast-stack').getByText('AI가 작업물을 생성하고 있어요.', { exact: true }).waitFor()
+  await page.getByRole('heading', { name: '가이드 목록', exact: true }).waitFor()
+}
+
 const options = { timeout: 20000, skip: configured ? false : 'Configure the frontend, Playwright and Chromium' }
 
-test('detail only acknowledges submission and reconciles a missed result once on exit', options, async t => {
-  const { page, button, body, reads, jobs, send } = await openGuide(t, ({ respond, guide }) => respond(guide))
+test('selected generation returns to guides and reconciles a missed result once', options, async t => {
+  const { page, button, reads, jobs, send } = await openGuide(t, ({ respond, guide }) => respond(guide))
   await button('선택 생성').click()
-  await page.getByText(/생성 요청을 접수했어요/).waitFor()
-  await page.getByText('작업 ID ' + jobs[0].job_id).waitFor()
-  assert.equal(await page.evaluate(() => window.streams.some(stream => !stream.closed)), false)
-  await body.fill('작성 중')
+  await expectGenerationList(page)
   Object.assign(jobs[0], { status: 'SUCCEEDED', application_status: 'APPLIED', event_id: 3 })
-  await send('job', jobs[0])
-  await page.waitForTimeout(2100)
-  assert.equal(await body.inputValue(), '작성 중')
-  assert.deepEqual(reads, [])
-  assert.equal(await page.locator('.toast-stack').getByText(/생성 완료/).count(), 0)
-  await body.fill('원본')
-  await button('← 가이드 상세 닫기').click()
   await send('ready', 3)
   await page.locator('.toast-stack').getByText(/테스트 가이드 · 생성 완료/).waitFor()
   await send('job', jobs[0])
@@ -102,9 +97,9 @@ test('detail only acknowledges submission and reconciles a missed result once on
 test('live list distinguishes draft conflicts from completion and only loads a draft on request', options, async t => {
   const { page, button, jobs, send, reads } = await openGuide(t, ({ respond, guide }) => respond(guide))
   await button('전체 생성').click()
-  await page.getByText(/생성 요청을 접수했어요/).waitFor()
-  await button('← 가이드 상세 닫기').click()
+  await expectGenerationList(page)
   await send('ready', 1)
+  await button('알림 닫기').click()
   await button('AI 생성 작업').click()
   const table = page.getByRole('table', { name: 'AI 생성 작업 목록' })
   await table.getByText('대기', { exact: true }).waitFor()
@@ -131,8 +126,9 @@ test('live list distinguishes draft conflicts from completion and only loads a d
 test('AI settings preserve manual edits and refresh generation access on return', options, async t => {
   let connected = false
   const writes = []
-  const { page, button, body } = await openGuide(t, ({ request, respond }) => {
+  const { page, button, body } = await openGuide(t, ({ request, respond, guide }) => {
     writes.push(request.method())
+    if (request.method() === 'GET') return respond({ ...guide, bodies: [{ page_number: 1, paragraph_id: 9, content: '직접 작성' }] })
     return respond({ updated_at: '2026-12-15T10:00:01Z' })
   }, (request, respond) => {
     if (request.method() === 'POST') connected = true
@@ -148,7 +144,7 @@ test('AI settings preserve manual edits and refresh generation access on return'
   assert.ok(await button('선택 생성').isDisabled())
   await body.fill('직접 작성')
   await button('가이드 저장').click()
-  await page.getByText('가이드를 저장했어요.').waitFor()
+  await page.locator('.toast-stack').getByText('저장했어요.', { exact: true }).waitFor()
   await body.fill('저장 전 수정')
   await button('AI 설정으로 이동').click()
   await button('ChatGPT로 계속하기').click()
@@ -159,7 +155,7 @@ test('AI settings preserve manual edits and refresh generation access on return'
   assert.equal(await body.inputValue(), '저장 전 수정')
   assert.ok(await button('전체 생성').isEnabled())
   assert.equal(await button('AI 설정으로 이동').count(), 0)
-  assert.deepEqual(writes, ['PATCH'])
+  assert.deepEqual(writes, ['PATCH', 'GET'])
 })
 
 test('usage limit keeps the account connected until a manual retry succeeds', options, async t => {
@@ -175,8 +171,7 @@ test('usage limit keeps the account connected until a manual retry succeeds', op
         : { status: 'SUCCEEDED', application_status: 'APPLIED' }
     })
   await button('전체 생성').click()
-  await page.getByText(/생성 요청을 접수했어요/).waitFor()
-  await button('← 가이드 상세 닫기').click()
+  await expectGenerationList(page)
   await button('테스트 가이드').click()
   await button('전체 생성 재시도').waitFor()
   await button('AI 설정으로 이동').click()
@@ -188,11 +183,21 @@ test('usage limit keeps the account connected until a manual retry succeeds', op
   await button('선택 생성 재시도').waitFor()
   assert.equal(attempts, 1)
   await button('전체 생성 재시도').click()
-  await page.getByText(/생성 요청을 접수했어요/).waitFor()
-  await button('← 가이드 상세 닫기').click()
+  await expectGenerationList(page)
   await button('테스트 가이드').click()
   await page.waitForSelector('button[value="ALL"]:enabled')
   assert.ok(await button('전체 생성').isEnabled())
   assert.equal(await page.getByText(/최근 생성 요청에서 ChatGPT 사용 한도/).count(), 0)
   assert.equal(attempts, 2)
+})
+
+test('a rejected generation request keeps the guide open without a progress toast', options, async t => {
+  const { page, button } = await openGuide(t, ({ respond, guide }) => respond(guide))
+  await page.route('**/api/documents/42/generation-jobs', route => route.fulfill({
+    status: 409, json: { error: 'GENERATION_JOB_DUPLICATE' },
+  }))
+  await button('전체 생성').click()
+  await page.getByText(/같은 대상의 생성 요청/).waitFor()
+  assert.ok(await button('전체 생성').isEnabled())
+  assert.equal(await page.locator('.toast-stack').getByText('AI가 작업물을 생성하고 있어요.').count(), 0)
 })

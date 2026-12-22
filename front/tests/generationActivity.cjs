@@ -1,8 +1,8 @@
 const assert = require('node:assert/strict')
 
-// Leave the editor before observing completion. Only inspect the stored result once the activity row is terminal.
+// Only inspect the stored result once the activity row is terminal.
 async function awaitAppliedJob(page, jobId, timeout) {
-  await page.getByRole('button', { name: /가이드 상세 닫기/ }).click()
+  await page.getByRole('heading', { name: '가이드 목록', exact: true }).waitFor()
   await page.getByRole('button', { name: 'AI 생성 작업', exact: true }).click()
   const row = page.locator(`tr[data-job-id="${jobId}"]`)
   await row.getByText(/^(완료|실패|편집 충돌)$/).waitFor({ timeout })
