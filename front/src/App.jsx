@@ -645,6 +645,13 @@ export default function App() {
     setTemplateListRevision(revision => revision + 1)
   }
 
+  function handleJobAccepted(jobId, title) {
+    generationFeed.accept(jobId, title)
+    setGuideEditor(null)
+    setShowGuideList(true)
+    notify('success', 'AI가 작업물을 생성하고 있어요.')
+  }
+
   function openGuide(guideId, trigger) {
     if (trigger) guideTrigger.current = trigger
     setGuideEditor({ guideId })
@@ -685,8 +692,8 @@ export default function App() {
         <SourceDetail key={detailId} sourceId={detailId} sourceTypes={sourceTypes} onList={() => setDetailId(null)} />
       )}
       {guideEditor && (
-        <GuideEditor key={guideEditor.guideId ?? 'new'} guideId={guideEditor.guideId} sourceTypes={sourceTypes}
-          onJobAccepted={generationFeed.accept} onRequestDelete={requestGuideDeletion} onOpenGuide={openGuide} onBack={() => setGuideEditor(null)} />
+        <GuideEditor notify={notify} key={guideEditor.guideId ?? 'new'} guideId={guideEditor.guideId} sourceTypes={sourceTypes}
+          onJobAccepted={handleJobAccepted} onRequestDelete={requestGuideDeletion} onOpenGuide={openGuide} onBack={() => setGuideEditor(null)} />
       )}
       {(showTemplateEditor || templateId !== null) && (
         <TemplateEditor key={templateListRevision} templateId={templateId} notify={notify}

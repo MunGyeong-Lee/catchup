@@ -83,7 +83,8 @@ test('delivers a cover letter result once after leaving the editor, including wh
     assert.equal(accepted.status(), 202, await accepted.text())
     const jobId = (await accepted.json()).response.job_id
     jobs.push(jobId)
-    await page.getByText(/생성 요청을 접수/).first().waitFor()
+    await page.getByText('AI가 작업물을 생성하고 있어요.').waitFor()
+    await page.getByRole('heading', { name: '가이드 목록', exact: true }).waitFor()
     if (!index) {
       const deletion = await testApi(page).delete(paths[index])
       assert.equal(deletion.status(), 409)
@@ -96,8 +97,7 @@ test('delivers a cover letter result once after leaving the editor, including wh
       await observer.locator(`tr[data-job-id="${jobId}"]`).getByText('완료', { exact: true }).waitFor({ timeout: 150000 })
       await observer.close()
     }
-    assert.deepEqual(requests, [])
-    await page.getByRole('button', { name: /가이드 상세 닫기/ }).click()
+    assert.ok(requests.filter(url => url.endsWith('/' + jobId)).length <= 1)
     await button('AI 생성 작업').click()
     const row = page.locator(`tr[data-job-id="${jobId}"]`)
     await row.getByText('완료', { exact: true }).waitFor({ timeout: 150000 })

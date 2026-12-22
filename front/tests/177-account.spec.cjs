@@ -89,7 +89,7 @@ test('signup, login, two account boundaries, tab reset, server logout and sessio
   await button(page, '문단 1').click()
   await page.getByRole('textbox', { name: '본문', exact: true }).fill('첫 계정에만 저장한 본문')
   await button(page, '가이드 저장').click()
-  await page.getByText('가이드를 저장했어요.').waitFor()
+  await page.getByText('저장했어요.').waitFor()
   const tab = await page.context().newPage()
   await tab.goto('/')
   await button(tab, 'AI 생성 작업').click()

@@ -92,6 +92,12 @@ test('lists saved guides, retries a failed request, and returns from page-two de
     await page.getByRole('heading', { name: '가이드 만들기' }).waitFor()
     await page.getByRole('heading', { name: '템플릿 선택' }).waitFor()
     await assertNoGuideIdForm(page)
+    await page.getByRole('combobox', { name: '템플릿', exact: true }).selectOption(String(templateId))
+    await page.getByLabel('가이드 제목').fill('새 가이드')
+    await page.getByRole('button', { name: '가이드 저장', exact: true }).click()
+    await page.locator('.toast-stack').getByText('저장했어요.', { exact: true }).waitFor()
+    await page.getByRole('heading', { name: '저장된 가이드' }).waitFor()
+    assert.equal(await page.getByLabel('가이드 제목').inputValue(), '새 가이드')
   } finally {
     await browser.close()
   }

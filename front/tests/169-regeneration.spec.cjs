@@ -121,7 +121,8 @@ test('controls regeneration scope, locks, failure and retry without calling an A
     }
   }
   await dialog.waitFor({ state: 'hidden' })
-  await page.getByText('작업 ID ' + jobId).waitFor()
+  await page.getByText('AI가 작업물을 생성하고 있어요.').waitFor()
+  await button(title).click()
   assert.deepEqual(requests.map(item => item.regeneration_mode), ['BODY', 'DESIGN', 'BLOCKS', 'ALL', 'BODY'])
   assert.deepEqual(requests[0].targets, [{ page_number: 1, block_id: 1, area_ids: ['a0', 'a1'] }])
   assert.deepEqual(requests[1].targets, [{ page_number: 1, block_id: 1 }])
