@@ -38,6 +38,7 @@ import com.moon.catchup.domain.guid.GuidContentVo;
 import com.moon.catchup.domain.guid.GuidDesignVo;
 import com.moon.catchup.domain.guid.GuidEntity;
 import com.moon.catchup.domain.guid.GuidImageVo;
+import com.moon.catchup.domain.generation.GenerationSourceInputVo;
 import com.moon.catchup.domain.guid.GuidMaterialsVo;
 import com.moon.catchup.domain.guid.GuidSummaryVo;
 import com.moon.catchup.domain.guid.GuidType;
@@ -46,6 +47,7 @@ import com.moon.catchup.domain.guid.GuidVersionReason;
 import com.moon.catchup.domain.guid.GuidVo;
 import com.moon.catchup.domain.guid.GuidWritingStyleVo;
 import com.moon.catchup.domain.source.SourceEntity;
+import com.moon.catchup.domain.source.SourceType;
 import com.moon.catchup.domain.template.GridTemplateBlockVo;
 import com.moon.catchup.domain.template.GridTemplatePageVo;
 import com.moon.catchup.domain.template.GridTemplateStructureVo;
@@ -545,15 +547,32 @@ public class GuidServiceImpl implements GuidService {
      *
      * @param request 선택한 소재와 직접 입력값
      * @return 소재 작성 설정 또는 요청에 소재 항목이 없으면 null
-     * @throws ApiException 소재로 선택한 소스가 없는 경우
+     * @throws ApiException 소스가 없거나 회사·추천 유형 또는 선택과 제외가 잘못된 경우
      */
     private GuidMaterialsVo createMaterials(GuidMaterialsRequest request) {
         if (request == null) {
             return null;
         }
         List<Long> sourceIdList = request.getSourceIds() == null ? List.of() : request.getSourceIds();
-        sourceIdList.forEach(this::getSource);
-        return GuidMaterialsVo.of(sourceIdList, request.getDirectInput());
+        Long companyId = request.getCompanyId();
+        List<Long> recommendedIds = request.getRecommendedIds() == null ? List.of() : request.getRecommendedIds();
+        List<Long> excludedIds = request.getExcludedIds() == null ? List.of() : request.getExcludedIds();
+        if (companyId != null && this.getSource(companyId).getType() != SourceType.TARGET_COMPANY) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST);
+        }
+        for (Long sourceId : sourceIdList) {
+            SourceEntity source = this.getSource(sourceId);
+            if ((companyId != null && source.getType() == SourceType.TARGET_COMPANY)
+                    || (recommendedIds.contains(sourceId) && !GenerationSourceInputVo.from(source).isFactSource())) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST);
+            }
+        }
+        for (Long sourceId : excludedIds) {
+            if (!GenerationSourceInputVo.from(this.getSource(sourceId)).isFactSource()) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST);
+            }
+        }
+        return GuidMaterialsVo.of(sourceIdList, request.getDirectInput(), companyId, recommendedIds, excludedIds);
     }
 
     /**

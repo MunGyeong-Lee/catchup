@@ -100,6 +100,46 @@ public class GenerationAccountIntegrationTest {
         this.jdbcTemplate.update("DELETE FROM catchup_users WHERE user_id IN (?, ?)", this.ownerId, this.otherId);
     }
 
+    /** 공고 분석에는 선택한 회사의 네 필드만 전달하고 다른 계정의 후보는 조회하지 않는다. */
+    @Test
+    public void matchesOnlyOwnedFactsWithoutSendingCandidates() throws Exception {
+        Long companyId = this.jdbcTemplate.queryForObject("""
+                INSERT INTO sources(owner_id, source_type, name, details)
+                VALUES (?, 'TARGET_COMPANY', '비공개 회사명', '{"content":"정산 배치 재처리 필수 010-1234-5678",
+                    "jobTitle":"백엔드","jobDescription":"AWS 모니터링 우대",
+                    "idealCandidateProfile":"협업 person@example.org","companyName":"회사명"}')
+                RETURNING source_id
+                """, Long.class, this.ownerId);
+        this.jdbcTemplate.update("""
+                INSERT INTO sources(owner_id, source_type, name, details) VALUES
+                (?, 'EXPERIENCE', '정산 프로젝트', '{"contribution":"정산 배치 재처리","technologies":["AWS"]}'),
+                (?, 'CAREER_HISTORY', '무관', '{"description":"회계 감사"}'),
+                (?, 'TARGET_COMPANY', '다른 회사', '{"content":"AWS 타사 공고"}'),
+                (?, 'REFERENCE', '참고', '{"content":"정산 배치"}'),
+                (?, 'EXPERIENCE', '다른 계정', '{"contribution":"정산 배치 재처리"}')
+                """, this.ownerId, this.ownerId, this.ownerId, this.ownerId, this.otherId);
+        when(this.provider.analyzePosting(anyString())).thenAnswer(invocation -> {
+            String input = invocation.getArgument(0);
+            assertThat(input).contains("정산 배치 재처리", "백엔드", "AWS 모니터링", "협업")
+                    .doesNotContain("010", "@", "회사명", "타사", "프로젝트", "참고", "다른 계정", "감사");
+            return """
+                    {"required":["정산 배치 재처리"],"preferred":["AWS 모니터링"],"roles":["백엔드"],"skills":["AWS"]}
+                    """;
+        });
+        for (UserSessionVo user : new UserSessionVo[]{this.owner, this.other}) {
+            HttpRequest request = this.request(user, "/api/documents/job-matches/" + companyId)
+                    .header("X-Catchup-Request", "1").POST(HttpRequest.BodyPublishers.noBody()).build();
+            HttpResponse<String> result = this.client.send(request, HttpResponse.BodyHandlers.ofString());
+            if (user == this.other) {
+                assertThat(result.statusCode()).isEqualTo(404);
+            } else {
+                assertThat(result.statusCode()).as(result.body()).isEqualTo(200);
+                assertThat(result.body()).contains("정산 프로젝트", "keywordList", "score")
+                        .doesNotContain("다른 계정", "무관", "다른 회사", "참고");
+            }
+        }
+    }
+
     /** 저장된 가이드에 타인 소스 ID가 남아 있어도 접수 단계에서 소스 존재를 숨긴다. */
     @Test
     public void rejectsForeignSourceBeforeQueueing() throws Exception {

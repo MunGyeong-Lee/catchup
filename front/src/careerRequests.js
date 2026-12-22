@@ -3,6 +3,8 @@ import { isParagraphTemplate, restoreTemplateDraft } from './templateDraft.js'
 
 function restoreMaterials(materials) {
   return { materialList: materials?.source_ids.map(sourceId => ({ sourceId })) ?? [],
+    ...(materials?.company_id && { company: { sourceId: materials.company_id },
+      recommendedIds: materials.recommended_ids, excludedIds: materials.excluded_source_ids }),
     directMaterial: materials?.direct_input }
 }
 
@@ -43,9 +45,10 @@ export async function fetchGuideDraft(guideId, signal) {
   return restoreGuideDraft(body.response)
 }
 
-function materialsPayload({ materialList = [], directMaterial } = {}) {
-  if (!materialList.length && directMaterial === undefined) return undefined
-  return { source_ids: materialList.map(source => source.sourceId), direct_input: directMaterial }
+function materialsPayload({ materialList = [], directMaterial, company, recommendedIds, excludedIds } = {}) {
+  if (!company && !materialList.length && directMaterial === undefined) return undefined
+  return { source_ids: materialList.map(source => source.sourceId), direct_input: directMaterial,
+    ...(company && { company_id: company.sourceId, recommended_ids: recommendedIds, excluded_source_ids: excludedIds }) }
 }
 
 function writingStylePayload({ styleSource, directStyle } = {}) {

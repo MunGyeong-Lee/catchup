@@ -120,6 +120,28 @@ public class OpenAiParagraphGenerationProviderTest {
         this.httpExecutor.shutdownNow();
     }
 
+    /** 공고 요청은 선택한 원문만 전달하고 네 가지 분류를 필수로 요구한다. */
+    @Test
+    public void sendsOnlyPostingTextWithStrictClassificationSchema() throws Exception {
+        this.connectReady();
+        JsonMapper mapper = JsonMapper.shared();
+        String posting = """
+                {"jobTitle":"백엔드","content":"정산 배치 재처리 필수"}
+                """;
+        String answer = """
+                {"required":["정산 배치 재처리"],"preferred":[],"roles":["백엔드"],"skills":[]}
+                """;
+        this.responseBody = event(COMPLETED.replace(mapper.writeValueAsString(PARAGRAPH),
+                mapper.writeValueAsString(answer)));
+        assertEquals(answer.strip(), this.provider.analyzePosting(posting).strip());
+        JsonNode request = mapper.readTree(this.requestBody.get());
+        assertEquals(1, request.path("input").size());
+        assertEquals(posting, request.at("/input/0/content").asString());
+        assertEquals(4, request.at("/text/format/schema/required").size());
+        assertEquals("posting", request.at("/text/format/name").asString());
+        assertEquals(true, request.at("/text/format/strict").asBoolean());
+    }
+
     /** 실제 Responses 요청에서 텍스트, 축소본 및 구조화 출력 형식을 함께 검증한다. */
     @Test
     public void sendsReferenceSchemaAndRejectsIncompleteAnswers() throws Exception {
