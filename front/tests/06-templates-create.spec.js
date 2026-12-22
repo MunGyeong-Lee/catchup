@@ -187,6 +187,8 @@ test('registers a grid draft and keeps edits after a failed save', browserOption
     ])
     await page.locator('.toast-stack').getByText('저장했어요.', { exact: true }).waitFor()
     await page.getByRole('heading', { name: '템플릿 상세' }).waitFor()
+    assert.ok(Number.isSafeInteger((await response.json()).response.template_id))
+    assert.equal(await page.getByText(/저장한 템플릿 번호/).count(), 0)
     await page.getByRole('button', { name: '← 템플릿' }).click()
     await page.getByRole('heading', { name: '템플릿', exact: true }).waitFor()
     await page.getByRole('button', { name: '템플릿 생성', exact: true }).waitFor()
@@ -250,6 +252,8 @@ test('sends final paragraph numbering and shows field errors from the server', b
     assert.deepEqual(payload.structure.pages.map(question => question.paragraph_ids), [[1, 2], [1]])
     await page.locator('.toast-stack').getByText('저장했어요.', { exact: true }).waitFor()
     await page.getByRole('heading', { name: '템플릿 상세' }).waitFor()
+    assert.ok(Number.isSafeInteger((await response.json()).response.template_id))
+    assert.equal(await page.getByText(/저장한 템플릿 번호/).count(), 0)
   })
 })
 

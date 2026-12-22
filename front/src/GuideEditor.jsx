@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from './workspaceNavigation.js'
 import { apiFetch } from './apiFetch.js'
 import { useEffect, useRef, useState } from 'react'
 import { AiSettings, GuideGenerationActions } from './AiConnectionPanel.jsx'
@@ -284,7 +285,6 @@ function GuideDraft({
   const [baseline, setBaseline] = useState(() => editing
     ? guideDraftKey(initialTemplate, initialTemplate.title, savedGuide.pageEdits) : null)
   const [refreshFailed, setRefreshFailed] = useState(false)
-  const [confirmExit, setConfirmExit] = useState(false)
   const [savedBodies, setSavedBodies] = useState(savedGuide?.bodies ?? {})
   const [updatedAt, setUpdatedAt] = useState(savedGuide?.updatedAt)
   const [designEdits, setDesignEdits] = useState({})
@@ -305,6 +305,7 @@ function GuideDraft({
   const changedBodies = Object.values(bodyEdits)
   const designDirty = Object.keys(designEdits).length > 0
   const dirty = settingsDirty || changedBodies.length > 0 || designDirty
+  useUnsavedChanges(editing && dirty)
   const paragraphMode = isParagraphTemplate(template.documentType)
   const page = template.pages[pageNumber - 1]
   const pageSettings = pageEdits[pageNumber] ?? {}
@@ -453,8 +454,7 @@ function GuideDraft({
 
   function requestExit() {
     if (inFlight.current) return
-    if (dirty) setConfirmExit(true)
-    else onBack()
+    onBack()
   }
 
   async function refreshSavedGuide() {
@@ -726,28 +726,7 @@ function GuideDraft({
       {showRegeneration && <RegenerationDialog options={regenerationChoices} submitting={submitting} error={error}
         missingBrief={missingBrief} onClearError={() => setError(null)} onCancel={() => setShowRegeneration(false)}
         onConfirm={request => submitGuide(request.scope, request)} />}
-      {confirmExit && <DiscardGuideDialog onKeepEditing={() => setConfirmExit(false)} onDiscard={onBack} />}
     </GuideScreen>
-  )
-}
-
-function DiscardGuideDialog({ onKeepEditing, onDiscard }) {
-  const dialog = useRef(null)
-  useEffect(() => {
-    const element = dialog.current
-    element.showModal()
-    return () => element.close()
-  }, [])
-
-  return (
-    <dialog ref={dialog} className="confirmation-dialog" aria-labelledby="guid-discard-title"
-      onCancel={event => { event.preventDefault(); onKeepEditing() }}>
-      <h2 id="guid-discard-title">저장하지 않은 변경사항이 있어요.</h2>
-      <div className="confirmation-actions">
-        <button className="button-primary" type="button" onClick={onKeepEditing}>계속 수정</button>
-        <button className="button-danger" type="button" onClick={onDiscard}>저장하지 않고 나가기</button>
-      </div>
-    </dialog>
   )
 }
 
@@ -799,6 +778,7 @@ function NewGuide({ notify, onBack, sourceTypes, onOpenGuide }) {
   const [documentType, setDocumentType] = useState('RESUME')
   const [templateId, setTemplateId] = useState(null)
   const [submitting, setSubmitting] = useState(false)
+  useUnsavedChanges(templateId !== null || documentType !== 'RESUME')
   const [templates, retryTemplates] = useLoad(loadTemplates, 'templates')
   const [detail, retryDetail] = useLoad(loadTemplate, templateId)
   const availableTemplates = templates?.data?.filter(template => template.document_type === documentType) ?? []
