@@ -43,6 +43,7 @@ import com.moon.catchup.domain.generation.GenerationJobEntity;
 import com.moon.catchup.domain.generation.GenerationJobFailureReason;
 import com.moon.catchup.domain.generation.GenerationJobStatus;
 import com.moon.catchup.domain.generation.GenerationTargetInputVo;
+import com.moon.catchup.domain.generation.GenerationQualityVo;
 import com.moon.catchup.domain.generation.GenerationTargetVo;
 import com.moon.catchup.domain.generation.RegenerationMode;
 import com.moon.catchup.domain.guid.GuidBodyVo;
@@ -278,7 +279,8 @@ public class GenerationJobExecutionIntegrationTest {
         when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of(image)), eq(true)))
                 .thenReturn(PortfolioComponentsTest.PLAN, PortfolioComponentsTest.PLAN.replace("간결한 네이비", "새 공통 스타일"));
         when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
-                .thenReturn(this.citeResponse(PortfolioComponentsTest.BODY));
+                .thenReturn(this.citeResponse(PortfolioComponentsTest.BODY),
+                        this.citeResponse(PortfolioComponentsTest.BODY.replace("새 본문", "처리량 증가")));
         this.runGeneration(this.generationInputService.createForAll(this.guidId));
         JsonNode before = JsonMapper.shared().readTree(this.portfolioDesign()).get("pages");
         JsonNode firstBlock = before.get(0).at("/design/blocks/1");
@@ -297,7 +299,7 @@ public class GenerationJobExecutionIntegrationTest {
             case BLOCKS, ALL -> PortfolioComponentsTest.BODY.replace("새 본문", "재작성한 문구");
         };
         when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
-                .thenReturn(this.citeResponse(response));
+                .thenReturn(this.citeResponse(response), this.citeResponse(response.replace("재작성한 문구", "새 본문")));
         List<GenerationTargetVo> targetList = switch (mode) {
             case ALL -> List.of();
             case BODY -> List.of(GenerationTargetVo.ofBlock(1, 1, List.of("body")));
@@ -317,7 +319,7 @@ public class GenerationJobExecutionIntegrationTest {
         assertThat(after.get(0).at("/design/blocks/2")).isEqualTo(before.get(0).at("/design/blocks/2"));
         if (mode == RegenerationMode.ALL) {
             assertThat(after.get(1).at("/design/designAnalysis").asString()).isEqualTo("새 공통 스타일");
-            assertThat(after.get(1).at("/design/blocks/1/content/0/text").asString()).isEqualTo("재작성한 문구");
+            assertThat(after.get(1).at("/design/blocks/1/content/0/text").asString()).isEqualTo("새 본문");
         } else {
             assertThat(after.get(1)).isEqualTo(before.get(1));
         }
@@ -479,7 +481,8 @@ public class GenerationJobExecutionIntegrationTest {
                     return PortfolioComponentsTest.PLAN;
                 });
         when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
-                .thenReturn(this.citeResponse(PortfolioComponentsTest.BODY));
+                .thenReturn(this.citeResponse(PortfolioComponentsTest.BODY),
+                        this.citeResponse(PortfolioComponentsTest.BODY.replace("새 본문", "처리량 증가")));
         UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId,
                 this.generationInputService.createForAll(this.guidId));
         Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
@@ -498,6 +501,227 @@ public class GenerationJobExecutionIntegrationTest {
                 INSERT INTO portfolio_references (reference_id, guid_id, file_name, content_type, byte_size,
                         original, analysis_images) VALUES (?, ?, 'private.jpg', 'image/jpeg', 1, ?, ARRAY[?])
                 """, UUID.randomUUID(), this.guidId, new byte[]{1}, image);
+    }
+
+    /**
+     * 실제 블록 응답에 문제를 넣고 해당 위치만 한 번 더 요청해 수동 블록을 그대로 둔다.
+     * @param problem 검증할 오류
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"근거 불일치", "문맥 단절", "누락", "중복", "잘림", "디자인 불일치"})
+    public void correctsOnlyAffectedBlock(String problem) {
+        this.insertPortfolio("성과 강조");
+        JsonMapper json = JsonMapper.shared();
+        JsonNode manual = json.readTree(this.portfolioDesign()).at("/pages/0/design/blocks/2");
+        String valid = this.citeResponse(PortfolioComponentsTest.BODY);
+        String second = this.citeResponse(PortfolioComponentsTest.BODY.replace("새 본문", "처리량 증가"));
+        String invalid = switch (problem) {
+            case "근거 불일치" -> valid.replace("새 본문", "외부회사 매출 90% 증가");
+            case "문맥 단절" -> valid.replace("새 본문", "그 결과 새 본문");
+            case "누락" -> "{\"areas\":[]}";
+            case "중복" -> valid;
+            case "잘림" -> valid.replace("새 본문", "새 본문 ".repeat(150));
+            default -> valid.replace("\"role\":\"body\"", "\"role\":\"unknown\"");
+        };
+        boolean duplicate = problem.equals("중복");
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(true)))
+                .thenReturn(PortfolioComponentsTest.PLAN);
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
+                .thenReturn(duplicate ? valid : invalid, duplicate ? invalid : valid, second);
+        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId,
+                this.generationInputService.createForAll(this.guidId));
+        Awaitility.await().atMost(Duration.ofSeconds(8)).untilAsserted(() ->
+                assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getStatus())
+                        .isEqualTo(GenerationJobStatus.SUCCEEDED));
+        GenerationJobEntity saved = this.generationJobRepository.findById(jobId).orElseThrow();
+        int index = duplicate ? 1 : 0;
+        assertThat(saved.getEvidenceList().get(1 - index).getQuality()).isNull();
+        GenerationQualityVo quality = saved.getEvidenceList().get(index).getQuality();
+        assertThat(quality.getDetected()).anyMatch(reason -> reason.startsWith(problem));
+        assertThat(quality.getRemaining()).isEmpty();
+        assertThat(quality.getAttempts()).isEqualTo(1);
+        assertThat(saved.getDraftContentList()).containsExactly("고정 문구\n새 본문", "처리량 증가");
+        assertThat(json.readTree(this.portfolioDesign()).at("/pages/0/design/blocks/2")).isEqualTo(manual);
+        verify(this.aiParagraphGenerationProvider, times(3)).generatePortfolio(
+                any(), any(), anyString(), eq(List.of()), eq(false));
+    }
+
+    /** 실제 측정에서 계속 넘치면 두 번까지만 다시 요청하고 버전과 본문을 보존한다. */
+    @Test
+    public void refusesPersistentOverflow() {
+        this.insertPortfolio("성과 강조");
+        String before = this.portfolioDesign();
+        Instant version = this.guidService.get(this.guidId).getUpdatedAt();
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(true)))
+                .thenReturn(PortfolioComponentsTest.PLAN);
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
+                .thenReturn(this.citeResponse(PortfolioComponentsTest.BODY).replace("새 본문", "새 본문 ".repeat(150)));
+        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId,
+                this.generationInputService.createForAll(this.guidId));
+        Awaitility.await().atMost(Duration.ofSeconds(8)).untilAsserted(() ->
+                assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getStatus())
+                        .isEqualTo(GenerationJobStatus.FAILED));
+        GenerationQualityVo quality = this.generationJobRepository.findById(jobId).orElseThrow()
+                .getEvidenceList().getFirst().getQuality();
+        assertThat(quality.getAttempts()).isEqualTo(2);
+        assertThat(quality.getRemaining()).anyMatch(reason -> reason.startsWith("잘림"));
+        verify(this.aiParagraphGenerationProvider, times(3)).generatePortfolio(
+                any(), any(), anyString(), eq(List.of()), eq(false));
+        assertThat(this.portfolioDesign()).isEqualTo(before);
+        assertThat(this.guidService.get(this.guidId).getUpdatedAt()).isEqualTo(version);
+    }
+
+    /**
+     * 보정 중 연결 문제나 한도 소진 시 다음 보정을 호출하지 않는다.
+     * @param code 제공자가 반환한 연결 또는 한도 오류
+     */
+    @ParameterizedTest
+    @EnumSource(value = ErrorCode.class, names = {"AI_GENERATION_USAGE_LIMIT", "AI_CONNECTION_UNAVAILABLE"})
+    public void stopsOnCorrectionLimitError(ErrorCode code) {
+        this.insertPortfolio("성과 강조");
+        String before = this.portfolioDesign();
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(true)))
+                .thenReturn(PortfolioComponentsTest.PLAN);
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
+                .thenReturn("{\"areas\":[]}").thenThrow(new ApiException(code));
+        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId,
+                this.generationInputService.createForAll(this.guidId));
+        Awaitility.await().atMost(Duration.ofSeconds(8)).untilAsserted(() ->
+                assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getFailureReason())
+                        .isEqualTo(code == ErrorCode.AI_GENERATION_USAGE_LIMIT
+                                ? GenerationJobFailureReason.USAGE_LIMIT_REACHED
+                                : GenerationJobFailureReason.CONNECTION_UNAVAILABLE));
+        verify(this.aiParagraphGenerationProvider, times(2)).generatePortfolio(
+                any(), any(), anyString(), eq(List.of()), eq(false));
+        assertThat(this.portfolioDesign()).isEqualTo(before);
+    }
+
+    /** 첫 응답을 기다리는 사이 문서가 바뀌면 추가 요청 전에 중단하고 사용자의 변경을 보존한다. */
+    @Test
+    public void checksVersionBeforeCorrecting() {
+        this.insertPortfolio("성과 강조");
+        String before = this.portfolioDesign();
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(true)))
+                .thenReturn(PortfolioComponentsTest.PLAN);
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
+                .thenAnswer(invocation -> {
+                    this.jdbcTemplate.update("UPDATE guids SET title = ?, updated_at = clock_timestamp() WHERE guid_id = ?",
+                            "사용자 편집", this.guidId);
+                    return "{\"areas\":[]}";
+                });
+        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId,
+                this.generationInputService.createForAll(this.guidId));
+        Awaitility.await().atMost(Duration.ofSeconds(8)).untilAsserted(() ->
+                assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getStatus())
+                        .isEqualTo(GenerationJobStatus.FAILED));
+        GenerationQualityVo quality = this.generationJobRepository.findById(jobId).orElseThrow()
+                .getEvidenceList().getFirst().getQuality();
+        assertThat(quality.getRemaining()).contains("문서가 변경되어 보정을 중단했어요.");
+        assertThat(quality.getAttempts()).isZero();
+        assertThat(this.guidService.get(this.guidId).getTitle()).isEqualTo("사용자 편집");
+        verify(this.aiParagraphGenerationProvider).generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false));
+        assertThat(this.portfolioDesign()).isEqualTo(before);
+    }
+
+    /**
+     * 선택한 블록이 넘칠 때만 같은 페이지의 빈 공간을 사용하고 수동 블록을 보존한다.
+     * @param allow 배치 조정에 동의했는지 여부
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    public void fitsInsideCurrentPageOnlyWithPermission(boolean allow) {
+        this.insertPortfolio("배치 조정");
+        this.jdbcTemplate.update("""
+                UPDATE guids SET content = jsonb_set(jsonb_set(content,
+                    '{templateStructure,pages,0,design,blocks,1,height}', '3'),
+                    '{templateStructure,pages,0,design,blocks,1,content}', '[]') WHERE guid_id = ?
+                """, this.guidId);
+        String before = this.portfolioDesign();
+        JsonNode manual = JsonMapper.shared().readTree(before).at("/pages/0/design/blocks/2");
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(true)))
+                .thenReturn(PortfolioComponentsTest.PLAN);
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
+                .thenReturn(this.citeResponse(PortfolioComponentsTest.BODY));
+        GenerationInputVo input = this.generationInputService.createForSelected(this.guidId,
+                List.of(GenerationTargetVo.ofBlock(1, 1)));
+        if (allow) input = input.withPortfolio(input.getPortfolio().withLayoutAdjustment(true));
+        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId, input);
+        Awaitility.await().atMost(Duration.ofSeconds(8)).untilAsserted(() ->
+                assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getStatus())
+                        .isEqualTo(allow ? GenerationJobStatus.SUCCEEDED : GenerationJobStatus.FAILED));
+        GenerationJobEntity job = this.generationJobRepository.findById(jobId).orElseThrow();
+        assertThat(job.getInput().getPortfolio().isAllowLayoutAdjustment()).isEqualTo(allow);
+        assertThat(job.getInput().getPortfolio().isAllowPageAddition()).isEqualTo(allow);
+        JsonNode pages = JsonMapper.shared().readTree(this.portfolioDesign()).get("pages");
+        assertThat(pages.size()).isEqualTo(2);
+        assertThat(pages.at("/0/design/blocks/2")).isEqualTo(manual);
+        if (allow) {
+            assertThat(pages.at("/0/design/blocks/1/height").asDouble()).isGreaterThan(3);
+            assertThat(pages.at("/0/design/blocks/1/overflowLines").asInt()).isZero();
+            assertThat(job.getApplicationStatus()).isEqualTo(GenerationJobApplicationStatus.APPLIED);
+            assertThat(job.getEvidenceList().getFirst().getQuality().getAttempts()).isEqualTo(1);
+        } else {
+            assertThat(this.portfolioDesign()).isEqualTo(before);
+        }
+    }
+
+    /** 한 장을 초과하는 본문은 페이지 추가를 허용해도 복제하거나 저장하지 않는다. */
+    @Test
+    public void rejectsContentLargerThanAnEmptyPage() {
+        this.insertPortfolio("배치 조정");
+        String before = this.portfolioDesign();
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(true)))
+                .thenReturn(PortfolioComponentsTest.PLAN);
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
+                .thenReturn(this.citeResponse(PortfolioComponentsTest.BODY).replace("새 본문", "새 본문 ".repeat(1500)));
+        GenerationInputVo input = this.generationInputService.createForSelected(this.guidId,
+                List.of(GenerationTargetVo.ofBlock(2, 1)));
+        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId,
+                input.withPortfolio(input.getPortfolio().withLayoutAdjustment(true)));
+        Awaitility.await().atMost(Duration.ofSeconds(8)).untilAsserted(() ->
+                assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getStatus())
+                        .isEqualTo(GenerationJobStatus.FAILED));
+        GenerationQualityVo quality = this.generationJobRepository.findById(jobId).orElseThrow()
+                .getEvidenceList().getFirst().getQuality();
+        assertThat(quality.getRemaining()).anyMatch(reason -> reason.contains("새 페이지 한 장"));
+        assertThat(quality.getAttempts()).isEqualTo(2);
+        assertThat(this.portfolioDesign()).isEqualTo(before);
+    }
+
+    /** 새 페이지 후보가 완성되는 동안 원본이 바뀌면 이동과 이력 기록을 모두 취소한다. */
+    @Test
+    public void leavesPageAndEvidenceAtOriginalPositionOnConflict() {
+        this.insertPortfolio("배치 조정");
+        this.jdbcTemplate.update("""
+                UPDATE guids SET content = jsonb_set(jsonb_set(jsonb_set(content,
+                    '{templateStructure,pages,0,design,blocks,1,content}', '[]'),
+                    '{templateStructure,pages,0,design,blocks,2,width}', '180'),
+                    '{templateStructure,pages,0,design,blocks,2,height}', '202') WHERE guid_id = ?
+                """, this.guidId);
+        String before = this.portfolioDesign();
+        String response = this.citeResponse(PortfolioComponentsTest.BODY).replace("새 본문", "새 본문 ".repeat(360));
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(true)))
+                .thenReturn(PortfolioComponentsTest.PLAN);
+        when(this.aiParagraphGenerationProvider.generatePortfolio(any(), any(), anyString(), eq(List.of()), eq(false)))
+                .thenReturn(response).thenAnswer(invocation -> {
+                    this.jdbcTemplate.update("UPDATE guids SET title = ?, updated_at = clock_timestamp() WHERE guid_id = ?",
+                            "사용자가 고친 제목", this.guidId);
+                    return response;
+                });
+        GenerationInputVo input = this.generationInputService.createForSelected(this.guidId,
+                List.of(GenerationTargetVo.ofBlock(1, 1)));
+        UUID jobId = this.generationJobStorageService.create(this.requesterId, this.connectionId,
+                input.withPortfolio(input.getPortfolio().withLayoutAdjustment(true)));
+        Awaitility.await().atMost(Duration.ofSeconds(8)).untilAsserted(() ->
+                assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getApplicationStatus())
+                        .isEqualTo(GenerationJobApplicationStatus.EDIT_CONFLICT));
+        GenerationJobEntity job = this.generationJobRepository.findById(jobId).orElseThrow();
+        assertThat(job.getEvidenceList().getFirst().getAppliedPage()).isNull();
+        assertThat(job.getEvidenceList().getFirst().getQuality().getAttempts()).isEqualTo(1);
+        assertThat(this.guidService.get(this.guidId).getTitle()).isEqualTo("사용자가 고친 제목");
+        assertThat(this.portfolioDesign()).isEqualTo(before);
+        assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM guid_versions WHERE guid_id = ?",
+                Integer.class, this.guidId)).isZero();
     }
 
     /** 후속 블록의 영역이 다르면 첫 블록 결과와 공통 설계 모두 반영하지 않는다. */
@@ -612,6 +836,30 @@ public class GenerationJobExecutionIntegrationTest {
         verify(this.aiParagraphGenerationProvider).generateCoverLetterAnswer(
                 eq(this.requesterId), eq(this.connectionId), anyString());
         assertThat(this.guidService.getBodyList(this.guidId)).usingRecursiveComparison().isEqualTo(originalBodyList);
+    }
+
+    /** 누락된 문단만 다시 요청하고 같은 문항의 정상 문단과 잠긴 문단을 유지한다. */
+    @Test
+    public void correctsOnlyMissingParagraph() {
+        this.insertCoverLetter();
+        when(this.aiParagraphGenerationProvider.generateCoverLetterAnswer(eq(this.requesterId),
+                eq(this.connectionId), anyString())).thenReturn(this.citeResponse("""
+                        {"paragraphs":[{"paragraphId":9,"content":"상황"}]}
+                        """), this.citeResponse("""
+                        {"paragraphs":[{"paragraphId":2,"content":"행동"}]}
+                        """));
+        GenerationInputVo input = this.generationInputService.createForRegeneration(this.guidId, RegenerationMode.BODY,
+                "", List.of(GenerationTargetVo.ofParagraph(1, 9), GenerationTargetVo.ofParagraph(1, 2)));
+        this.runGeneration(input);
+        ArgumentCaptor<String> requests = ArgumentCaptor.forClass(String.class);
+        verify(this.aiParagraphGenerationProvider, times(2)).generateCoverLetterAnswer(
+                eq(this.requesterId), eq(this.connectionId), requests.capture());
+        JsonNode correction = JsonMapper.shared().readTree(requests.getAllValues().getLast());
+        assertThat(correction.path("targetParagraphIds").toString()).isEqualTo("[2]");
+        assertThat(correction.path("evidenceByParagraph").propertyNames()).containsExactly("2");
+        assertThat(correction.path("instructions").asString()).contains("누락");
+        assertThat(this.guidService.getBodyList(this.guidId)).extracting(GuidBodyVo::getText)
+                .contains("상황", "행동", "기존 결과", "기존 경험");
     }
 
     /** 모든 문장이 근거 부족으로 빠지면 기존 본문과 수정 시각을 유지하고 미반영을 기록한다. */
@@ -827,7 +1075,8 @@ public class GenerationJobExecutionIntegrationTest {
             assertThat(job.getFailureReason()).isEqualTo(GenerationJobFailureReason.GENERATION_FAILED);
             assertThat(job.getDraftContentList()).isEmpty();
         });
-        verify(this.aiParagraphGenerationProvider, times(2)).generateCoverLetterAnswer(
+        boolean repairable = paragraphs.equals("[]") || paragraphs.contains("   ") || paragraphs.contains("초과");
+        verify(this.aiParagraphGenerationProvider, times(repairable ? 4 : 2)).generateCoverLetterAnswer(
                 eq(this.requesterId), eq(this.connectionId), anyString());
         assertThat(this.guidService.get(this.guidId).getUpdatedAt()).isEqualTo(updatedAt);
         assertThat(this.guidService.getBodyList(this.guidId)).usingRecursiveComparison().isEqualTo(originalBodyList);

@@ -175,14 +175,17 @@ export async function saveGuideBodies(guideId, guidType, updatedAt, bodies, desi
   return savedAt
 }
 
-export async function requestGuideGeneration(guideId, target, regeneration) {
+export async function requestGuideGeneration(guideId, target, regeneration, layoutOptions = {}) {
   const fallback = '생성 요청의 접수 여부를 확인하지 못했어요.'
   let response
   try {
     response = await apiFetch(`/api/documents/${encodeURIComponent(guideId)}/generation-jobs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(regeneration ?? (target ? { scope: 'SELECTED', targets: [target] } : { scope: 'ALL' })),
+      body: JSON.stringify({
+        ...(regeneration ?? (target ? { scope: 'SELECTED', targets: [target] } : { scope: 'ALL' })),
+        ...layoutOptions,
+      }),
     })
   } catch {
     throw new Error(fallback)

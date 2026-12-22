@@ -245,8 +245,10 @@ public class GenerationJobStatusIntegrationTest {
         assertThat(operation.get("description").asString()).contains("no-store");
         assertThat(api.at("/components/schemas/GenerationJobStatusResponse/properties").propertyNames())
                 .containsExactlyInAnyOrder("job_id", "document_id", "requested_document_updated_at", "targets",
-                        "status", "result", "failure");
+                        "status", "result", "failure", "quality");
         JsonNode schemas = api.at("/components/schemas");
+        assertThat(schemas.at("/GenerationQuality/properties").propertyNames())
+                .containsExactlyInAnyOrder("target", "detected", "remaining", "attempts");
         assertThat(schemas.at("/GenerationStatusTarget/properties").propertyNames())
                 .containsExactlyInAnyOrder("page_number", "block_id", "paragraph_id");
         assertThat(schemas.at("/GenerationStatusResult/properties").propertyNames())

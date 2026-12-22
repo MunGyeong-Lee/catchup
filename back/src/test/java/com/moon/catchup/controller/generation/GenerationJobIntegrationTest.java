@@ -89,12 +89,12 @@ public class GenerationJobIntegrationTest {
                     return request.path("targetParagraphIds").size() == 1 ? """
                             {"paragraphs":[{"paragraphId":2,"content":"[%1$d:experience.contribution]초안"}]}
                             """.formatted(this.sourceId) : """
-                            {"paragraphs":[{"paragraphId":9,"content":"[%1$d:experience.contribution]초안"},{"paragraphId":2,"content":"[%1$d:experience.contribution]초안"}]}
+                            {"paragraphs":[{"paragraphId":9,"content":"[%1$d:experience.outcome]처리 시간 단축"},{"paragraphId":2,"content":"[%1$d:experience.contribution]초안"}]}
                             """.formatted(this.sourceId);
                 });
         this.sourceId = this.jdbcTemplate.queryForObject("""
                 INSERT INTO sources (source_type, name, details)
-                VALUES ('EXPERIENCE', '경험', '{"title":"경험","contribution":"초안"}') RETURNING source_id
+                VALUES ('EXPERIENCE', '경험', '{"title":"경험","contribution":"초안","outcome":"처리 시간 단축"}') RETURNING source_id
                 """, Long.class);
         this.documentId = this.jdbcTemplate.queryForObject("""
                 INSERT INTO guids (guid_type, title, status, content)
@@ -203,6 +203,17 @@ public class GenerationJobIntegrationTest {
                 .isEqualTo("scope");
         assertThat(api.get("components").get("schemas").get("GenerationTargetRequest").get("properties").propertyNames())
                 .containsExactlyInAnyOrder("page_number", "block_id", "paragraph_id", "area_ids");
+    }
+
+    /** 명시적 불리언과 자유 배치 입력이 없으면 배치 변경을 허용하지 않는다. */
+    @Test
+    public void rejectsInvalidLayoutPermission() {
+        for (String flags : List.of("\"allow_layout_adjustment\":true", "\"allow_layout_adjustment\":0",
+                "\"allow_layout_adjustment\":\"false\"", "\"allow_page_addition\":true",
+                "\"allow_page_addition\":null")) {
+            assertThat(this.post("{\"scope\":\"ALL\"," + flags + "}").join().statusCode()).isEqualTo(400);
+        }
+        this.assertNoJobs();
     }
 
     /** 잘못된 위치와 요청자 위조를 저장 전에 거부한다. */

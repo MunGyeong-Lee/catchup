@@ -40,6 +40,13 @@ public interface GenerationJobDocs {
             BODY는 SELECTED의 본문, DESIGN은 SELECTED의 디자인, BLOCKS는 SELECTED의 본문과 디자인을 바꿉니다.
             DESIGN과 BLOCKS는 area_ids를 허용하지 않습니다. ALL은 scope=ALL에서만 공통 설계와 전체 대상을 바꿉니다.
             재생성은 디자인 분석으로 생성한 AI 블록에만 적용하며 그 외 문서는 BODY만 지원합니다.
+            검증 후 요청 대상 중 문제가 있는 위치만 작업 전체에서 최대 두 번 추가 요청합니다.
+            중복 제거와 간결화 후에도 넘치면 서식 변경이 가능한 본문만 조정합니다.
+            자유 배치 최초·선택 생성과 BLOCKS·DESIGN·ALL 재생성에서 allow_layout_adjustment가 true이면
+            그래도 잘리는 블록만 빈 공간에 맞춥니다. allow_page_addition도 true이면 같은 페이지에서 해결할 수 없는
+            블록을 새 페이지로 옮깁니다. 둘 다 기본 false이며 새 페이지 단독 허용이나 BODY에서의 허용은 거부합니다.
+            그룹, 고정 문구 또는 선택하지 않은 영역이 포함된 블록은 이동하지 않습니다.
+            연결 오류나 한도 소진은 자동 재시도하지 않으며 위치별 검사 결과는 작업 상태의 quality에서 확인합니다.
             자기소개서는 block_id 대신 paragraph_id를 사용합니다. 작업 완료 전에 접수 결과를 반환합니다.
             """, requestBody = @RequestBody(required = true, content = @Content(mediaType = "application/json",
             schema = @Schema(implementation = GenerationJobRequest.class), examples = {

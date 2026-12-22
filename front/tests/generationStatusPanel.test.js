@@ -100,3 +100,14 @@ test('shows only used source IDs and asks for missing facts without filling the 
   job.result.application_status = 'OMITTED'
   assert.match(renderPanel(job), /기존 내용을 유지/)
 })
+
+test('reports the remaining output problem after failed correction without exposing a draft', () => {
+  const markup = renderPanel({ ...examples.usage_limit_failure.body.response, quality: [{
+    target: { page_number: 2, block_id: 3 }, attempts: 1,
+    detected: ['중복', '잘림'], remaining: ['잘림'],
+  }] })
+  assert.match(markup, /2페이지 블록 3/)
+  assert.match(markup, /남은 문제 — 잘림/)
+  assert.match(markup, /원본을 유지/)
+  assert.doesNotMatch(markup, /2회 한도/)
+})

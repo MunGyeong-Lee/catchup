@@ -61,6 +61,15 @@ public class GenerationJobServiceImpl implements GenerationJobService {
         } else {
             input = this.generationInputService.createForAll(documentId);
         }
+        if (request.isAllowPageAddition() && !request.isAllowLayoutAdjustment()) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST);
+        }
+        if (request.isAllowLayoutAdjustment()) {
+            if (input.getPortfolio() == null || input.getRegenerationMode() == RegenerationMode.BODY) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST);
+            }
+            input = input.withPortfolio(input.getPortfolio().withLayoutAdjustment(request.isAllowPageAddition()));
+        }
         try {
             UUID jobId = this.generationJobStorageService.create(requesterId,
                     installation.getConnectionId(), input);

@@ -27,6 +27,8 @@ import com.moon.catchup.service.guid.GuidService;
 import com.moon.catchup.service.guid.PortfolioReferenceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -49,9 +51,10 @@ public class PortfolioGenerator {
      * 저장 버전과 첨부를 확인한 뒤 DB 트랜잭션 밖에서 생성하고 검증된 결과를 함께 반영한다.
      * @param job 선점한 작업
      * @param input 접수할 때 복사한 입력
+     * @param quality 작업 전체의 보정 한도와 진단
      * @throws ApiException 편집 충돌, 참조 분석 실패 또는 잘못된 생성 응답이 있는 경우
      */
-    public void generate(GenerationJobEntity job, GenerationInputVo input) {
+    public void generate(GenerationJobEntity job, GenerationInputVo input, GenerationQuality quality) {
         if (job.getGuidId() == null) {
             throw new ApiException(ErrorCode.GUID_NOT_FOUND);
         }
@@ -78,6 +81,7 @@ public class PortfolioGenerator {
         }
         List<GuidBodyVo> bodyList = new ArrayList<>();
         List<GenerationEvidenceVo> evidenceList = new ArrayList<>();
+        List<GenerationTargetVo> moveList = new ArrayList<>();
         Map<String, String> previous = new LinkedHashMap<>();
         for (GenerationTargetInputVo target : input.getTargetList()) {
             GenerationTargetVo position = target.getCurrent().getPosition();
@@ -101,35 +105,158 @@ public class PortfolioGenerator {
                 prompt += "\n" + evidence.instructions()
                         + "\nTEXT의 text와 모든 value에 근거를 붙인다. METRIC_CARD만 제목은 성과, label은 항목으로 쓴다.";
             }
-            String response = this.aiParagraphGenerationProvider.generatePortfolio(job.getRequesterId(),
-                    job.getConnectionId(), prompt, List.of(), false);
-            if (mode != RegenerationMode.DESIGN) {
-                ObjectNode answer = (ObjectNode) JSON.readTree(response);
-                if (restricted) {
-                    resolveChanges(answer.path("components"), evidence, block);
-                } else {
-                    selected = resolveAreas(answer, selected, evidence);
+            GenerationQuality.Check check = quality.check(position);
+            String request = prompt;
+            Map<String, Object> updated = null;
+            GenerationEvidence verified;
+            boolean moved;
+            while (true) {
+                moved = false;
+                String response = this.aiParagraphGenerationProvider.generatePortfolio(job.getRequesterId(),
+                        job.getConnectionId(), request, List.of(), false);
+                check.begin();
+                verified = new GenerationEvidence(target);
+                String generated = "";
+                try {
+                    JsonNode answer = JSON.readTree(response);
+                    if (!restricted && answer.path("areas").isArray()
+                            && answer.path("areas").size() < selected.size()) {
+                        check.reject("누락 · 요청한 작성 영역이 빠졌어요.");
+                    } else {
+                        updated = candidate(answer, block, selected, mode, common, verified);
+                    }
+                    if (updated != null) {
+                        BlockCapacityVo actual = BlockCapacityService.measure(updated, common);
+                        if (mode != RegenerationMode.BODY && check.shouldFit(actual.getOverflowLines())) {
+                            updated = compactStyle(updated, selected);
+                            actual = BlockCapacityService.measure(updated, common);
+                            if (actual.getOverflowLines() > 0 && input.getPortfolio().isAllowLayoutAdjustment()) {
+                                if (!GenerationLayout.movable(block, selected)) {
+                                    check.reject("잘림 · 그룹이나 고정 영역을 보호하려면 직접 배치를 조정해 주세요.");
+                                } else {
+                                    GenerationLayout layout = GenerationLayout.forTarget(
+                                            pageList.get(position.getPageNumber() - 1), blocks, position, moveList);
+                                    Map<String, Object> fitted = layout.fit(updated, common, false);
+                                    if (fitted == null && input.getPortfolio().isAllowPageAddition()) {
+                                        fitted = layout.fit(updated, common, true);
+                                        moved = fitted != null;
+                                    }
+                                    if (fitted != null) {
+                                        updated = fitted;
+                                        actual = BlockCapacityService.measure(updated, common);
+                                    } else {
+                                        check.reject(input.getPortfolio().isAllowPageAddition()
+                                                ? "잘림 · 새 페이지 한 장에도 들어가지 않아요. 내용을 나눠 주세요."
+                                                : "잘림 · 같은 페이지에 빈 공간이 부족해요. 새 페이지 추가를 허용해 주세요.");
+                                    }
+                                }
+                            }
+                        }
+                        updated.put("overflowLines", actual.getOverflowLines());
+                        generated = selectedText(updated, selected);
+                        check.inspect(verified, generated, !previous.isEmpty(), actual.getOverflowLines());
+                    } else {
+                        check.inspect(verified, "", !previous.isEmpty(), 0);
+                    }
+                } catch (JacksonException exception) {
+                    check.reject("디자인 불일치 · 출력 요소의 구조를 읽을 수 없어요.");
+                } catch (ApiException exception) {
+                    if (exception.getCode() != ErrorCode.AI_GENERATION_INVALID_RESPONSE
+                            && exception.getCode() != ErrorCode.VALIDATION_FAILED) throw exception;
+                    check.reject("디자인 불일치 · 선택 영역과 허용한 구성 또는 서식이 달라요.");
                 }
-                if (evidence.isFullyOmitted()) {
-                    evidenceList.add(GenerationEvidenceVo.of(Map.of(), true));
-                    bodyList.add(GuidBodyVo.of(position.getPageNumber(), position.getBlockId(), ""));
-                    continue;
-                }
-                response = JSON.writeValueAsString(answer);
+                if (check.accept(generated)) break;
+                updated = null;
+                if ((mode != RegenerationMode.DESIGN && !verified.hasFacts()) || !check.retry()) break;
+                request = prompt + check.instructions();
             }
-            evidenceList.add(evidence.result());
-            Map<String, Object> updated = restricted
-                    ? PortfolioRegeneration.apply(response, block, selected, mode, common)
-                    : PortfolioComponents.replace(response, block, selected, common);
-            BlockCapacityVo actual = BlockCapacityService.measure(updated, common);
-            updated.put("overflowLines", actual.getOverflowLines());
+            GenerationEvidenceVo result = verified.result().withQuality(check.result());
+            if (updated != null && moved) {
+                moveList.add(position);
+                result = result.withAppliedPage(pageList.size() + moveList.size());
+            }
+            evidenceList.add(result);
+            if (updated == null) {
+                if (!verified.isFullyOmitted()) throw new ApiException(ErrorCode.AI_GENERATION_INVALID_RESPONSE);
+                bodyList.add(GuidBodyVo.of(position.getPageNumber(), position.getBlockId(), ""));
+                continue;
+            }
             blocks.put(blockId, updated);
             page.put("blocks", blocks);
             String body = DocumentExportInputReader.getDefaultContent(updated);
             previous.put(key, body);
             bodyList.add(GuidBodyVo.of(position.getPageNumber(), position.getBlockId(), body));
         }
-        this.generationJobStorageService.applyPortfolio(job.getJobId(), GuidDesignVo.of(designs), bodyList, evidenceList);
+        this.generationJobStorageService.applyPortfolio(job.getJobId(), GuidDesignVo.of(designs).withMoves(moveList),
+                bodyList, evidenceList);
+    }
+
+    /**
+     * 간결화 후에도 넘치는 경우 선택한 본문의 줄 간격과 글자 크기만 줄인다.
+     * <p>영역에 지정한 값은 유지한다. 배치와 페이지 추가는 별도 허용을 확인한 뒤 처리한다.
+     * @param block 간결화한 후보
+     * @param selected 잠금 해제한 영역
+     * @return 원본을 수정하지 않은 서식 후보
+     */
+    private static Map<String, Object> compactStyle(Map<String, Object> block, List<String> selected) {
+        ObjectNode copy = JSON.valueToTree(block);
+        for (JsonNode item : copy.path("content")) {
+            String areaId = item.path("areaId").asString("");
+            if (!selected.contains(areaId) || !"TEXT".equals(item.path("type").asString())
+                    || !"body".equals(item.path("role").asString())) continue;
+            boolean fixedStyle = false;
+            for (JsonNode area : copy.path("areas")) {
+                if (areaId.equals(area.path("id").asString()) && area.has("style")) fixedStyle = true;
+            }
+            if (fixedStyle) continue;
+            ((ObjectNode) item).put("lineHeight", 100);
+            for (JsonNode run : item.path("runs")) {
+                if (run.path("fontSize").asDouble(0) > 9) {
+                    ((ObjectNode) run).put("fontSize", Math.max(9, run.path("fontSize").asDouble() - 1));
+                }
+            }
+        }
+        return JSON.convertValue(copy, new TypeReference<Map<String, Object>>() {});
+    }
+
+    /**
+     * 원본 블록에서 매번 새 후보를 만들어 이전 보정의 내용이나 근거가 섞이지 않게 한다.
+     * @param response 제공자 응답
+     * @param block 수정 전 블록
+     * @param selected 요청 영역
+     * @param mode 재생성 범위
+     * @param common 공통 서식
+     * @param evidence 현재 후보 전용 근거
+     * @return 검증한 후보 또는 작성할 사실이 없으면 null
+     * @throws ApiException 영역이나 디자인 계약 위반
+     */
+    private static Map<String, Object> candidate(JsonNode response, Map<String, Object> block, List<String> selected,
+            RegenerationMode mode, Map<String, Object> common, GenerationEvidence evidence) {
+        boolean restricted = mode == RegenerationMode.BODY || mode == RegenerationMode.DESIGN;
+        if (mode != RegenerationMode.DESIGN) {
+            if (!(response instanceof ObjectNode answer)) {
+                throw new ApiException(ErrorCode.AI_GENERATION_INVALID_RESPONSE);
+            }
+            if (restricted) resolveChanges(answer.path("components"), evidence, block);
+            else selected = resolveAreas(answer, selected, evidence);
+            if (evidence.isFullyOmitted()) return null;
+        }
+        String json = JSON.writeValueAsString(response);
+        return restricted ? PortfolioRegeneration.apply(json, block, selected, mode, common)
+                : PortfolioComponents.replace(json, block, selected, common);
+    }
+
+    /**
+     * 고정 문구 및 다른 영역을 중복 검사에서 제외한다.
+     * @param block 출력 후보
+     * @param selected 허용된 영역
+     * @return 비교할 본문
+     */
+    private static String selectedText(Map<String, Object> block, List<String> selected) {
+        List<?> contentList = (List<?>) block.get("content");
+        return DocumentExportInputReader.getDefaultContent(Map.of("content", contentList.stream()
+                .filter(item -> item instanceof Map<?, ?> component && component.get("areaId") instanceof String id
+                        && selected.contains(id)).toList()));
     }
 
     /**
@@ -163,7 +290,9 @@ public class PortfolioGenerator {
      * @return 작성할 본문 요소가 남았는지 여부
      */
     private static boolean resolveArea(JsonNode area, GenerationEvidence evidence) {
-        ArrayNode components = (ArrayNode) area.path("components");
+        if (!(area.path("components") instanceof ArrayNode components)) {
+            throw new ApiException(ErrorCode.AI_GENERATION_INVALID_RESPONSE);
+        }
         ArrayNode verified = JSON.createArrayNode();
         boolean removed = false;
         for (JsonNode component : components) {

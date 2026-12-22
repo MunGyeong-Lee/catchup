@@ -7,8 +7,8 @@ import { PageState } from './UiFeedback.jsx'
 import { formatSourceCreatedAt } from './sourceDates.js'
 import './GenerationJobList.css'
 
-function GenerationDraft({ jobId, conflict, onClose, onReview }) {
-  const title = conflict ? '반영되지 않은 초안' : '생성 근거 확인'
+function GenerationDraft({ jobId, conflict, failed, onClose, onReview }) {
+  const title = failed ? '실패 사유 확인' : conflict ? '반영되지 않은 초안' : '생성 근거 확인'
   const dialog = useRef(null)
   const [result, setResult] = useState(null)
   useEffect(() => {
@@ -95,8 +95,8 @@ export default function GenerationJobList({ feed, onOpenGuide, timeZone }) {
             <td><time dateTime={job.created_at}>{formatSourceCreatedAt(job.created_at, timeZone)}</time></td>
             <td><span className="generation-status" data-status={label}>{label}</span></td>
             <td>{reason}
-              {job.status === 'SUCCEEDED' && <button type="button" onClick={event => setDraft({ ...job, trigger: event.currentTarget })}>
-                {job.application_status === 'EDIT_CONFLICT' ? '초안 보기' : '생성 근거 확인'}
+              {['SUCCEEDED', 'FAILED'].includes(job.status) && <button type="button" onClick={event => setDraft({ ...job, trigger: event.currentTarget })}>
+                {job.status === 'FAILED' ? '실패 사유 확인' : job.application_status === 'EDIT_CONFLICT' ? '초안 보기' : '생성 근거 확인'}
               </button>}
             </td>
           </tr>
@@ -105,7 +105,7 @@ export default function GenerationJobList({ feed, onOpenGuide, timeZone }) {
     </div>}
     {page?.totalPages > 1 && <ListPagination label="AI 생성 작업 페이지" pageNumber={pageNumber} totalPages={page.totalPages}
       onChange={next => { setResult(null); setPageNumber(next) }} />}
-    {draft && <GenerationDraft jobId={draft.job_id} conflict={draft.application_status === 'EDIT_CONFLICT'}
+    {draft && <GenerationDraft jobId={draft.job_id} failed={draft.status === 'FAILED'} conflict={draft.application_status === 'EDIT_CONFLICT'}
       onReview={draft.guid_id == null ? null : () => {
         setDraft(null)
         onOpenGuide(draft.guid_id, draft.trigger)

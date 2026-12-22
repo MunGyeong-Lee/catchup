@@ -36,7 +36,7 @@ public final class GenerationJobStatusVo {
         boolean succeeded = this.status == GenerationJobStatus.SUCCEEDED;
         this.applicationStatus = succeeded ? job.getApplicationStatus() : null;
         this.draftContentList = succeeded ? job.getDraftContentList() : List.of();
-        this.evidenceList = succeeded ? job.getEvidenceList() : null;
+        this.evidenceList = job.getEvidenceList();
         this.failureReason = this.status == GenerationJobStatus.FAILED ? job.getFailureReason() : null;
     }
 

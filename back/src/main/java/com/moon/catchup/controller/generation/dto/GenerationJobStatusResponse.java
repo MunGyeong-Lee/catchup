@@ -13,6 +13,7 @@ import com.moon.catchup.domain.generation.GenerationJobApplicationStatus;
 import com.moon.catchup.domain.generation.GenerationJobFailureReason;
 import com.moon.catchup.domain.generation.GenerationJobStatus;
 import com.moon.catchup.domain.generation.GenerationJobStatusVo;
+import com.moon.catchup.domain.generation.GenerationQualityVo;
 import com.moon.catchup.domain.generation.GenerationTargetVo;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
@@ -39,6 +40,10 @@ public final class GenerationJobStatusResponse {
     @Schema(description = "접수 당시 가이드 순서의 대상 목록")
     private final List<Target> targets;
 
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    @Schema(description = "문제가 발견된 위치별 원인과 보정 결과. 정상 작업과 이전 작업은 생략")
+    private final List<Quality> quality;
+
     @Schema(description = "작업 실행 상태")
     private final GenerationJobStatus status;
 
@@ -57,13 +62,30 @@ public final class GenerationJobStatusResponse {
         this.documentId = vo.getDocumentId();
         this.requestedDocumentUpdatedAt = vo.getRequestedDocumentUpdatedAt();
         this.targets = vo.getTargetList().stream().map(Target::from).toList();
+        this.quality = vo.getEvidenceList() == null ? List.of() : IntStream.range(0, this.targets.size())
+                .filter(index -> vo.getEvidenceList().get(index).getQuality() != null)
+                .mapToObj(index -> new Quality(this.appliedTarget(vo, index), vo.getEvidenceList().get(index).getQuality()))
+                .toList();
         this.status = vo.getStatus();
         this.result = this.status == GenerationJobStatus.SUCCEEDED
                 ? new Result(vo.getApplicationStatus(), IntStream.range(0, this.targets.size())
-                        .mapToObj(index -> new Draft(this.targets.get(index), vo.getDraftContentList().get(index),
+                        .mapToObj(index -> new Draft(this.appliedTarget(vo, index), vo.getDraftContentList().get(index),
                                 vo.getEvidenceList() == null ? null : vo.getEvidenceList().get(index)))
                         .toList()) : null;
         this.failure = this.status == GenerationJobStatus.FAILED ? new Failure(vo.getFailureReason()) : null;
+    }
+
+    /**
+     * 성공적으로 이동한 블록의 출처와 진단은 실제 페이지에 연결한다.
+     * @param vo 조회한 작업
+     * @param index 접수 대상 순번
+     * @return 최종 위치 또는 접수 위치
+     */
+    private Target appliedTarget(GenerationJobStatusVo vo, int index) {
+        Target target = this.targets.get(index);
+        Integer page = vo.getEvidenceList() == null ? null : vo.getEvidenceList().get(index).getAppliedPage();
+        return page == null || vo.getApplicationStatus() != GenerationJobApplicationStatus.APPLIED
+                ? target : Target.from(GenerationTargetVo.ofBlock(page, target.getBlockId()));
     }
 
     /**
@@ -103,6 +125,27 @@ public final class GenerationJobStatusResponse {
          */
         public static Target from(GenerationTargetVo vo) {
             return new Target(vo);
+        }
+    }
+
+    /** 생성 원문을 노출하지 않고 위치와 공개 진단을 전달한다. */
+    @Getter
+    @Schema(name = "GenerationQuality", description = "위치별 품질 진단")
+    public static final class Quality {
+        @Schema(description = "검사 위치")
+        private final Target target;
+        @Schema(description = "처음부터 발견한 문제와 이유")
+        private final List<String> detected;
+        @Schema(description = "최종 미해결 사유. 해결한 경우 빈 목록")
+        private final List<String> remaining;
+        @Schema(description = "이 위치의 추가 요청 횟수. 작업 전체 최대 2회", minimum = "0", maximum = "2")
+        private final int attempts;
+
+        private Quality(Target target, GenerationQualityVo vo) {
+            this.target = target;
+            this.detected = vo.getDetected();
+            this.remaining = vo.getRemaining();
+            this.attempts = vo.getAttempts();
         }
     }
 

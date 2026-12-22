@@ -1,3 +1,4 @@
+import GenerationLayoutOptions from './GenerationLayoutOptions.jsx'
 import { applyCommonMaterials, createDocument, prepareDocument, starterTemplate } from './documentCreation.js'
 import WritingPlan from './WritingPlan.jsx'
 import { hasAnalyzedReferences, resolveField, writingMode } from './writingScopes.js'
@@ -375,6 +376,7 @@ function GuideDraft({
     setTemplate({ ...template, writing })
   }
   const [savedTitle, setSavedTitle] = useState(initialTemplate.title)
+  const [layoutOptions, setLayoutOptions] = useState({})
   const [draftDesign, setDraftDesign] = useState({})
   const [advanced, setAdvanced] = useState(false)
   const [visitedAdvanced, setVisitedAdvanced] = useState(false)
@@ -653,7 +655,8 @@ function GuideDraft({
           setGenerating(true)
           try {
             const acceptedId = await requestGuideGeneration(documentId, scope === 'SELECTED' ? generationTarget : null,
-              regeneration)
+              regeneration, !regeneration && designMode ? layoutOptions : {})
+            setLayoutOptions({})
             if (regeneration) setShowRegeneration(false)
             onJobAccepted(acceptedId, title.trim())
           } catch (requestError) {
@@ -674,7 +677,8 @@ function GuideDraft({
         return
       }
       try {
-        const { plan, jobId } = await prepareDocument(id, scope, controller.signal)
+        const { plan, jobId } = await prepareDocument(id, scope, controller.signal,
+          !paragraphMode && (!templateId || designMode) ? layoutOptions : {})
         if (controller.signal.aborted) return
         if (jobId) onJobAccepted(jobId, documentTitle)
         else onOpenGuide(id, null, plan)
@@ -746,7 +750,9 @@ function GuideDraft({
               onChange={event => setDraftDesign({ ...draftDesign, repeat_projects: event.target.checked })} />
               프로젝트 항목이 있으면 경험별로 블록 추가</label>
           </>}
-          {hasLayout && <label className="guid-field">디자인 요청사항
+          {((!editing && !templateId) || designMode) &&
+          <GenerationLayoutOptions value={layoutOptions} onChange={setLayoutOptions} />}
+        {hasLayout && <label className="guid-field">디자인 요청사항
             <textarea rows={3} value={designBrief} placeholder="예) 남색 제목과 흰 배경을 사용하고 핵심 수치를 강조해 주세요."
               onChange={event => changeDesign(patchDesign(convertGridPage(template.pages[0]),
                 { designBrief: event.target.value }), null, null, 1)} />

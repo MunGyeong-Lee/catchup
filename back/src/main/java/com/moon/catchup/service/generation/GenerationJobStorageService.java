@@ -2,6 +2,7 @@ package com.moon.catchup.service.generation;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -15,6 +16,7 @@ import com.moon.catchup.domain.generation.GenerationJobChanged;
 import com.moon.catchup.domain.generation.GenerationJobEntity;
 import com.moon.catchup.domain.generation.GenerationJobFailureReason;
 import com.moon.catchup.domain.generation.GenerationJobStatus;
+import com.moon.catchup.domain.generation.GenerationQualityVo;
 import com.moon.catchup.domain.generation.GenerationTargetInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetVo;
 import com.moon.catchup.domain.guid.GuidBodyVo;
@@ -23,6 +25,7 @@ import com.moon.catchup.repository.generation.GenerationEventRepository;
 import com.moon.catchup.repository.generation.GenerationJobRepository;
 import com.moon.catchup.repository.guid.GuidRepository;
 import com.moon.catchup.service.guid.GuidService;
+import com.moon.catchup.service.guid.PortfolioReferenceService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
@@ -40,6 +43,7 @@ public class GenerationJobStorageService {
     private final GenerationEventRepository generationEventRepository;
     private final GuidRepository guidRepository;
     private final GuidService guidService;
+    private final PortfolioReferenceService portfolioReferenceService;
     private final ApplicationEventPublisher applicationEventPublisher;
 
     /**
@@ -124,8 +128,10 @@ public class GenerationJobStorageService {
             if (text.codePointCount(0, text.length()) > GenerationJobExecutor.DraftGenerated.MAX_CODE_POINTS) {
                 throw new ApiException(ErrorCode.AI_GENERATION_INVALID_RESPONSE);
             }
+            GenerationQualityVo quality = event.reports().get(position);
+            if (quality != null && !quality.getRemaining().isEmpty()) text = "";
             draftList.add(text);
-            evidenceList.add(evidence.result());
+            evidenceList.add(evidence.result().withQuality(quality));
             if (!text.isBlank()) bodyList.add(GuidBodyVo.of(position.getPageNumber(), targetId, text));
         }
         job.recordEvidence(evidenceList);
@@ -164,12 +170,14 @@ public class GenerationJobStorageService {
         }
         List<GuidBodyVo> changedBodyList = bodyList.stream().filter(body -> !body.getText().isBlank()).toList();
         List<UUID> referenceIdList = input.getPortfolio().getReferenceIdList();
-        job.recordEvidence(evidenceList);
         boolean applied = !changedBodyList.isEmpty() && job.getGuidId() != null && (input.getRegenerationMode() == null
                 ? this.guidService.updateGeneratedPortfolio(job.getDocumentId(), job.getRequestedDocumentUpdatedAt(),
                         referenceIdList, design, changedBodyList)
                 : this.guidService.updateGeneratedPortfolio(job.getDocumentId(), job.getRequestedDocumentUpdatedAt(),
                         referenceIdList, design, changedBodyList, true));
+        job.recordEvidence(applied ? evidenceList : evidenceList.stream()
+                .map(evidence -> GenerationEvidenceVo.of(evidence.getSourceFacts(), evidence.isOmitted())
+                        .withQuality(evidence.getQuality())).toList());
         job.markSucceeded(applicationStatus(changedBodyList, applied), bodyList.stream().map(GuidBodyVo::getText).toList());
         this.publishChange(job);
     }
@@ -197,6 +205,38 @@ public class GenerationJobStorageService {
     public void markFailed(UUID jobId, GenerationJobFailureReason failureReason) {
         GenerationJobEntity job = this.findOwnedJob(jobId).orElseThrow();
         job.markFailed(failureReason);
+        this.publishChange(job);
+    }
+
+    /**
+     * 보정 호출 직전 소유권과 작업 상태 및 접수 당시 버전을 다시 확인한다.
+     * @param job 선점한 작업
+     * @return 같은 요청자의 실행 중인 작업이고 원본이 그대로인지 여부
+     */
+    @Transactional(readOnly = true)
+    public boolean canCorrect(GenerationJobEntity job) {
+        return this.findOwnedJob(job.getJobId())
+                .filter(current -> current.getStatus() == GenerationJobStatus.RUNNING && current.getGuidId() != null)
+                .filter(current -> current.getInput().getPortfolio() == null
+                        || this.portfolioReferenceService.getReferenceIds(current.getGuidId())
+                                .equals(current.getInput().getPortfolio().getReferenceIdList()))
+                .map(current -> this.guidService.get(current.getGuidId()).getUpdatedAt()
+                        .equals(current.getRequestedDocumentUpdatedAt())).orElse(false);
+    }
+
+    /**
+     * 보정 중 연결이 끊기거나 응답이 잘못된 경우 생성 원문 없이 진단만 저장한다.
+     * @param jobId 작업 식별자
+     * @param reason 공개 실패 사유
+     * @param reports 위치별 진단
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void failWithQuality(UUID jobId, GenerationJobFailureReason reason,
+                                Map<GenerationTargetVo, GenerationQualityVo> reports) {
+        GenerationJobEntity job = this.findOwnedJob(jobId).orElseThrow();
+        job.recordEvidence(job.getInput().getTargetList().stream().map(target ->
+                GenerationEvidenceVo.of(Map.of(), false).withQuality(reports.get(target.getCurrent().getPosition()))).toList());
+        job.markFailed(reason);
         this.publishChange(job);
     }
 
