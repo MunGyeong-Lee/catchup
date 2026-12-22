@@ -179,9 +179,14 @@ public class GuidServiceImpl implements GuidService {
     @Transactional(readOnly = true)
     public GuidVo get(long guidId) {
         GuidEntity guid = this.getGuide(guidId);
-        return GuidVo.from(guid, restoreContent(guid), WritingSettings.resolve(this.sourceRepository,
+        Map<String, Object> fields = Boolean.TRUE.equals(guid.getContent().get("documentCopy"))
+                ? CopyMaterials.resolve(guid.getContent(), this.sourceRepository, null) : guid.getContent();
+        GuidContentVo content = guid.getGuidType() == GuidType.COVER_LETTER
+                ? CoverLetterGuidContentVo.from(fields) : GridGuidContentVo.from(fields);
+        return GuidVo.from(guid, content, WritingSettings.resolve(this.sourceRepository,
                 (Map<?, ?>) guid.getContent().get("templateStructure"), guid.getContent().get("writingSettings"),
-                null, true, null));
+                null, true, null), fields.get("writingPlan"),
+                Boolean.TRUE.equals(fields.get("documentCopy")) ? CopyMaterials.factVersions(fields, this.sourceRepository) : Map.of());
     }
 
     /** {@inheritDoc} */

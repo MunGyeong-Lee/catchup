@@ -49,6 +49,21 @@ public class PortfolioRegenerationTest {
                 .containsExactlyInAnyOrder("intro", "result");
     }
 
+    /** 사본은 변경한 문구의 강조와 나머지 요소를 보존하고 기존 문구를 생성 입력에서 제외한다. */
+    @Test
+    public void keepsCopyFormattingWithoutReusingPreviousAnswers() {
+        String prompt = PortfolioRegeneration.describe(BLOCK, List.of("intro"), RegenerationMode.BODY, true);
+        assertThat(prompt).contains("body").doesNotContain("내용", "배포", "3.12초");
+        Map<String, Object> updated = PortfolioRegeneration.apply("""
+                {"components":[{"id":"body","text":"새로운 내용"}]}
+                """, BLOCK, List.of("intro"), RegenerationMode.BODY, COMMON, true);
+        List<?> contentList = (List<?>) updated.get("content");
+        Map<?, ?> paragraph = (Map<?, ?>) contentList.get(3);
+        assertThat(paragraph.get("runs")).isEqualTo(List.of(
+                Map.of("text", "새로운", "underline", true), Map.of("text", " 내용")));
+        for (int index : List.of(0, 1, 2, 4, 5)) assertThat(contentList.get(index)).isSameAs(CONTENT.get(index));
+    }
+
     /** 디자인 응답의 순서와 무관하게 기존 순서와 수치·항목명을 서버에서 보존한다. */
     @Test
     public void designsUsingOriginalTextAndMetrics() {

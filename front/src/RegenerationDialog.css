@@ -64,3 +64,4 @@
 .regeneration-target small { color: var(--color-muted); }
 .regeneration-target:has(:checked) small { color: var(--color-brand); }
 .regeneration-actions { justify-content: flex-end; }
+.regeneration .company-change { display: grid; gap: 16px; min-width: 0; border: 0; padding: 0; }

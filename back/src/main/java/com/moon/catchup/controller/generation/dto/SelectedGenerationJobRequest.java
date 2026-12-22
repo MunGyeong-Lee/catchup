@@ -1,5 +1,6 @@
 package com.moon.catchup.controller.generation.dto;
 
+import java.time.Instant;
 import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -15,6 +16,11 @@ import lombok.Getter;
 @Getter
 @Schema(description = "scope가 SELECTED이면 targets 필수", additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
 public final class SelectedGenerationJobRequest extends GenerationJobRequest {
+    /** 검토한 문서의 수정 시각 */
+    @JsonProperty("expected_updated_at")
+    @Schema(description = "지정하면 문서가 이 시각 이후 바뀐 경우 409로 거절")
+    private Instant expectedUpdatedAt;
+
     /** 요청에 지정한 생성 범위 */
     @JsonProperty("scope")
     @Schema(description = "생성 범위", allowableValues = "SELECTED", requiredMode = Schema.RequiredMode.REQUIRED)

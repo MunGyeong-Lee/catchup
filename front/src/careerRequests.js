@@ -34,6 +34,7 @@ export function restoreGuideDraft(guide) {
   ]))
   const bodies = Object.fromEntries((guide.bodies ?? []).map(body => [guideBodyKey(body), body.content]))
   return { template, pageEdits, bodies, updatedAt: guide.updated_at,
+    ...(guide.document_copy && { documentCopy: true, changedFacts: guide.changed_facts ?? {} }),
     ...(guide.tables && { tables: guide.tables }), ...(guide.images && { images: guide.images }) }
 }
 
@@ -196,6 +197,9 @@ export async function requestGuideGeneration(guideId, target, regeneration, layo
   }
   if (response.status === 409 && body?.error === 'GENERATION_JOB_DUPLICATE') {
     throw new Error('같은 대상의 생성 요청이 이미 대기 중이거나 실행 중이에요.')
+  }
+  if (response.status === 409 && body?.error === 'COPY_SOURCE_CHANGED') {
+    throw Object.assign(new Error(body.error_message), { reviewFacts: true })
   }
   const jobId = body?.response?.job_id
   if (response.status !== 202 || body?.error !== null || typeof jobId !== 'string' ||
