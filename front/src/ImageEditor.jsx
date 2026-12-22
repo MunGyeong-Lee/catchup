@@ -80,7 +80,13 @@ function Slider({ label, value, min = 0, max = 100, change }) {
 }
 
 /** Keep all transforms local until apply, including replacement of the original file. */
-export function ImageEditor({ design, onChange, onClose, aspectRatio, sourceUrl }) {
+export function ImageEditor({ design, onChange, onClose, sourceUrl, inline = true }) {
+  const padding = design.style?.padding ?? {}
+  const borders = design.style?.borders ?? {}
+  const inset = side => (padding[side] ?? 0) + (borders[side]?.width ?? 0) * 25.4 / 72
+  const width = Math.max(0.01, design.width - inset('left') - inset('right'))
+  const height = Math.max(0.01, design.height - inset('top') - inset('bottom'))
+  const aspectRatio = width / height
   const [photo, setPhoto] = useState(() => ({ ...defaultPhoto, ...design.photo }))
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -104,13 +110,13 @@ export function ImageEditor({ design, onChange, onClose, aspectRatio, sourceUrl 
   }, [onClose])
   const events = { 'data-image-editor': '', onClick: stop, onDoubleClick: stop, onPointerDown: stop, onKeyDown: stop }
   return <>
-    <div className="photo-inline" {...events}>
+    {inline && <div className="photo-inline" {...events}>
       <PhotoFrame photo={photo} sourceUrl={sourceUrl} onMove={update} />
-    </div>
+    </div>}
     {createPortal(<section className="photo-tools" aria-label="이미지 편집" {...events}>
       <strong>이미지 편집</strong>
-      <div className="photo-preview" style={{ aspectRatio: aspectRatio || design.width / design.height,
-        width: Math.min(268, 170 * (aspectRatio || design.width / design.height)) }}>
+      <div className="photo-preview" style={{ aspectRatio,
+        width: Math.min(268, 170 * aspectRatio) }}>
         <PhotoFrame photo={photo} sourceUrl={sourceUrl} onMove={update} />
       </div>
       <div className="photo-row">
@@ -160,7 +166,7 @@ export function ImageEditor({ design, onChange, onClose, aspectRatio, sourceUrl 
       <div className="photo-row">
         <button type="button" disabled={!hasImage} onClick={() => setPhoto({ ...defaultPhoto, ...(photo.src && { src: photo.src }) })}>초기화</button>
         <button type="button" onClick={onClose}>취소</button>
-        <button type="button" className="photo-apply" disabled={loading} onClick={() => { onChange(photo); onClose() }}>적용</button>
+        <button type="button" className="photo-apply" disabled={loading || (!hasImage && !photo.removed)} onClick={() => { onChange(photo); onClose() }}>적용</button>
       </div>
     </section>, document.body)}
   </>

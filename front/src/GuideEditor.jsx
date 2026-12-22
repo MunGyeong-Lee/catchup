@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react'
 import { AiSettings, GuideGenerationActions } from './AiConnectionPanel.jsx'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import { PageState, SectionMessage } from './UiFeedback.jsx'
+import { ImageEditor } from './ImageEditor.jsx'
+import { photoSource } from './photoTransform.js'
 import FreeformEditor from './FreeformEditor.jsx'
 import { plainText } from './richText.js'
 import { FreeformPage } from './FreeformPage.jsx'
@@ -202,6 +204,25 @@ function GridSettings({ settings, update, sourceTypes }) {
       </fieldset>
       <TextArea label="작성 예시" value={settings.example} onChange={update && (example => update({ example }))} />
     </>
+  )
+}
+
+function GuideImageSettings({ page, blockId, sourceUrl, onApply }) {
+  const [open, setOpen] = useState(false)
+  const imagePage = convertGridPage(page)
+  const design = imagePage.design.blocks[blockId]
+  const hasImage = Boolean(photoSource(design.photo, sourceUrl))
+  return (
+    <fieldset className="guid-settings-group">
+      <legend>이미지 파일</legend>
+      <button type="button" onClick={() => setOpen(true)}>
+        {hasImage ? '이미지 교체 및 편집' : '이미지 첨부'}
+      </button>
+      <small>PNG 또는 JPEG 파일을 선택하고 편집 후 적용해 주세요. 최대 5MB까지 첨부할 수 있어요.</small>
+      {!page.design && <small>이미지를 적용하면 이 페이지가 자유 배치로 전환돼요.</small>}
+      {open && <ImageEditor inline={false} design={design} sourceUrl={sourceUrl} onClose={() => setOpen(false)}
+        onChange={photo => onApply(updateBlocks(imagePage, [blockId], { photo }))} />}
+    </fieldset>
   )
 }
 
@@ -592,6 +613,10 @@ function GuideDraft({
           </section>
           <section className="guid-settings" aria-label="작성 설정" ref={settingsPanel} tabIndex={-1}>
             <h2>{paragraphMode ? (paragraphPending ? `문단 ${paragraphIndex + 1}` : '문항') : blockName(block)}</h2>
+            {block?.type === 'IMAGE_PLACEHOLDER' && (
+              <GuideImageSettings key={pageNumber + ':' + blockId} page={page} blockId={blockId}
+                sourceUrl={getGuideImage(blockId)} onApply={changeDesign} />
+            )}
             {paragraphMode ? paragraphPending ? (
               <TextArea label={`문단 ${paragraphIndex + 1} 작성 가이드 및 주의사항`}
                 value={pageSettings.paragraphs?.[activeId]}
