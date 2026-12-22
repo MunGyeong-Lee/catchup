@@ -128,15 +128,17 @@ public class GenerationInputService {
         }
 
         Map<GenerationContextVo, Supplier<GenerationTargetInputVo>> inputsByContext = new LinkedHashMap<>();
+        // 이전 작업의 일회성 답변이 반영된 본문은 사본의 사실이나 표현 문맥으로 재전송하지 않는다.
+        Map<GenerationTargetVo, String> contextBodies = guid.isDocumentCopy() ? Map.of() : bodyByPosition;
         switch (guid.getContent()) {
-            case GridGuidContentVo grid -> this.addGridInputs(grid, bodyByPosition, inputsByContext);
-            case CoverLetterGuidContentVo letter -> this.addCoverLetterInputs(letter, bodyByPosition, inputsByContext);
+            case GridGuidContentVo grid -> this.addGridInputs(grid, contextBodies, inputsByContext);
+            case CoverLetterGuidContentVo letter -> this.addCoverLetterInputs(letter, contextBodies, inputsByContext);
         }
         inputsByContext.entrySet().removeIf(entry ->
                 Boolean.FALSE.equals(preferences(guid, entry.getKey().getPosition()).get("ai")));
         inputsByContext.replaceAll((context, input) -> () -> {
             GenerationTargetInputVo target = input.get().withPreferences(preferences(guid, context.getPosition()));
-            return target.withPlan(guid.getWritingPlan());
+            return approvedTarget(guid, target.withPlan(guid.getWritingPlan()));
         });
         if (guid.getContent() instanceof GridGuidContentVo grid
                 && grid.getTemplateStructure().getPages().stream().anyMatch(page -> !page.getDesign().isEmpty())) {
@@ -174,8 +176,23 @@ public class GenerationInputService {
      * 본문, 디자인 요청 및 기존 계획에 의존하지 않고 작성 가능한 위치와 허용 소재를 읽는다.
      * @param guid 소유자 확인을 마친 문서
      * @return 문서 순서의 작성 대상
+     * @throws ApiException 사본의 변경된 사실 소스를 아직 승인하지 않은 경우
      */
     public List<GenerationTargetInputVo> planningTargets(GuidVo guid) {
+        return this.planningInputs(guid).values().stream().map(Supplier::get).toList();
+    }
+
+    /**
+     * 회사 교체 대상 확인에는 작성 가능 여부만 사용한다. 다른 블록의 사실 변경은 읽지 않는다.
+     * @param guid 현재 문서
+     * @return 계획에서 사용 가능한 위치 키
+     */
+    public Set<String> writablePositions(GuidVo guid) {
+        return Set.copyOf(this.planningInputs(guid).keySet());
+    }
+
+    /** 작성 가능한 위치를 먼저 확인하고 실제 계획이 필요할 때만 사실과 승인 시각을 대조한다. */
+    private Map<String, Supplier<GenerationTargetInputVo>> planningInputs(GuidVo guid) {
         Map<GenerationContextVo, Supplier<GenerationTargetInputVo>> inputs = new LinkedHashMap<>();
         switch (guid.getContent()) {
             case GridGuidContentVo grid -> this.addGridInputs(grid, Map.of(), inputs);
@@ -185,7 +202,7 @@ public class GenerationInputService {
                 && grid.getTemplateStructure().getPages().stream().anyMatch(page -> !page.getDesign().isEmpty())
                 && usesDesignPlan(guid, grid.getTemplateStructure().getPages().getFirst().getDesign(),
                         this.portfolioReferenceService.getReferenceIds(guid.getGuidId()));
-        List<GenerationTargetInputVo> targetList = new ArrayList<>();
+        Map<String, Supplier<GenerationTargetInputVo>> writable = new LinkedHashMap<>();
         inputs.forEach((context, input) -> {
             GenerationTargetVo position = context.getPosition();
             Map<String, Object> settings = preferences(guid, position);
@@ -197,9 +214,29 @@ public class GenerationInputService {
                         || !(blocks.get(position.getBlockId().toString()) instanceof Map<?, ?> layout)
                         || !"AI".equals(layout.get("mode"))) return;
             }
-            targetList.add(input.get().withPreferences(settings));
+            writable.put(GenerationTargetInputVo.planKey(position),
+                    () -> approvedTarget(guid, input.get().withPreferences(settings)));
         });
-        return targetList;
+        return writable;
+    }
+
+    /**
+     * 실제 입력에 포함할 사실만 승인 시각과 대조한다. 다른 위치의 변경은 선택 생성을 막지 않는다.
+     * @param guid 계획 또는 생성 대상 문서
+     * @param target 소스 조회와 위치별 선택을 마친 입력
+     * @return 검토한 사실만 포함된 입력
+     * @throws ApiException 사본에서 승인하지 않은 소스 버전일 때
+     */
+    private static GenerationTargetInputVo approvedTarget(GuidVo guid, GenerationTargetInputVo target) {
+        if (guid.isDocumentCopy()) {
+            for (GenerationSourceInputVo source : target.getMaterialList()) {
+                Object approved = guid.getApprovedFacts().get(Long.toString(source.getSourceId()));
+                if (!source.getSourceUpdatedAt().toString().equals(approved)) {
+                    throw new ApiException(ErrorCode.COPY_SOURCE_CHANGED);
+                }
+            }
+        }
+        return target;
     }
 
     private static boolean usesDesignPlan(GuidVo guid, Map<String, Object> first, List<UUID> referenceIdList) {
@@ -248,9 +285,11 @@ public class GenerationInputService {
                 summary.put("title", Objects.toString(block.getTitle(), ""));
                 summary.put("type", block.getType().name());
                 String existing = bodyByPosition.get(position);
-                summary.put("content", existing == null || existing.isBlank()
-                        ? DocumentExportInputReader.getDefaultContent(layout) : existing);
-                if (settings.containsKey(position)) summary.put("guidance", settings.get(position).toStoredFields());
+                if (!guid.isDocumentCopy()) {
+                    summary.put("content", existing == null || existing.isBlank()
+                            ? DocumentExportInputReader.getDefaultContent(layout) : existing);
+                    if (settings.containsKey(position)) summary.put("guidance", settings.get(position).toStoredFields());
+                }
                 for (String field : List.of("width", "height", "mode", "designRequest")) {
                     Object value = layout.get(field);
                     if (value instanceof Number || value instanceof String) summary.put(field, value);

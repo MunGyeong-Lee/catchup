@@ -61,6 +61,10 @@ public class GenerationJobServiceImpl implements GenerationJobService {
         } else {
             input = this.generationInputService.createForAll(documentId);
         }
+        if (request instanceof SelectedGenerationJobRequest selected && selected.getExpectedUpdatedAt() != null
+                && !selected.getExpectedUpdatedAt().equals(input.getRequestedDocumentUpdatedAt())) {
+            throw new ApiException(ErrorCode.GUID_BODY_CONFLICT);
+        }
         if (request.isAllowPageAddition() && !request.isAllowLayoutAdjustment()) {
             throw new ApiException(ErrorCode.INVALID_REQUEST);
         }

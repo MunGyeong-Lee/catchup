@@ -30,6 +30,8 @@ public interface GenerationJobDocs {
             새 그리드형 AI 초안은 빈 자유 배치 영역과 기본 디자인 요청으로 시작합니다. 작성 계획을 저장한 뒤
             제목·부제·본문 서식, 목록, 구분선과 카드, 다단·표·태그·타임라인을 편집 가능한 요소로 생성합니다.
             다단·표·태그·타임라인은 METRIC_CARD의 variant와 items로 저장합니다. 등록 사진과 고정 요소를 유지합니다.
+            SELECTED에 expected_updated_at을 지정하면 저장 기준 시각이 달라진 경우 GUID_BODY_CONFLICT로 거절합니다.
+            사본의 기존 본문은 생성 문맥에 포함하지 않으며 BODY에서는 변경 문구의 서식 구간도 보존합니다.
             SELECTED 위치 한 곳에는 clarification으로 이전 성공 작업의 job_id, sourceId, answers를 보낼 수 있습니다.
             answers는 질문에 있는 field와 value, 선택 save(기본 false)로 구성합니다. 명시한 true만 접수와 함께 저장하며
             나머지는 새 작업 입력에서만 사용합니다. 반영한 본문은 BODY, 생략한 위치는 최초 생성으로 요청합니다.
@@ -79,7 +81,7 @@ public interface GenerationJobDocs {
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
     @ApiResponse(responseCode = "404", description = "GENERATION_JOB_NOT_FOUND, GUID_NOT_FOUND 또는 SOURCE_NOT_FOUND · 가이드 또는 선택 소스 없음",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
-    @ApiResponse(responseCode = "409", description = "SOURCE_CLARIFICATION_CONFLICT 또는 GUID_BODY_CONFLICT · 원본 변경, GENERATION_JOB_DUPLICATE · 같은 사용자, 가이드, 대상 집합의 대기 또는 실행 작업 존재",
+    @ApiResponse(responseCode = "409", description = "COPY_SOURCE_CHANGED · 사본 사실 소스 검토 필요, SOURCE_CLARIFICATION_CONFLICT 또는 GUID_BODY_CONFLICT · 원본 변경, GENERATION_JOB_DUPLICATE · 같은 사용자, 가이드, 대상 집합의 대기 또는 실행 작업 존재",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
     @ApiResponse(responseCode = "503", description = "AI_CONNECTION_UNAVAILABLE · 연결 저장소 읽기 실패",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))

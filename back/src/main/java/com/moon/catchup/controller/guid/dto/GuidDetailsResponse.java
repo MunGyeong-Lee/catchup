@@ -26,6 +26,18 @@ import lombok.Getter;
                 @DiscriminatorMapping(value = "COVER_LETTER", schema = CoverLetterGuidDetailsResponse.class)
         })
 public abstract sealed class GuidDetailsResponse permits GridGuidDetailsResponse, CoverLetterGuidDetailsResponse {
+    /** 사본에서 반영을 기다리는 사실 소스 */
+    @JsonProperty("changed_facts")
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    @Schema(description = "개별 검토가 필요한 사실 소스 ID와 현재 수정 시각. 삭제된 소스는 제외")
+    private final Map<Long, Instant> changedFacts;
+
+    /** 독립 사본 여부 */
+    @JsonProperty("document_copy")
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    @Schema(description = "지원회사 교체가 가능한 독립 사본이면 true")
+    private final boolean documentCopy;
+
     /** 가이드 식별자 */
     @JsonProperty("guid_id")
     @Schema(description = "가이드 식별자", requiredMode = Schema.RequiredMode.REQUIRED)
@@ -80,6 +92,8 @@ public abstract sealed class GuidDetailsResponse permits GridGuidDetailsResponse
      * @param guid 조회한 가이드
      */
     protected GuidDetailsResponse(GuidVo guid) {
+        this.changedFacts = guid.getChangedFacts();
+        this.documentCopy = guid.isDocumentCopy();
         this.guidId = guid.getGuidId();
         this.guidType = guid.getGuidType();
         this.title = guid.getTitle();

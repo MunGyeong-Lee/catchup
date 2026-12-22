@@ -10,7 +10,7 @@ const guidance = {
   ALL: '모든 블록의 잠금을 직접 해제해야 합니다. 직접 수정한 본문과 디자인이 모두 초기화될 수 있습니다. 일부 내용을 유지하려면 다른 재생성 범위를 선택하세요. 재생성 전 상태는 버전 이력에서 복원할 수 있습니다.',
 }
 
-export default function RegenerationDialog({ options, submitting, error, missingBrief, onCancel, onConfirm, onClearError }) {
+export default function RegenerationDialog({ documentCopy, options, submitting, error, missingBrief, onCancel, onConfirm, onClearError }) {
   const dialog = useRef(null)
   const [mode, setMode] = useState('BODY')
   const [layoutOptions, setLayoutOptions] = useState({})
@@ -49,7 +49,9 @@ export default function RegenerationDialog({ options, submitting, error, missing
                 {label}
               </label>)}
           </div>
-          <p className={all ? 'regeneration-warning' : ''} role={all ? 'alert' : undefined}>{guidance[mode]}</p>
+          <p className={all ? 'regeneration-warning' : ''} role={all ? 'alert' : undefined}>
+            {documentCopy && mode === 'BODY' ? '잠금을 해제한 본문만 다시 쓰고 기존 서식 구간을 유지합니다.' : guidance[mode]}
+          </p>
           <div className="regeneration-tools">
             <strong>잠금 해제 {unlocked.length} / {choices.length}</strong>
             <button type="button" disabled={unlocked.length === choices.length}

@@ -12,6 +12,7 @@ public interface GenerationJobService {
      * <p>최초 생성은 전체 또는 지정한 미작성 영역에 적용한다. 재생성 요청은
      * {@link GenerationInputService#createForRegeneration}에서 문서 유형과 기존 작성 결과,
      * 잠금을 해제한 영역을 검사하고 변경 범위 및 추가 지침을 입력에 고정한다.
+     * <p>선택 요청이 기준 시각을 지정하면 입력의 문서 시각과 일치할 때만 접수한다.
      * <p>배치 조정은 자유 배치 최초 생성 또는 본문 전용을 제외한 재생성에서만 요청할 수 있다.
      * 새 페이지 추가에는 배치 조정 동의가 필요하며 두 값은 작업별로만 저장한다.
      * @param documentId 저장된 가이드 ID

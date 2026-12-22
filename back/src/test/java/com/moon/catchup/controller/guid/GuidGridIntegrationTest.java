@@ -715,6 +715,88 @@ public class GuidGridIntegrationTest {
                 """, Boolean.class));
     }
 
+    /** 첨부 소스 삭제 후에도 양쪽 파일과 이력은 상대 문서의 삭제와 무관하게 유지된다. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    public void keepsIndependentCopyFiles(boolean deleteOriginal) throws Exception {
+        String imagePath = this.saveImage(1);
+        byte[] png = this.readPng(imagePath);
+        UUID referenceId = UUID.randomUUID();
+        this.jdbcTemplate.update("""
+                INSERT INTO portfolio_references (reference_id, guid_id, file_name, content_type, byte_size,
+                    original, analysis_images) VALUES (?, ?, 'sample.png', 'image/png', ?, ?, ARRAY['preview'])
+                """, referenceId, this.guidId, png.length, png);
+        this.jdbcTemplate.update("DELETE FROM attachments WHERE source_id=?", this.sourceId);
+        this.files.remove("attachments/" + this.attachmentId);
+        JsonNode original = this.detail();
+        long originalId = this.guidId;
+        long copyId = this.json("POST", "/copies?updated_at=" + this.version(), "", 201).path("guid_id").asLong();
+        assertThat(this.detail()).isEqualTo(original);
+        this.guidId = copyId;
+        JsonNode versions = this.json("GET", "/versions", "", 200);
+        assertThat(versions.path("totalElements").asInt()).isOne();
+        String copyReference = this.json("GET", "/references", "", 200).at("/0/reference_id").asString();
+        assertThat(copyReference).isNotEqualTo(referenceId.toString());
+        assertThat(this.readPng(imagePath)).isEqualTo(png);
+        this.guidId = deleteOriginal ? originalId : copyId;
+        this.json("DELETE", "", "", 200);
+        this.guidId = deleteOriginal ? copyId : originalId;
+        this.guidImageStorage.reconcile();
+        assertThat(this.readPng(imagePath)).isEqualTo(png);
+        assertThat(this.readPng("/references/" + (deleteOriginal ? copyReference : referenceId))).isEqualTo(png);
+        String versionId = this.json("GET", "/versions", "", 200).at("/items/0/version_id").asString();
+        this.json("DELETE", "/images", this.target(1, 2, this.version()) + "}", 200);
+        this.guidImageStorage.reconcile();
+        this.json("POST", "/versions/" + versionId + "/restore",
+                "{\"expected_updated_at\":\"" + this.version() + "\"}", 200);
+        assertThat(this.readPng(imagePath)).isEqualTo(png);
+        assertThat(this.documentExportInputReader.getInput(this.guidId).getPages().getFirst().getElements())
+                .anyMatch(ImageVo.class::isInstance);
+    }
+
+    /** 복제 중 수정·삭제는 현재 PNG와 최초 이력의 저장이 끝날 때까지 대기한다. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    public void serializesCopyWithOriginalChanges(boolean deleteOriginal) throws Exception {
+        String path = this.saveImage(1);
+        byte[] png = this.readPng(path);
+        String version = this.version();
+        HttpRequest write = deleteOriginal ? this.request("DELETE", "", "")
+                : this.request("DELETE", "/images", this.target(1, 2, version) + "}");
+        this.pauseRead = true;
+        CompletableFuture<HttpResponse<byte[]>> reader = this.client.sendAsync(
+                this.request("POST", "/copies?updated_at=" + version, ""), HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(this.readStarted.await(5, TimeUnit.SECONDS)).isTrue();
+        CompletableFuture<HttpResponse<byte[]>> writer = this.client.sendAsync(write, HttpResponse.BodyHandlers.ofByteArray());
+        this.assertWriterWaitsForRead(writer);
+        HttpResponse<byte[]> response = reader.get(5, TimeUnit.SECONDS);
+        assertThat(response.statusCode()).isEqualTo(201);
+        assertThat(writer.get(5, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        long originalId = this.guidId;
+        try {
+            this.guidId = this.jsonMapper.readTree(response.body()).at("/response/guid_id").asLong();
+            assertThat(this.readPng(path)).isEqualTo(png);
+            this.json("DELETE", "", "", 200);
+        } finally {
+            this.guidId = originalId;
+        }
+    }
+
+    /** 업로드 직후 저장소 오류가 나도 새 행과 파일을 남기지 않는다. */
+    @Test
+    public void rollsBackCopyAndUploadedImage() throws Exception {
+        String path = this.saveImage(1);
+        byte[] png = this.readPng(path);
+        JsonNode original = this.detail();
+        int fileCount = this.files.size();
+        this.failPut = true;
+        this.json("POST", "/copies?updated_at=" + this.version(), "", 500);
+        assertThat(this.files).hasSize(fileCount);
+        assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM guids WHERE title='검증 사본'", Long.class)).isZero();
+        assertThat(this.detail()).isEqualTo(original);
+        assertThat(this.readPng(path)).isEqualTo(png);
+    }
+
     private String imageRequest(int page, String version) {
         return this.target(page, 2, version) + ",\"attachment_id\":\"" + this.attachmentId + "\",\"alt\":\"설명\"}";
     }

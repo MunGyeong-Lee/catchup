@@ -24,6 +24,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 첨부 원본을 검증해 가이드 소유 PNG로 저장하고 참조가 끊긴 사본을 정리한다. */
@@ -46,6 +48,34 @@ public class GuidImageStorage {
      */
     public static String key(long guidId, UUID imageId) {
         return "guid-images/" + guidId + "/" + imageId + ".png";
+    }
+
+    /**
+     * 기존 문서의 검증된 PNG를 새 경로에 저장하고 등록 롤백 시 제거한다.
+     * @param originalId 원본 문서
+     * @param copyId 신규 문서
+     * @param image 현재 본문에 연결된 이미지
+     */
+    public void duplicate(long originalId, long copyId, GuidImageVo image) {
+        byte[] bytes = this.read(originalId, image);
+        String destination = key(copyId, image.getImageId());
+        this.guidRepository.lockImageNamespace(copyId);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status != STATUS_ROLLED_BACK) return;
+                try {
+                    GuidImageStorage.this.sourceAttachmentStorage.delete(destination);
+                } catch (RuntimeException exception) {
+                    log.warn("Rolled back image cleanup will retry: guidId={}", copyId, exception);
+                }
+            }
+        });
+        try {
+            this.sourceAttachmentStorage.put(destination, "image/png", bytes.length, new ByteArrayInputStream(bytes));
+        } catch (IOException | RuntimeException exception) {
+            throw new ApiException(ErrorCode.INTERNAL_ERROR, exception);
+        }
     }
 
     /**
@@ -164,13 +194,15 @@ public class GuidImageStorage {
         for (String objectKey : keyList) {
             try {
                 long guidId = Long.parseLong(objectKey.split("/")[1]);
-                Boolean referenced = this.transactionTemplate.execute(status ->
-                        this.guidRepository.findForImageCleanupByGuidId(guidId)
+                Boolean referenced = this.transactionTemplate.execute(status -> {
+                    this.guidRepository.lockImageNamespace(guidId);
+                    return this.guidRepository.findForImageCleanupByGuidId(guidId)
                                 .map(guid -> GuidImageVo.restoreList(guid.getContent()).stream()
                                         .anyMatch(image -> key(guidId, image.getImageId()).equals(objectKey))
                                         || this.guidVersionRepository.getImageIds(guidId).stream()
                                                 .anyMatch(id -> key(guidId, id).equals(objectKey)))
-                                .orElse(false));
+                                .orElse(false);
+                });
                 if (Boolean.FALSE.equals(referenced)) {
                     this.sourceAttachmentStorage.delete(objectKey);
                 }

@@ -15,7 +15,9 @@ import com.moon.catchup.domain.generation.GenerationTargetInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetVo;
 import com.moon.catchup.domain.generation.RegenerationMode;
 import com.moon.catchup.domain.guid.GuidBodyVo;
+import com.moon.catchup.domain.guid.GuidVo;
 import com.moon.catchup.domain.source.SourceType;
+import com.moon.catchup.service.guid.DocumentCopyService;
 import com.moon.catchup.service.guid.GuidService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
@@ -30,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class GenerationInputIntegrationTest {
     @Autowired private GenerationInputService generationInputService;
     @Autowired private GuidService guidService;
+    @Autowired private DocumentCopyService documentCopyService;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private EntityManager entityManager;
 
@@ -245,6 +248,51 @@ public class GenerationInputIntegrationTest {
                 INSERT INTO sources (source_type, name, details)
                 VALUES (?, '소스', CAST(? AS jsonb)) RETURNING source_id
                 """, Long.class, type, details);
+    }
+
+    /** 사본은 사실 변경을 개별 승인할 때까지 계획과 해당 문단만 막고 다른 문단은 허용한다. */
+    @Test
+    public void requiresReviewedSourceVersionBeforeRegeneratingCopy() {
+        long first = this.insertSource("EXPERIENCE", "{\"title\":\"첫 경험\"}");
+        long second = this.insertSource("EXPERIENCE", "{\"title\":\"다른 경험\"}");
+        long original = this.insertGuide("COVER_LETTER", """
+                {"templateStructure":{"pages":[{"headingId":5,"paragraphIds":[1,2]}]},
+                 "writingPlan":{"flow":"흐름","sections":{
+                    "1:p1":{"sourceIds":[%d],"direction":"첫 경험"},
+                    "1:p2":{"sourceIds":[%d],"direction":"다른 경험"}}},
+                 "pages":[{"pageNumber":1,"question":"직무 경험","materials":{"sourceIds":[%d,%d]},
+                   "paragraphs":[{"paragraphId":1,"guidelines":""},{"paragraphId":2,"guidelines":""}]}],
+                 "bodies":[{"pageNumber":1,"targetId":1,"text":"이전 본문"}]}
+                """.formatted(first, second, first, second));
+        long copy = this.documentCopyService.create(original, this.guidService.get(original).getUpdatedAt());
+        this.entityManager.flush();
+        this.jdbcTemplate.update("""
+                UPDATE sources SET details='{"title":"새 경험"}', updated_at=clock_timestamp() WHERE source_id=?
+                """, first);
+        this.entityManager.clear();
+        GuidVo pending = this.guidService.get(copy);
+        assertThat(pending.getChangedFacts()).containsOnlyKeys(first);
+        List<GenerationTargetVo> targetList = List.of(GenerationTargetVo.ofParagraph(1, 1));
+        assertThatExceptionOfType(ApiException.class).isThrownBy(() ->
+                this.generationInputService.createForRegeneration(copy, RegenerationMode.BODY, "", targetList))
+                .extracting(ApiException::getCode).isEqualTo(ErrorCode.COPY_SOURCE_CHANGED);
+        assertThatExceptionOfType(ApiException.class).isThrownBy(() -> this.generationInputService.planningTargets(pending))
+                .extracting(ApiException::getCode).isEqualTo(ErrorCode.COPY_SOURCE_CHANGED);
+        GenerationInputVo unrelated = this.generationInputService.createForSelected(copy,
+                List.of(GenerationTargetVo.ofParagraph(1, 2)));
+        assertThat(unrelated.getTargetList().getFirst().getMaterialList().getFirst().getSourceId()).isEqualTo(second);
+        long another = this.documentCopyService.create(copy, pending.getUpdatedAt());
+        assertThat(this.guidService.get(another).getChangedFacts()).containsOnlyKeys(first);
+        this.jdbcTemplate.update("UPDATE sources SET updated_at=clock_timestamp() WHERE source_id=?", second);
+        this.entityManager.clear();
+        this.documentCopyService.approveFact(copy, first, pending.getUpdatedAt(), pending.getChangedFacts().get(first));
+        this.entityManager.clear();
+        assertThat(this.guidService.get(copy).getChangedFacts()).containsOnlyKeys(second);
+        GenerationInputVo accepted = this.generationInputService.createForRegeneration(copy, RegenerationMode.BODY, "", targetList);
+        assertThat(accepted.getTargetList().getFirst().getMaterialList().getFirst().getDetails()).containsEntry("title", "새 경험");
+        assertThat(accepted.getTargetList().getFirst().getCurrent().getContent()).isNull();
+        assertThat(this.guidService.get(another).getChangedFacts()).containsOnlyKeys(first, second);
+        assertThat(this.guidService.get(original).getChangedFacts()).isEmpty();
     }
 
     /** 문항 공통 소재를 문단별로 제한하고 저장한 방향을 전체·선택·재생성에 전달한다. */

@@ -30,6 +30,7 @@ public class GuidVersionServiceImpl implements GuidVersionService {
     private final GuidVersionRepository guidVersionRepository;
     private final GuidVersionRecorder guidVersionRecorder;
     private final GuidImageStorage guidImageStorage;
+    private final GuidService guidService;
 
     /** {@inheritDoc} */
     @Override
@@ -75,6 +76,9 @@ public class GuidVersionServiceImpl implements GuidVersionService {
         }
         Instant updatedAt = this.guidVersionRecorder.record(guid, GuidVersionReason.RESTORE, versionId,
                 () -> guid.update(version.getTitle(), version.getContent()));
+        if (Boolean.TRUE.equals(guid.getContent().get("documentCopy"))) {
+            return this.guidService.get(guidId);
+        }
         return GuidVo.from(guid, version, updatedAt);
     }
 

@@ -1,3 +1,4 @@
+import { companyGeneration, companyPositions } from './companyChange.js'
 import GenerationLayoutOptions from './GenerationLayoutOptions.jsx'
 import { applyCommonMaterials, createDocument, prepareDocument, starterTemplate } from './documentCreation.js'
 import WritingPlan from './WritingPlan.jsx'
@@ -180,24 +181,33 @@ function TextArea({ label, value, onChange, inputRef }) {
   )
 }
 
-function JobRecommendations({ companyId, blockTitle, materialList, excludedIds, onChoose, onExclude }) {
+function JobRecommendations({ onAnalysis, companyId, blockTitle, materialList, excludedIds, onChoose, onExclude }) {
   const [analysis, setAnalysis] = useState(null)
+  const analysisRequest = useRef(null)
+  useEffect(() => () => analysisRequest.current?.abort(), [])
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   async function analyze() {
     setPending(true)
     setError('')
     setAnalysis(null)
+    onAnalysis?.(null)
+    const controller = new AbortController()
+    analysisRequest.current = controller
     try {
       const response = await apiFetch('/api/documents/job-matches/' + companyId, {
-        method: 'POST', body: new URLSearchParams({ blockTitle }),
+        method: 'POST', body: new URLSearchParams({ blockTitle }), signal: controller.signal,
       })
       const result = await response.json()
+      if (controller.signal.aborted) return
       if (!response.ok) {
         setError(result.error === 'AI_CONNECTION_NOT_REGISTERED' ? 'ChatGPT 연결이 없어요.'
           : response.status === 429 ? 'ChatGPT 사용 한도에 도달했어요.'
             : response.status === 400 ? '분석할 공고 내용을 입력해 주세요.' : '공고를 분석하지 못했어요.')
-      } else setAnalysis(result.response)
+      } else {
+        setAnalysis(result.response)
+        onAnalysis?.(result.response)
+      }
     } catch {
       setError('공고를 분석하지 못했어요.')
     } finally {
@@ -362,6 +372,112 @@ function TemplatePreview({ page, paragraphMode, activeId, onSelect }) {
   )
 }
 
+const loadCompany = (id, signal) => fetchData(`/api/sources/${id}`, signal)
+
+function CompanyOption({ id }) {
+  const [result] = useLoad(loadCompany, id)
+  return <option value={String(id)}>{id ? (result?.data?.name ?? '회사') + ' · #' + id : '연결 없음'}</option>
+}
+
+function CompanyChange({ options, edits, sourceTypes, submitting, onClose, onApply }) {
+  const dialog = useRef(null)
+  const [mode, setMode] = useState('')
+  const [previous, setPrevious] = useState('')
+  const [company, setCompany] = useState(null)
+  const [analysis, setAnalysis] = useState(null)
+  const [accepted, setAccepted] = useState([])
+  const [excluded, setExcluded] = useState([])
+  const [keys, setKeys] = useState([])
+  const choices = companyPositions(options, edits, mode)
+  const companies = [...new Set(choices.map(item => item.companyId))]
+  const related = choices.filter(item => String(item.companyId) === previous)
+  const unlocked = related.filter(item => keys.includes(item.key))
+  const canApply = mode && company && unlocked.length && String(company.sourceId) !== previous
+  const canGenerate = canApply && analysis?.companyId === company.sourceId && accepted.length && !options.missingPlan
+  useEffect(() => {
+    const node = dialog.current
+    node.showModal()
+    return () => node.close()
+  }, [])
+
+  function review(result) {
+    setAccepted([])
+    setExcluded([])
+    setAnalysis(result)
+  }
+
+  function resetCompany(value) {
+    setPrevious(value)
+    setCompany(null)
+    review(null)
+    setKeys([])
+  }
+
+  function apply(generate) {
+    onApply({ previousCompanyId: related[0].companyId, companyId: company.sourceId,
+      positions: [...new Set(unlocked.map(item => item.position))],
+      accepted: accepted.map(item => item.sourceId), excluded },
+    generate ? updatedAt => companyGeneration(mode, unlocked, analysis.conditions, updatedAt) : null)
+  }
+
+  return <dialog className="regeneration" ref={dialog} aria-labelledby="change-title"
+    onCancel={event => { event.preventDefault(); if (!submitting) onClose() }}>
+    <h2 id="change-title">사본 지원회사 변경</h2>
+    <fieldset disabled={submitting} className="company-change">
+      <legend>기존 디자인 보존</legend>
+      <div className="regeneration-modes">
+        {Object.entries({ BODY: '보존 · 본문만 변경', BLOCKS: '선택 블록 디자인도 변경' }).map(([value, label]) =>
+          <label key={value}><input type="radio" name="copy-design" checked={mode === value}
+            disabled={value === 'BLOCKS' && !options.blocks.length}
+            onChange={() => { setMode(value); resetCompany('') }} />{label}</label>)}
+      </div>
+      {!options.blocks.length && <p>AI 디자인 블록이 없는 문서는 본문만 변경할 수 있어요.</p>}
+      {mode && <>
+        <label className="guid-field">변경할 기존 지원회사
+          <select value={previous} onChange={event => resetCompany(event.target.value)}>
+            <option value="">회사 선택</option>
+            {companies.map(id => <CompanyOption key={String(id)} id={id} />)}
+          </select>
+        </label>
+        {!choices.length && <p>다시 쓸 수 있는 본문이 없어요. 작성 가이드에서 직접 편집하세요.</p>}
+        {previous && <>
+          <strong>새 지원회사</strong>
+          <SourcePicker mode="company" sourceTypes={sourceTypes} selected={company ? [company] : []}
+            onSelect={source => { setCompany(source.sourceId === company?.sourceId ? null : source); review(null); setKeys([]) }} />
+          {company && (String(company.sourceId) === previous ? <p>다른 회사를 선택하세요.</p> :
+            <JobRecommendations key={company.sourceId} companyId={company.sourceId} blockTitle=""
+              onAnalysis={result => review(result && { ...result, companyId: company.sourceId })} materialList={accepted} excludedIds={excluded}
+              onChoose={source => {
+                setAccepted([...accepted, source])
+                setExcluded(excluded.filter(id => id !== source.sourceId))
+              }}
+              onExclude={source => {
+                setAccepted(accepted.filter(item => item.sourceId !== source.sourceId))
+                setExcluded([...excluded, source.sourceId])
+              }} />)}
+          <strong>변경 위치 · {unlocked.length}곳 잠금 해제</strong>
+          <p>체크한 위치의 직접 편집 내용도 바뀔 수 있어요. 자기소개서는 문항 안에서 소재를 공유해요.</p>
+          <div className="regeneration-targets">{related.map(item =>
+            <label key={item.key} className="regeneration-target">
+              <input type="checkbox" checked={keys.includes(item.key)} onChange={event =>
+                setKeys(event.target.checked ? [...keys, item.key] : keys.filter(key => key !== item.key))} />
+              <span>{item.label}{item.previous.length > 0 && ' · 기존 추천 #' + item.previous.join(', #')}</span>
+            </label>)}</div>
+          <p className="regeneration-warning">저장하면 문서 전체의 계획 흐름과 선택한 위치의 작성 방향을 초기화해요.
+            기존 수동 소재와 문체·분량은 유지하고, 새 근거로는 이번에 수락한 추천만 사용해요.</p>
+          {options.missingPlan && <p>공통 디자인 계획이 없어 회사 변경만 저장할 수 있어요.</p>}
+        </>}
+      </>}
+      <div className="regeneration-actions">
+        <button type="button" onClick={onClose}>취소</button>
+        <button type="button" disabled={!canApply} onClick={() => apply(false)}>회사 변경만 저장</button>
+        <button className="button-primary" type="button" disabled={!canGenerate}
+          onClick={() => apply(true)}>적용하고 선택 위치 재생성</button>
+      </div>
+    </fieldset>
+  </dialog>
+}
+
 function GuideDraft({
   notify, templateId, template: initialTemplate, sourceTypes, onBusy, onOpenGuide, savedGuide, documentId, onBack, onRequestDelete,
   onJobAccepted, reviewPlan, onReviewClosed, creation,
@@ -402,6 +518,8 @@ function GuideDraft({
   const [designEdits, setDesignEdits] = useState({})
   const [layoutHistory, setLayoutHistory] = useState({ undo: [], redo: [] })
   const [referenceCount, setReferenceCount] = useState(0)
+  const [reviewFactId, setReviewFactId] = useState(null)
+  const [changingCompany, setChangingCompany] = useState(false)
   const [showRegeneration, setShowRegeneration] = useState(false)
   const [areaSelection, setAreaSelection] = useState({})
   const [clipboard, setClipboard] = useState([])
@@ -623,6 +741,58 @@ function GuideDraft({
     }
   }
 
+  async function approveFact(sourceId, sourceUpdatedAt) {
+    if (inFlight.current || dirty || editingDisabled) return
+    inFlight.current = true
+    setSubmitting(true)
+    setError(null)
+    try {
+      const query = new URLSearchParams({ updated_at: updatedAt, source_updated_at: sourceUpdatedAt })
+      const response = await apiFetch(`/api/documents/${documentId}/facts/${sourceId}?${query}`, { method: 'PUT' })
+      if (!response.ok) throw new Error('소스 또는 문서가 변경됐어요. 다시 확인해 주세요.')
+      notify('success', '선택한 소스를 반영했어요. 기존 본문은 그대로예요.')
+    } catch (failure) {
+      notify('error', failure.message)
+    } finally {
+      setReviewFactId(null)
+      await refreshSavedGuide()
+      inFlight.current = false
+      setSubmitting(false)
+    }
+  }
+
+  async function changeCompany(change, generation) {
+    if (inFlight.current || dirty || editingDisabled) return
+    inFlight.current = true
+    setSubmitting(true)
+    setError(null)
+    try {
+      const response = await apiFetch(`/api/documents/${documentId}/company`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...change, updatedAt }),
+      })
+      const payload = await response.json()
+      if (!response.ok) {
+        if (payload.error === 'COPY_SOURCE_CHANGED') await refreshSavedGuide()
+        throw new Error(payload.error_message || '회사 또는 문서가 변경되었어요. 다시 열어 확인해 주세요.')
+      }
+      const saved = payload.response
+      await refreshSavedGuide()
+      if (generation) {
+        const jobId = await requestGuideGeneration(documentId, null, generation(saved.updated_at))
+        onJobAccepted(jobId, title)
+      } else notify('success', '사본의 지원회사를 변경했어요.')
+    } catch (failure) {
+      const message = failure.message + ' 사본에서 직접 편집하거나 다시 시도할 수 있어요.'
+      setError(message)
+      notify('error', message)
+    } finally {
+      inFlight.current = false
+      setChangingCompany(false)
+      setSubmitting(false)
+    }
+  }
+
   async function submitGuide(scope, regeneration) {
     const generate = scope === 'ALL' || scope === 'SELECTED'
     if (inFlight.current || editingDisabled || (editing && !dirty && !generate && scope !== 'DOWNLOAD')) return
@@ -660,6 +830,11 @@ function GuideDraft({
             if (regeneration) setShowRegeneration(false)
             onJobAccepted(acceptedId, title.trim())
           } catch (requestError) {
+            if (requestError.reviewFacts) {
+              setShowRegeneration(false)
+              await refreshSavedGuide()
+              notify('error', requestError.message)
+            }
             setError(requestError.message)
           }
         }
@@ -729,6 +904,16 @@ function GuideDraft({
         <label className="guid-field guid-title">{editing ? '가이드 제목' : '문서 제목'}
           <input required={editing} value={title} onChange={event => setTitle(event.target.value)} />
         </label>
+        {media?.changedFacts && Object.keys(media.changedFacts).length > 0 && <section className="document-materials">
+          <strong>변경된 사실 소스 검토</strong>
+          <p>반영 전에는 이 소스를 사용하는 계획과 생성을 멈춰요. 반영해도 기존 본문은 자동으로 바뀌지 않아요.</p>
+          {Object.keys(media.changedFacts).map(id => <button type="button" key={id} disabled={dirty || editingDisabled}
+            onClick={() => setReviewFactId(id)}>소스 #{id} 변경 확인</button>)}
+          {reviewFactId && media.changedFacts[reviewFactId] && <SourceDetail key={reviewFactId} embedded
+            sourceId={reviewFactId} sourceTypes={sourceTypes} onList={() => setReviewFactId(null)} onApproveFact={approveFact} />}
+        </section>}
+        {savedGuide?.documentCopy && <button type="button" disabled={dirty || editingDisabled}
+          onClick={() => setChangingCompany(true)}>사본 지원회사 변경</button>}
         {editing && <WritingPlan initialPlan={reviewPlan} onReviewClosed={onReviewClosed} documentId={documentId} updatedAt={updatedAt} disabled={dirty || editingDisabled}
           onSaved={async () => { await refreshSavedGuide(); notify('success', '작성 계획을 저장했어요.') }} />}
         <WritingScopes documentMode pageEdits={pageEdits} pages={template.pages} settings={template.writing}
@@ -911,7 +1096,10 @@ function GuideDraft({
       onBack={requestExit}>
       <p>작성 가이드 · {templateDocumentTypes[template.documentType]}</p>
       {draft}
-      {showRegeneration && <RegenerationDialog options={regenerationChoices} submitting={submitting} error={error}
+      {changingCompany && <CompanyChange options={regenerationChoices} edits={pageEdits} sourceTypes={sourceTypes}
+        submitting={submitting} onClose={() => setChangingCompany(false)} onApply={changeCompany} />}
+      {showRegeneration && <RegenerationDialog documentCopy={savedGuide?.documentCopy}
+        options={regenerationChoices} submitting={submitting} error={error}
         missingBrief={missingBrief} onClearError={() => setError(null)} onCancel={() => setShowRegeneration(false)}
         onConfirm={request => submitGuide(request.scope, request)} />}
     </GuideScreen>

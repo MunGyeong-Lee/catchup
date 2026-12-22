@@ -51,9 +51,10 @@ public final class PortfolioRegeneration {
      * @param block 현재 블록
      * @param selected 선택한 영역
      * @param mode 요청 범위
+     * @param documentCopy 사본에서 이전 작업의 문구와 수치를 제외할지 여부
      * @return AI가 참조할 기존 구성과 변경 가능한 ID
      */
-    public static String describe(Map<?, ?> block, List<String> selected, RegenerationMode mode) {
+    public static String describe(Map<?, ?> block, List<String> selected, RegenerationMode mode, boolean documentCopy) {
         List<Map<String, Object>> descriptionList = new ArrayList<>();
         for (Object entry : content(block)) {
             Map<String, Object> item = object(entry);
@@ -61,11 +62,16 @@ public final class PortfolioRegeneration {
             for (String key : List.of("id", "areaId", "type", "role", "text", "title", "direction", "align", "list")) {
                 if (item.get(key) instanceof String text) summary.put(key, text);
             }
+            if (documentCopy) {
+                summary.remove("text");
+                summary.remove("title");
+            }
             if (item.get("items") instanceof List<?> itemList) {
                 List<Map<String, Object>> fieldList = new ArrayList<>();
                 for (Object value : itemList) {
                     Map<String, Object> field = object(value);
-                    fieldList.add(Map.of("label", field.getOrDefault("label", ""), "value", field.getOrDefault("value", "")));
+                    fieldList.add(documentCopy ? Map.of() : Map.of("label", field.getOrDefault("label", ""),
+                            "value", field.getOrDefault("value", "")));
                 }
                 summary.put("items", fieldList);
             }
@@ -111,6 +117,21 @@ public final class PortfolioRegeneration {
      */
     public static Map<String, Object> apply(String json, Map<String, Object> block, List<String> selected,
                                              RegenerationMode mode, Map<String, Object> common) {
+        return apply(json, block, selected, mode, common, false);
+    }
+
+    /**
+     * 사본에서는 본문 교체 시에도 기존 글자별 서식의 순서를 유지한다.
+     * @param json 응답
+     * @param block 원본 블록
+     * @param selected 잠금 해제한 영역
+     * @param mode 재생성 모드
+     * @param common 공통 서식
+     * @param documentCopy 사본 여부
+     * @return 변경할 블록
+     */
+    public static Map<String, Object> apply(String json, Map<String, Object> block, List<String> selected,
+                                             RegenerationMode mode, Map<String, Object> common, boolean documentCopy) {
         Map<String, Object> response = JSON.readValue(json, OBJECT);
         if (!response.keySet().equals(Set.of("components"))
                 || !(response.get("components") instanceof List<?> changeList) || changeList.isEmpty()) throw invalid();
@@ -134,7 +155,7 @@ public final class PortfolioRegeneration {
             Map<String, Object> change = changes.remove(item.get("id"));
             if (change == null) throw invalid();
             if (mode == RegenerationMode.BODY) {
-                updateBody(item, change, block, common);
+                updateBody(item, change, block, common, documentCopy);
             } else {
                 updateDesign(item, change, common);
                 if (Boolean.TRUE.equals(change.get("dividerBefore")) && !resultList.isEmpty()
@@ -159,13 +180,19 @@ public final class PortfolioRegeneration {
      * @param change 해당 ID의 응답
      * @param block 영역 기본 서식이 있는 블록
      * @param common 공통 본문 서식
+     * @param documentCopy 사본 여부
      */
     private static void updateBody(Map<String, Object> item, Map<String, Object> change, Map<String, Object> block,
-                                   Map<String, Object> common) {
+                                   Map<String, Object> common, boolean documentCopy) {
         if ("TEXT".equals(item.get("type"))) {
             if (!change.keySet().equals(Set.of("id", "text"))) throw invalid();
             String text = required(change.get("text"));
             if (text.equals(item.get("text"))) return;
+            if (documentCopy && item.get("runs") instanceof List<?> runs && !runs.isEmpty()) {
+                item.put("runs", styledRuns(runs, text));
+                item.put("text", text);
+                return;
+            }
             Map<String, Object> run = object(common.get("body"));
             for (Map<String, Object> area : PortfolioComponents.areas(block)) {
                 if (item.get("areaId").equals(area.get("id")) && area.get("style") instanceof Map<?, ?> style) {
@@ -229,6 +256,31 @@ public final class PortfolioRegeneration {
                 item.put("style", style);
             }
         }
+    }
+
+    /**
+     * 글자 수가 달라지면 원래 서식 구간 길이 비율로 새 문구를 나눈다.
+     * @param runs 이전 문구의 서식 구간
+     * @param text 교체할 본문
+     * @return 유니코드 코드 포인트 경계를 지킨 서식 구간
+     */
+    private static List<Map<String, Object>> styledRuns(List<?> runs, String text) {
+        List<Map<String, Object>> resultList = new ArrayList<>();
+        int total = runs.stream().mapToInt(value -> object(value).get("text").toString().length()).sum();
+        int count = text.codePointCount(0, text.length());
+        int offset = 0;
+        int length = 0;
+        for (Object value : runs) {
+            Map<String, Object> run = object(value);
+            length += run.get("text").toString().length();
+            int end = total == 0 ? text.length() : text.offsetByCodePoints(0, (int) Math.round((double) count * length / total));
+            if (end > offset) {
+                run.put("text", text.substring(offset, end));
+                resultList.add(run);
+            }
+            offset = end;
+        }
+        return resultList;
     }
 
     /** 입력에서 공통 서식으로 사용할 수 있는 속성만 복사한다. */

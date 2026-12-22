@@ -22,7 +22,7 @@ function SourceDetailValue({ field, value }) {
   return value
 }
 
-export default function SourceDetail({ sourceId, sourceTypes, onList, embedded = false }) {
+export default function SourceDetail({ sourceId, sourceTypes, onList, embedded = false, onApproveFact }) {
   const [result, setResult] = useState(null)
   const [retry, setRetry] = useState(0)
   const backButton = useRef(null)
@@ -97,6 +97,8 @@ export default function SourceDetail({ sourceId, sourceTypes, onList, embedded =
                 )
               })}
             </dl>
+            {onApproveFact && <button type="button" className="button-primary"
+              onClick={() => onApproveFact(source.sourceId, source.updatedAt)}>이 소스만 사본에 반영</button>}
             {source.sourceType === 'REFERENCE' && <ReferenceAnalysis key={source.sourceId} sourceId={source.sourceId} />}
             <section className="career-editor-files" aria-labelledby="source-detail-attachments">
               <h2 id="source-detail-attachments">첨부 파일</h2>

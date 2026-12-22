@@ -68,6 +68,15 @@ public interface GuidRepository extends OwnedRepository<GuidEntity> {
     public void preserveGenerationTitle(long guidId, String title);
 
     /**
+     * 아직 다른 트랜잭션에 보이지 않는 신규 문서의 PNG 업로드와 정리를 직렬화한다.
+     * PostgreSQL 트랜잭션 잠금은 등록 커밋 또는 롤백 시 해제된다.
+     * @param guidId 신규 또는 정리 대상 문서
+     * @return 잠금 획득 여부
+     */
+    @Query(value = "SELECT true FROM pg_advisory_xact_lock(-CAST(:guidId AS bigint))", nativeQuery = true)
+    public boolean lockImageNamespace(long guidId);
+
+    /**
      * 야간 PNG 정리에서만 모든 소유자의 파일을 보호하기 위해 사용자 조건 없이 가이드를 잠근다.
      * @param guidId 파일 키에 포함된 가이드 식별자
      * @return 보존 여부를 판정할 가이드 또는 빈 값

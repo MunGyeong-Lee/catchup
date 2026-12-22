@@ -12,6 +12,9 @@ import lombok.Getter;
 /** 검증한 가이드의 공통 정보와 유형별 콘텐츠를 담는다. */
 @Getter
 public final class GuidVo {
+    private final boolean documentCopy;
+    private final Map<?, ?> approvedFacts;
+    private final Map<Long, Instant> changedFacts;
     private final Long guidId;
     private final GuidType guidType;
     private final String title;
@@ -31,6 +34,9 @@ public final class GuidVo {
      * @param content 유형별 콘텐츠
      */
     private GuidVo(GuidType guidType, String title, GuidContentVo content) {
+        this.documentCopy = false;
+        this.approvedFacts = Map.of();
+        this.changedFacts = Map.of();
         this.guidId = null;
         this.guidType = guidType;
         this.title = title;
@@ -49,13 +55,21 @@ public final class GuidVo {
      * @param guid 저장된 가이드 엔티티
      * @param content 유형에 맞게 복원한 콘텐츠
      * @param writingSettings 확인된 범위별 작성 설정
+     * @param writingPlan 연결을 확인한 작성 계획
+     * @param factVersions 현재 연결된 사실 소스의 수정 시각
      */
-    private GuidVo(GuidEntity guid, GuidContentVo content, Map<String, Object> writingSettings) {
+    private GuidVo(GuidEntity guid, GuidContentVo content, Map<String, Object> writingSettings, Object writingPlan,
+                   Map<Long, Instant> factVersions) {
         this.writingSettings = writingSettings;
+        this.approvedFacts = guid.getContent().get("approvedFacts") instanceof Map<?, ?> saved ? Map.copyOf(saved) : Map.of();
+        this.changedFacts = factVersions.entrySet().stream()
+                .filter(entry -> !entry.getValue().toString().equals(this.approvedFacts.get(entry.getKey().toString())))
+                .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
+        this.documentCopy = Boolean.TRUE.equals(guid.getContent().get("documentCopy"));
         this.guidId = guid.getGuidId();
         this.guidType = guid.getGuidType();
         this.title = guid.getTitle();
-        this.writingPlan = guid.getContent().get("writingPlan") instanceof Map<?, ?> plan ? plan : Map.of();
+        this.writingPlan = writingPlan instanceof Map<?, ?> plan ? plan : Map.of();
         this.status = guid.getStatus();
         this.createdAt = guid.getCreatedAt();
         this.updatedAt = guid.getUpdatedAt();
@@ -70,9 +84,12 @@ public final class GuidVo {
      * @param updatedAt 조회한 시점 또는 복원 후의 DB 수정 시각
      */
     private GuidVo(GuidEntity guid, GuidVersionEntity version, Instant updatedAt) {
+        this.documentCopy = Boolean.TRUE.equals(guid.getContent().get("documentCopy"));
         this.guidId = guid.getGuidId();
         this.guidType = guid.getGuidType();
         this.title = version.getTitle();
+        this.approvedFacts = version.getContent().get("approvedFacts") instanceof Map<?, ?> saved ? Map.copyOf(saved) : Map.of();
+        this.changedFacts = Map.of();
         this.writingPlan = version.getContent().get("writingPlan") instanceof Map<?, ?> plan ? plan : Map.of();
         this.writingSettings = version.getContent().get("writingSettings") instanceof Map<?, ?> stored
                 ? stored.entrySet().stream().collect(Collectors.toMap(
@@ -131,7 +148,21 @@ public final class GuidVo {
      * @return 상세 조회 값
      */
     public static GuidVo from(GuidEntity guid, GuidContentVo content, Map<String, Object> writingSettings) {
-        return new GuidVo(guid, content, writingSettings);
+        return from(guid, content, writingSettings, guid.getContent().get("writingPlan"), Map.of());
+    }
+
+    /**
+     * 현재 소유자가 사용할 수 있는 연결만 포함해 상세 정보를 만든다.
+     * @param guid 저장된 문서
+     * @param content 편집 구조
+     * @param writingSettings 범위별 설정
+     * @param writingPlan 연결을 확인한 작성 계획
+     * @param factVersions 현재 연결된 사실 소스의 수정 시각
+     * @return 상세 조회 값
+     */
+    public static GuidVo from(GuidEntity guid, GuidContentVo content, Map<String, Object> writingSettings,
+                              Object writingPlan, Map<Long, Instant> factVersions) {
+        return new GuidVo(guid, content, writingSettings, writingPlan, factVersions);
     }
 
     /**

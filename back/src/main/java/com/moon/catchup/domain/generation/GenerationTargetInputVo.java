@@ -83,7 +83,15 @@ public final class GenerationTargetInputVo {
      * @return 문서 안에서 고유한 계획 키
      */
     public String planKey() {
-        GenerationTargetVo position = this.current.getPosition();
+        return planKey(this.current.getPosition());
+    }
+
+    /**
+     * 사실 소스를 조회하지 않고 작성 가능 위치의 계획 키를 계산한다.
+     * @param position 페이지와 블록 또는 문단
+     * @return 문서 안에서 고유한 계획 키
+     */
+    public static String planKey(GenerationTargetVo position) {
         return position.getPageNumber() + ":" + (position.getBlockId() == null
                 ? "p" + position.getParagraphId() : "b" + position.getBlockId());
     }

@@ -39,6 +39,7 @@ public enum ErrorCode {
     GUID_NOT_FOUND(HttpStatus.NOT_FOUND, "가이드를 찾을 수 없어요."),
     GENERATION_JOB_NOT_FOUND(HttpStatus.NOT_FOUND, "생성 작업을 찾을 수 없어요."),
     GENERATION_JOB_DUPLICATE(HttpStatus.CONFLICT, "같은 대상의 생성 작업이 진행 중이에요."),
+    COPY_SOURCE_CHANGED(HttpStatus.CONFLICT, "사본의 사실 소스가 변경됐어요. 사본에서 변경 내용을 확인하고 사용할 소스만 반영해 주세요."),
     SOURCE_CLARIFICATION_CONFLICT(HttpStatus.CONFLICT, "소스가 변경됐어요. 현재 내용을 확인하고 다시 생성해 주세요."),
     GUID_BODY_CONFLICT(HttpStatus.CONFLICT, "가이드가 동시에 변경됐어요. 다시 시도해 주세요."),
     ATTACHMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "첨부 파일을 찾을 수 없어요."),

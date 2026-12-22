@@ -98,7 +98,7 @@ public class PortfolioGenerator {
             prompt += "\n문서 전반의 권장 표현: " + common.getOrDefault("elements", List.of());
             if (mode != null) {
                 prompt += "\n재생성 범위: " + mode + "\n추가 요청: " + input.getInstructions()
-                        + "\n현재 구성: " + PortfolioRegeneration.describe(block, selected, mode);
+                        + "\n현재 구성: " + PortfolioRegeneration.describe(block, selected, mode, guid.isDocumentCopy());
             }
             GenerationEvidence evidence = new GenerationEvidence(target);
             if (mode != RegenerationMode.DESIGN) {
@@ -123,7 +123,7 @@ public class PortfolioGenerator {
                             && answer.path("areas").size() < selected.size()) {
                         check.reject("누락 · 요청한 작성 영역이 빠졌어요.");
                     } else {
-                        updated = candidate(answer, block, selected, mode, common, verified);
+                        updated = candidate(answer, block, selected, mode, common, verified, guid.isDocumentCopy());
                     }
                     if (updated != null) {
                         BlockCapacityVo actual = BlockCapacityService.measure(updated, common);
@@ -227,11 +227,12 @@ public class PortfolioGenerator {
      * @param mode 재생성 범위
      * @param common 공통 서식
      * @param evidence 현재 후보 전용 근거
+     * @param documentCopy 사본 본문 서식 보존 여부
      * @return 검증한 후보 또는 작성할 사실이 없으면 null
      * @throws ApiException 영역이나 디자인 계약 위반
      */
     private static Map<String, Object> candidate(JsonNode response, Map<String, Object> block, List<String> selected,
-            RegenerationMode mode, Map<String, Object> common, GenerationEvidence evidence) {
+            RegenerationMode mode, Map<String, Object> common, GenerationEvidence evidence, boolean documentCopy) {
         boolean restricted = mode == RegenerationMode.BODY || mode == RegenerationMode.DESIGN;
         if (mode != RegenerationMode.DESIGN) {
             if (!(response instanceof ObjectNode answer)) {
@@ -242,7 +243,7 @@ public class PortfolioGenerator {
             if (evidence.isFullyOmitted()) return null;
         }
         String json = JSON.writeValueAsString(response);
-        return restricted ? PortfolioRegeneration.apply(json, block, selected, mode, common)
+        return restricted ? PortfolioRegeneration.apply(json, block, selected, mode, common, documentCopy)
                 : PortfolioComponents.replace(json, block, selected, common);
     }
 

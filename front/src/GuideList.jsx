@@ -27,6 +27,24 @@ export default function GuideList({ active, revision, onRequestDelete, onOpenGui
   const [pageNumber, setPageNumber] = useListPage('guides')
   const [result, setResult] = useState(null)
   const [attempt, setAttempt] = useState(0)
+  const [copying, setCopying] = useState(false)
+  const [copyError, setCopyError] = useState('')
+  async function copyGuide(guide, trigger) {
+    setCopying(true)
+    setCopyError('')
+    try {
+      const query = new URLSearchParams({ updated_at: guide.updated_at })
+      const response = await apiFetch(`/api/documents/${guide.guid_id}/copies?${query}`, { method: 'POST' })
+      if (!response.ok) throw new Error()
+      const payload = await response.json()
+      onOpenGuide(payload.response.guid_id, trigger)
+    } catch {
+      setCopyError('문서를 복제하지 못했어요. 목록을 새로 확인하고 다시 시도해 주세요.')
+      setAttempt(value => value + 1)
+    } finally {
+      setCopying(false)
+    }
+  }
   const heading = useRef(null)
   const timeZone = localStorage.getItem('catchup.timeZone')
 
@@ -64,6 +82,7 @@ export default function GuideList({ active, revision, onRequestDelete, onOpenGui
         </button>
       </div>
       <p>제목을 열면 완성본 미리보기, 작성 가이드, 디자인 편집과 버전 이력을 확인할 수 있어요.</p>
+      {copyError && <p role="alert">{copyError}</p>}
       {!result && <PageState kind="loading" title="문서를 불러오는 중이에요." />}
       {result?.failed && (
         <PageState kind="error" title="내 문서를 불러오지 못했어요.">
@@ -87,6 +106,8 @@ export default function GuideList({ active, revision, onRequestDelete, onOpenGui
               <time className="career-card-meta" dateTime={guide.updated_at}>
                 {formatSourceCreatedAt(guide.updated_at, timeZone)}
               </time>
+              <button type="button" disabled={copying} aria-label={`${guide.title} 복제`}
+                onClick={event => copyGuide(guide, event.currentTarget)}>복제</button>
               <button className="button-danger-text" type="button" aria-label={`${guide.title} 삭제`}
                 onClick={() => onRequestDelete(guide.guid_id, guide.title)}>삭제</button>
             </li>

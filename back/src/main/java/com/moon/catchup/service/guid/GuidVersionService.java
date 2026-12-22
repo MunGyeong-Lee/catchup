@@ -30,6 +30,7 @@ public interface GuidVersionService {
 
     /**
      * 현재 문서의 수정 시각을 확인하고 선택 버전을 새 이력으로 복원한다.
+     * <p>사본은 저장 당시의 본문을 유지하고 응답에서 삭제된 소스 연결을 제외한다.
      * @param guidId 가이드 식별자
      * @param versionId 복원할 버전 식별자
      * @param expectedUpdatedAt 현재 가이드를 마지막으로 조회한 수정 시각
