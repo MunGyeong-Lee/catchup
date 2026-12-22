@@ -1,6 +1,5 @@
 import { apiFetch } from './apiFetch.js'
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import SourceAttachments from './SourceAttachments.jsx'
 import SourceDetail from './SourceDetail.jsx'
 import SourceList from './SourceList.jsx'
 import TemplateEditor from './TemplateEditor.jsx'
@@ -209,7 +208,6 @@ function SourceForm({ edit, onList, onSaved, notify }) {
   const submissionInProgress = useRef(false)
   const [files, setFiles] = useState([])
   const [requestId, setRequestId] = useState(null)
-  const [savedSource, setSavedSource] = useState(null)
   const [removedIds, setRemovedIds] = useState([])
   const details = drafts[sourceType] ?? {}
   const prefix = edit ? 'edit-' : ''
@@ -306,17 +304,14 @@ function SourceForm({ edit, onList, onSaved, notify }) {
       if (response.status !== (edit ? 200 : 201) || payload?.error !== null || !registered?.sourceId) {
         throw new Error('Invalid registration response')
       }
-      if (edit) {
-        notify('success', '소스를 수정했어요.')
-        onSaved()
-        return
+      notify('success', '저장했어요.')
+      if (!edit) {
+        setFiles([])
+        setRequestId(null)
+        setSourceName('')
+        setDrafts(previous => ({ ...previous, [sourceType]: {} }))
       }
-      setSavedSource(files.length ? registered.sourceId : null)
-      setFiles([])
-      setRequestId(null)
-      setSourceName('')
-      setDrafts(previous => ({ ...previous, [sourceType]: {} }))
-      notify('success', `${sourceTypeLabels[sourceType]} 등록을 완료했어요.`)
+      onSaved(registered.sourceId)
     } catch {
       notify('error', '소스를 저장하지 못했어요. 잠시 후 다시 시도해 주세요.')
     } finally {
@@ -423,12 +418,6 @@ function SourceForm({ edit, onList, onSaved, notify }) {
           <button className="button-large" type="submit" disabled={submitting}>{submitting ? '저장 중…' : edit ? '수정 저장' : '소스 등록'}</button>
         </div>
       </form>
-      {savedSource && (
-        <section>
-          <h2>등록한 첨부 파일</h2>
-          <SourceAttachments key={savedSource} sourceId={savedSource} notify={notify} />
-        </section>
-      )}
     </main>
   )
 }
@@ -644,6 +633,12 @@ export default function App() {
     }
   }
 
+  function showSavedSource(sourceId) {
+    setShowList(true)
+    setEditingId(null)
+    openDetail(sourceId)
+  }
+
   function openGuide(guideId, trigger) {
     if (trigger) guideTrigger.current = trigger
     setGuideEditor({ guideId })
@@ -656,14 +651,14 @@ export default function App() {
       </div>
       <div className="career-library career-editor" hidden={showList || Boolean(editingId)}>
         <CareerLibraryHeader />
-        <SourceForm onList={() => setShowList(true)} notify={notify} />
+        <SourceForm onSaved={showSavedSource} onList={() => setShowList(true)} notify={notify} />
       </div>
       {editingId ? (
         <div className="career-library career-editor">
           <CareerLibraryHeader />
           <SourceEditor key={editingId} sourceId={editingId}
             onList={() => setEditingId(null)}
-            onSaved={() => setEditingId(null)} notify={notify} />
+            onSaved={showSavedSource} notify={notify} />
         </div>
       ) : showList && (
         <div hidden={detailId !== null || showTemplateEditor || templateId !== null || guideEditor !== null}>
