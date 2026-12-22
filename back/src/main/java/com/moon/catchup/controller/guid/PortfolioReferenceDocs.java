@@ -15,12 +15,12 @@ import lombok.Getter;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.multipart.MultipartFile;
 
-/** 포트폴리오 가이드별 레퍼런스 파일의 등록 및 원본 관리 API를 문서화한다. */
+/** 이력서, 경력기술서, 포트폴리오 가이드별 레퍼런스 파일의 등록 및 원본 관리 API를 문서화한다. */
 @Tag(name = "Guides")
 @ApiResponse(responseCode = "404", description = "가이드가 없거나 해당 가이드에 지정한 첨부가 없음")
-@ApiResponse(responseCode = "400", description = "포트폴리오가 아닌 가이드, 파일 형식·개수·페이지·화소 제한 위반")
+@ApiResponse(responseCode = "400", description = "자기소개서, 파일 형식·개수·페이지·화소 제한 위반")
 public interface PortfolioReferenceDocs {
-    public static final String LIMITS = "multipart의 file로 PDF, JPG/JPEG, PNG, WebP 한 개를 전송합니다. "
+    public static final String LIMITS = "이력서, 경력기술서, 포트폴리오에 multipart의 file로 PDF, JPG/JPEG, PNG, WebP 한 개를 전송합니다. "
             + "가이드당 최대 5개, 파일당 20MiB, 암호화되지 않은 PDF 1~10쪽, 이미지 4천만 화소 이하. "
             + "원본은 가이드에 보관하며 공통 디자인 분석에만 페이지별 축소본을 전송합니다.";
 

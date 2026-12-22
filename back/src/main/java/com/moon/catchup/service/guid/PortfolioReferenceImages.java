@@ -45,7 +45,7 @@ public final class PortfolioReferenceImages {
 
     /**
      * 파일명과 원본을 검증하고 전체 페이지를 렌더링할 수 있는 경우에만 저장할 첨부를 만든다.
-     * @param documentId 포트폴리오 식별자
+     * @param documentId 가이드 식별자
      * @param fileName 경로 없는 원본 파일명
      * @param bytes 원본 바이트
      * @return 등록 가능한 원본과 분석 이미지

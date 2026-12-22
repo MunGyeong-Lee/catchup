@@ -6,7 +6,7 @@ import java.util.UUID;
 import com.moon.catchup.domain.guid.PortfolioOriginalVo;
 import com.moon.catchup.domain.guid.PortfolioReferenceVo;
 
-/** 저장된 포트폴리오의 디자인 레퍼런스와 생성 접수 시점의 첨부 버전을 관리한다. */
+/** 저장된 이력서, 경력기술서, 포트폴리오의 디자인 레퍼런스와 생성 접수 시점의 첨부 버전을 관리한다. */
 public interface PortfolioReferenceService {
     /**
      * 가이드에 등록한 첨부를 조회한다.

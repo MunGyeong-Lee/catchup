@@ -7,9 +7,9 @@ import com.moon.catchup.domain.guid.PortfolioReferenceVo;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Getter;
 
-/** 저장한 포트폴리오 레퍼런스의 버전과 원본 정보를 전달한다. */
+/** 저장한 디자인 레퍼런스의 버전과 원본 정보를 전달한다. */
 @Getter
-@Schema(description = "포트폴리오 디자인 레퍼런스")
+@Schema(description = "가이드 디자인 레퍼런스")
 public final class PortfolioReferenceResponse {
     @JsonProperty("reference_id")
     @Schema(description = "교체 시 새로 발급되는 첨부 식별자", requiredMode = Schema.RequiredMode.REQUIRED)

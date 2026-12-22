@@ -112,7 +112,7 @@ public class PortfolioReferenceIntegrationTest {
         assertThat(this.multipart("POST", "", "sixth.webp", WEBP).statusCode()).isEqualTo(400);
         this.upload("PUT", "/" + first, "another.webp", WEBP);
         assertThat(this.portfolioReferenceService.getReferenceIds(this.documentId)).hasSize(5);
-        this.jdbcTemplate.update("UPDATE guids SET guid_type = 'RESUME' WHERE guid_id = ?", this.otherDocumentId);
+        this.jdbcTemplate.update("UPDATE guids SET guid_type = 'COVER_LETTER' WHERE guid_id = ?", this.otherDocumentId);
         assertThat(this.fetch(this.otherDocumentId, "GET", "").statusCode()).isEqualTo(400);
         assertThat(this.fetch(-1, "GET", "").statusCode()).isEqualTo(404);
     }
