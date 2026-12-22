@@ -178,7 +178,7 @@ test('guide settings follow the paper height and stack on narrow screens', {
   await mockAccount(page)
   await page.goto(CATCHUP_BROWSER_URL)
   const button = name => page.getByRole('button', { name, exact: true })
-  await button('가이드 목록').click()
+  await button('내 문서').click()
   await button(guide.title).click()
   await button('자유 배치로 전환').click()
   const board = page.locator('.freeform-board')

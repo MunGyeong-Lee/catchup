@@ -71,7 +71,7 @@ test('delivers a cover letter result once after leaving the editor, including wh
   await page.waitForFunction(() => window.streams.some(stream => stream.readyState === 1))
   const jobs = []
   for (const [index, name] of titles.entries()) {
-    await button('가이드 목록').click()
+    await button('내 문서').click()
     await button(name).click()
     await button('전체 생성').waitFor()
     await page.waitForFunction(() => window.streams.every(stream => stream.readyState === 2))
@@ -84,7 +84,7 @@ test('delivers a cover letter result once after leaving the editor, including wh
     const jobId = (await accepted.json()).response.job_id
     jobs.push(jobId)
     await page.getByText('AI가 작업물을 생성하고 있어요.').waitFor()
-    await page.getByRole('heading', { name: '가이드 목록', exact: true }).waitFor()
+    await page.getByRole('heading', { name: '내 문서', exact: true }).waitFor()
     if (!index) {
       const deletion = await testApi(page).delete(paths[index])
       assert.equal(deletion.status(), 409)
@@ -109,7 +109,7 @@ test('delivers a cover letter result once after leaving the editor, including wh
     assert.equal(requests.filter(url => url.endsWith('/' + jobId)).length <= 1, true)
   }
   if (CATCHUP_EXPORT_ARTIFACTS) await page.screenshot({ path: join(CATCHUP_EXPORT_ARTIFACTS, 'activity.png') })
-  await button('가이드 목록').click()
+  await button('내 문서').click()
   await button(titles[0]).click()
   await page.getByRole('button', { name: /가이드 상세 닫기/ }).click()
   await button('AI 생성 작업').click()

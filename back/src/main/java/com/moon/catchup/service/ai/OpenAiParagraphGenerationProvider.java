@@ -234,6 +234,14 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
 
     /** {@inheritDoc} */
     @Override
+    public String outlineDocument(String input, Map<String, Object> schema) {
+        return this.requestStructured(input, "문서 유형과 작성 지침에 맞춰 항목을 1~5개 골라 중복 없이 순서대로 배열한다. "
+                + "자기소개서는 한 문항의 문단별 주제를 고른다. 본문과 디자인은 만들지 않는다.",
+                Map.of("type", "json_schema", "name", "outline", "strict", true, "schema", schema));
+    }
+
+    /** {@inheritDoc} */
+    @Override
     public String planDocument(String input, Map<String, Object> schema) {
         return this.requestStructured(input, """
                 문서 전체를 비교해 흐름과 위치별 작성 전략을 고른다. 각 key를 한 번씩 반환한다.

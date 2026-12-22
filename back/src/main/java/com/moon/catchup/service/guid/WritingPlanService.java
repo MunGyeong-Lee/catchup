@@ -1,11 +1,20 @@
 package com.moon.catchup.service.guid;
 
 import com.moon.catchup.common.http.ApiException;
+import com.moon.catchup.controller.guid.dto.DocumentDraftRequest;
 import com.moon.catchup.controller.guid.dto.WritingPlanRequest;
 import com.moon.catchup.domain.guid.WritingPlanVo;
 
 /** 저장된 문서를 기준으로 작성 계획을 검토하고 확정한다. */
 public interface WritingPlanService {
+    /**
+     * 트랜잭션 전에 항목을 설계한다. 수동 시작은 연결을 사용하지 않는다.
+     * @param req 공통 작성 조건
+     * @return 새 문서 식별자
+     * @throws ApiException 구조 또는 소재 검증 실패
+     */
+    public long createDraft(DocumentDraftRequest req);
+
     /**
      * 수동 편집용 계획 또는 저장하지 않은 AI 제안을 만든다.
      * @param documentId 본인 문서

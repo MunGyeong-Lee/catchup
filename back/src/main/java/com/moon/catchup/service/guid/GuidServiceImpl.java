@@ -12,11 +12,14 @@ import java.util.stream.IntStream;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
+import com.moon.catchup.controller.guid.dto.CoverLetterDraftRequest;
 import com.moon.catchup.controller.guid.dto.CoverLetterGuidBodiesUpdateRequest;
 import com.moon.catchup.controller.guid.dto.CoverLetterGuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.CoverLetterGuidUpdateRequest;
 import com.moon.catchup.controller.guid.dto.CoverLetterPageRequest;
 import com.moon.catchup.controller.guid.dto.CoverLetterParagraphRequest;
+import com.moon.catchup.controller.guid.dto.DocumentDraftRequest;
+import com.moon.catchup.controller.guid.dto.GridDraftRequest;
 import com.moon.catchup.controller.guid.dto.GridGuidBodiesUpdateRequest;
 import com.moon.catchup.controller.guid.dto.GridGuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GridGuidPageRequest;
@@ -27,6 +30,7 @@ import com.moon.catchup.controller.guid.dto.GuidCreateRequest;
 import com.moon.catchup.controller.guid.dto.GuidMaterialsRequest;
 import com.moon.catchup.controller.guid.dto.GuidUpdateRequest;
 import com.moon.catchup.controller.guid.dto.GuidWritingStyleRequest;
+import com.moon.catchup.domain.generation.GenerationSourceInputVo;
 import com.moon.catchup.domain.guid.CoverLetterGuidContentVo;
 import com.moon.catchup.domain.guid.CoverLetterPageVo;
 import com.moon.catchup.domain.guid.CoverLetterParagraphVo;
@@ -38,7 +42,6 @@ import com.moon.catchup.domain.guid.GuidContentVo;
 import com.moon.catchup.domain.guid.GuidDesignVo;
 import com.moon.catchup.domain.guid.GuidEntity;
 import com.moon.catchup.domain.guid.GuidImageVo;
-import com.moon.catchup.domain.generation.GenerationSourceInputVo;
 import com.moon.catchup.domain.guid.GuidMaterialsVo;
 import com.moon.catchup.domain.guid.GuidSummaryVo;
 import com.moon.catchup.domain.guid.GuidType;
@@ -48,6 +51,7 @@ import com.moon.catchup.domain.guid.GuidVo;
 import com.moon.catchup.domain.guid.GuidWritingStyleVo;
 import com.moon.catchup.domain.source.SourceEntity;
 import com.moon.catchup.domain.source.SourceType;
+import com.moon.catchup.domain.template.GridTemplateBlockPlacementVo;
 import com.moon.catchup.domain.template.GridTemplateBlockVo;
 import com.moon.catchup.domain.template.GridTemplatePageVo;
 import com.moon.catchup.domain.template.GridTemplateStructureVo;
@@ -88,6 +92,49 @@ public class GuidServiceImpl implements GuidService {
     private final ApplicationEventPublisher applicationEventPublisher;
     private final GuidVersionRecorder guidVersionRecorder;
     private final GuidVersionRepository guidVersionRepository;
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public long createDraft(DocumentDraftRequest req, List<String> headingList, List<Long> matchIdList) {
+        GuidMaterialsVo materials = this.createMaterials(req.getMaterials());
+        GuidContentVo content;
+        List<Integer> idList = IntStream.rangeClosed(1, headingList.size()).boxed().toList();
+        if (req instanceof CoverLetterDraftRequest letter) {
+            ParagraphTemplatePageVo page = ParagraphTemplatePageVo.of(1, idList);
+            List<CoverLetterParagraphVo> paragraphList = idList.stream().map(id ->
+                    CoverLetterParagraphVo.of(id, id == 1 && letter.getParagraph() != null
+                            ? letter.getParagraph() : headingList.get(id - 1))).toList();
+            String question = letter.getQuestion() == null || letter.getQuestion().isBlank()
+                    ? String.join(" · ", headingList) : letter.getQuestion();
+            content = CoverLetterGuidContentVo.of(ParagraphTemplateStructureVo.of(List.of(page)),
+                    List.of(CoverLetterPageVo.of(1, question, materials, letter.getGuidelines(), paragraphList)));
+        } else {
+            GridDraftRequest grid = (GridDraftRequest) req;
+            GuidWritingStyleVo style = this.createWritingStyle(grid.getWritingStyle());
+            List<GridTemplateBlockVo> blockList = idList.stream().map(id ->
+                    GridTemplateBlockVo.of(id, TemplateBlockType.TEXT, headingList.get(id - 1),
+                            GridTemplateBlockPlacementVo.of(1 + (id - 1) * 3, 1, 12, 3))).toList();
+            GridTemplatePageVo page = GridTemplatePageVo.of(null, blockList);
+            List<GuidBlockVo> settingList = idList.stream().map(id ->
+                    GuidBlockVo.of(id, materials, style, grid.getExample())).toList();
+            content = GridGuidContentVo.of(GridTemplateStructureVo.of(List.of(page)),
+                    List.of(GridGuidPageVo.of(1, settingList)));
+        }
+        if (!req.isManual() && req.isAutoMaterials()) {
+            content = new DocumentMaterials(this.sourceRepository, req.getGuidType(), matchIdList).assign(content);
+        }
+        String title = req.getTitle() == null || req.getTitle().isBlank() ? switch (req.getGuidType()) {
+            case RESUME -> "이력서";
+            case PORTFOLIO -> "포트폴리오";
+            case CAREER_DESCRIPTION -> "경력기술서";
+            case COVER_LETTER -> "자기소개서";
+        } : req.getTitle().strip();
+        GuidEntity entity = GuidVo.of(req.getGuidType(), title, content).convertToGuidEntity();
+        Map<String, Object> settings = WritingSettings.resolve(this.sourceRepository,
+                (Map<?, ?>) entity.getContent().get("templateStructure"), null, req.getWritingSettings(), true, null);
+        return this.saveInitial(entity, settings);
+    }
 
     /** {@inheritDoc} */
     @Override
@@ -145,6 +192,9 @@ public class GuidServiceImpl implements GuidService {
             case CoverLetterGuidCreateRequest coverLetterRequest -> this.createCoverLetterContent(
                     coverLetterRequest.getPageList(), ParagraphTemplateStructureVo.from(template.getStructure()));
         };
+        if (req.isAutoMaterials()) {
+            content = new DocumentMaterials(this.sourceRepository, req.getGuidType(), null).assign(content);
+        }
         GuidVo guid = GuidVo.of(req.getGuidType(), req.getTitle().strip(), content);
         GuidEntity entity = guid.convertToGuidEntity();
         Map<String, Object> defaults = WritingSettings.resolve(this.sourceRepository, template.getStructure(),
@@ -152,6 +202,16 @@ public class GuidServiceImpl implements GuidService {
         Map<String, Object> settings = req.getWritingSettings() == null || req.getWritingSettings().isEmpty()
                 ? defaults : WritingSettings.resolve(this.sourceRepository, template.getStructure(),
                         defaults, req.getWritingSettings(), true, null);
+        return this.saveInitial(entity, settings);
+    }
+
+    /**
+     * 문서와 최초 버전을 같은 트랜잭션에 저장한다.
+     * @param entity 새 문서
+     * @param settings 검증한 작성 조건
+     * @return 새 문서 식별자
+     */
+    private long saveInitial(GuidEntity entity, Map<String, Object> settings) {
         if (!settings.isEmpty()) {
             Map<String, Object> fields = new HashMap<>(entity.getContent());
             fields.put("writingSettings", WritingSettings.stored(settings));

@@ -29,6 +29,42 @@ public class GuidCreateIntegrationTest {
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private JsonMapper jsonMapper;
 
+    /** 명시한 빈 선택과 직접 입력, 기존 등록을 유지하고 자동 요청에서만 최근 본인 경험을 제한한다. */
+    @Test
+    public void assignsOnlyMissingMaterialsOnOptIn() {
+        long templateId = this.insertTemplate("RESUME", """
+                {"pages":[{"orientation":"PORTRAIT","blocks":[
+                  {"id":1,"type":"TEXT","title":"프로젝트","placement":{"row":1,"column":1,"columnSpan":12,"rowSpan":1}},
+                  {"id":2,"type":"TEXT","title":"경험","placement":{"row":2,"column":1,"columnSpan":12,"rowSpan":1}},
+                  {"id":3,"type":"TEXT","title":"경험","placement":{"row":3,"column":1,"columnSpan":12,"rowSpan":1}}
+                ]}]}
+                """);
+        this.insertSource("EXPERIENCE", "오래된 자료", "{}");
+        long first = this.insertSource("EXPERIENCE", "배포", "{}");
+        long second = this.insertSource("EXPERIENCE", "검증", "{}");
+        this.insertSource("EXPERIENCE", "연락처 포함", """
+                {"contribution":"담당자 a@example.test"}
+                """);
+        this.insertSource("REFERENCE", "참고", "{}");
+        this.insertSource("TARGET_COMPANY", "다른 공고", "{}");
+        String payload = """
+                {"guid_type":"RESUME","template_id":%d,"title":"추천","auto_materials":%s,
+                 "pages":[{"page_number":1,"blocks":[{"block_id":1},
+                 {"block_id":2,"materials":{"source_ids":[]}},
+                 {"block_id":3,"materials":{"direct_input":"수동"}}]}]}
+                """;
+        GuidEntity previous = this.reload(this.create(payload.formatted(templateId, false)));
+        JsonNode original = this.jsonMapper.valueToTree(previous.getContent());
+        assertThat(original.at("/pages/0/blocks/0/materials/sourceIds").isMissingNode()).isTrue();
+        GuidEntity created = this.reload(this.create(payload.formatted(templateId, true)));
+        JsonNode content = this.jsonMapper.valueToTree(created.getContent());
+        JsonNode blocks = content.at("/pages/0/blocks");
+        assertThat(blocks.at("/0/materials/sourceIds").valueStream().map(JsonNode::asLong)).containsExactly(second, first);
+        assertThat(blocks.at("/1/materials/sourceIds").isEmpty()).isTrue();
+        assertThat(blocks.at("/2/materials/directInput").asString()).isEqualTo("수동");
+        assertThat(blocks.at("/2/materials/sourceIds").isEmpty()).isTrue();
+    }
+
     /** 그리드 페이지·블록 순서를 복원하고 소재와 문체의 식별자와 직접 입력값을 저장한다. */
     @Test
     public void storesGridSettingsInTemplateOrder() {

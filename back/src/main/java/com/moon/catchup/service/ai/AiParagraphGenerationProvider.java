@@ -9,6 +9,14 @@ import java.util.UUID;
 /** 승인된 AI 연결로 개별 문단 또는 자기소개서 문항의 답변을 생성한다. */
 public interface AiParagraphGenerationProvider {
     /**
+     * 현재 연결에서 문서 항목과 순서만 선택한다.
+     * @param input 유형과 작성 지침
+     * @param schema 허용한 항목명
+     * @return 항목 목록 JSON
+     */
+    public String outlineDocument(String input, Map<String, Object> schema);
+
+    /**
      * 문서 전체에서 위치별 계획만 제안한다.
      * @param input 허용된 소재와 표현 지침
      * @param schema 계획 전용 출력 스키마

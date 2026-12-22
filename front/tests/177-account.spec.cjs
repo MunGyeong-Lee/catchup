@@ -50,7 +50,7 @@ test('signup, login, two account boundaries, tab reset, server logout and sessio
   })
   await page.goto('/')
   await button(page, '로그인').waitFor()
-  assert.equal(await button(page, '가이드 목록').count(), 0)
+  assert.equal(await button(page, '내 문서').count(), 0)
   if (CATCHUP_EXPORT_ARTIFACTS) await page.screenshot({ path: join(CATCHUP_EXPORT_ARTIFACTS, 'account-login.png') })
   await submit(page, { email: owner.email, password: ' '.repeat(12) })
   await page.getByText(/공백만 사용할 수 없고/).waitFor()
@@ -84,7 +84,7 @@ test('signup, login, two account boundaries, tab reset, server logout and sessio
   const sourcePath = '/api/sources/' + source.sourceId
   const templatePath = '/api/templates/' + template.template_id
   const guidePath = '/api/documents/' + guide.guid_id
-  await button(page, '가이드 목록').click()
+  await button(page, '내 문서').click()
   await button(page, title).click()
   await button(page, '문단 1').click()
   await page.getByRole('textbox', { name: '본문', exact: true }).fill('첫 계정에만 저장한 본문')
@@ -112,8 +112,8 @@ test('signup, login, two account boundaries, tab reset, server logout and sessio
     assert.equal(listing.status(), 200, path)
     assert.deepEqual((await listing.json()).response.items, [], path)
   }
-  await button(page, '가이드 목록').click()
-  await page.getByText('등록된 가이드가 없어요.').waitFor()
+  await button(page, '내 문서').click()
+  await page.getByText('등록된 문서가 없어요.').waitFor()
   await button(page, '템플릿').click()
   await page.getByText('등록된 템플릿이 없어요.').waitFor()
   for (const path of [guidePath, templatePath, sourcePath, guidePath + '/download?format=PDF']) {

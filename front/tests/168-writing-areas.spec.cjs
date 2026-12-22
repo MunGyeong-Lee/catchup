@@ -122,8 +122,9 @@ test('edits portfolio writing areas, checks live character limits and keeps the 
     pages: [{ page_number: 1, blocks: [{ block_id: selected }] }] })
   const guidePath = '/api/documents/' + document.guid_id
   try {
-    await page.goto('/')
-    await button('가이드 목록').click()
+    await button('← 템플릿').click()
+    await button('나가기').click()
+    await button('내 문서').click()
     await button(title).click()
     await block.click()
     await field('블록 디자인 요청').fill('성과 수치 강조')

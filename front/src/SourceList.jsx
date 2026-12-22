@@ -189,7 +189,7 @@ export default function SourceList({
           템플릿
         </button>
         <button type="button" aria-current={guideList ? 'page' : undefined} onClick={() => openLibraryTab('guides')}>
-          가이드 목록
+          내 문서
         </button>
         <button type="button" aria-current={showJobs ? 'page' : undefined} onClick={() => openLibraryTab('jobs')}>
           AI 생성 작업

@@ -1,9 +1,10 @@
+import { applyCommonMaterials, createDocument, prepareDocument, starterTemplate } from './documentCreation.js'
 import WritingPlan from './WritingPlan.jsx'
 import { hasAnalyzedReferences, resolveField, writingMode } from './writingScopes.js'
 import WritingScopes from './WritingScopes.jsx'
 import { useUnsavedChanges } from './workspaceNavigation.js'
 import { apiFetch } from './apiFetch.js'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AiSettings, GuideGenerationActions } from './AiConnectionPanel.jsx'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import { PageState, SectionMessage } from './UiFeedback.jsx'
@@ -22,7 +23,7 @@ import DocumentDownloadButton from './DocumentDownloadButton.jsx'
 import ListPagination from './ListPagination.jsx'
 import SourceDetail from './SourceDetail.jsx'
 import {
-  buildGuideRequest, buildGuideUpdateRequest, fetchGuideDraft, fetchSourcePage, guideBodyKey, guideDraftKey,
+  buildGuideUpdateRequest, fetchGuideDraft, fetchSourcePage, guideBodyKey, guideDraftKey,
   requestGuideGeneration, saveGuideBodies, saveGuideUpdate,
 } from './careerRequests.js'
 import { sourceTypeLabels } from './sourceTypeLabels.js'
@@ -241,7 +242,7 @@ function MaterialsSettings({ settings, update, sourceTypes, blockTitle = '' }) {
   function changeCompany(source) {
     update({
       company: company?.sourceId === source.sourceId ? null : source,
-      materialList: materialList.filter(item => !recommendedIds.includes(item.sourceId)),
+      materialList: settings.materialList?.filter(item => !recommendedIds.includes(item.sourceId)),
       recommendedIds: [], excludedIds: [],
     })
   }
@@ -362,19 +363,31 @@ function TemplatePreview({ page, paragraphMode, activeId, onSelect }) {
 
 function GuideDraft({
   notify, templateId, template: initialTemplate, sourceTypes, onBusy, onOpenGuide, savedGuide, documentId, onBack, onRequestDelete,
-  onJobAccepted,
+  onJobAccepted, reviewPlan, onReviewClosed, creation,
 }) {
   const editing = documentId !== undefined
   const [showAiSettings, setShowAiSettings] = useState(false)
-  const [template, setTemplate] = useState(initialTemplate)
-  const [title, setTitle] = useState(initialTemplate.title)
+  const [template, setTemplate] = useState(() => creation?.global ? {
+    ...initialTemplate, writing: { ...initialTemplate.writing, overrides: { global: creation.global } },
+  } : initialTemplate)
+  function changeWriting(writing) {
+    if (!editing) creation.setGlobal(writing.overrides?.global)
+    setTemplate({ ...template, writing })
+  }
+  const [savedTitle, setSavedTitle] = useState(initialTemplate.title)
+  const [advanced, setAdvanced] = useState(false)
+  const [visitedAdvanced, setVisitedAdvanced] = useState(false)
+  const [visitedMaterials, setVisitedMaterials] = useState(false)
+  const title = editing ? savedTitle : creation.title ?? initialTemplate.title
+  const setTitle = editing ? setSavedTitle : creation.setTitle
   const [pageNumber, setPageNumber] = useState(1)
   const [selectedIds, setSelectedIds] = useState(null)
   const activeId = selectedIds?.[0] ?? null
   function setActiveId(id) {
     setSelectedIds(id == null ? null : [id])
   }
-  const [pageEdits, setPageEdits] = useState(savedGuide?.pageEdits ?? {})
+  const [localEdits, setPageEdits] = useState(savedGuide?.pageEdits ?? {})
+  const pageEdits = editing ? localEdits : applyCommonMaterials(template, creation.common, localEdits)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState(null)
   const [fieldErrors, setFieldErrors] = useState({})
@@ -395,13 +408,16 @@ function GuideDraft({
   const settingsPanel = useRef(null)
   const [generating, setGenerating] = useState(false)
   const inFlight = useRef(false)
+  const creationRequest = useRef(null)
+  useEffect(() => () => creationRequest.current?.abort(), [])
   const currentKey = editing ? guideDraftKey(template, title, pageEdits) : null
   const editingDisabled = submitting || refreshFailed
   const settingsDirty = editing && currentKey !== baseline
   const changedBodies = Object.values(bodyEdits)
   const designDirty = Object.keys(designEdits).length > 0
   const dirty = settingsDirty || changedBodies.length > 0 || designDirty
-  useUnsavedChanges(editing && dirty)
+  useUnsavedChanges(editing ? dirty : creation.changed || submitting || designDirty
+    || Object.keys(localEdits).length > 0 || template !== initialTemplate)
   const paragraphMode = isParagraphTemplate(template.documentType)
   const page = template.pages[pageNumber - 1]
   const pageSettings = pageEdits[pageNumber] ?? {}
@@ -555,7 +571,7 @@ function GuideDraft({
   }
 
   function updateBlock(values) {
-    const blocks = pageSettings.blocks ?? {}
+    const blocks = localEdits[pageNumber]?.blocks ?? {}
     updatePage({ blocks: { ...blocks, [blockId]: { ...blocks[blockId], ...values } } })
   }
 
@@ -612,7 +628,7 @@ function GuideDraft({
       setError('문서 디자인 요청사항을 입력하거나 레퍼런스 파일을 추가해 주세요.')
       return
     }
-    if (!title.trim()) {
+    if (editing && !title.trim()) {
       setError('가이드 제목을 입력해 주세요.')
       return
     }
@@ -645,22 +661,29 @@ function GuideDraft({
         }
         return true
       }
-      const response = await apiFetch('/api/documents', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...buildGuideRequest(templateId, template, title, pageEdits),
-          ...(designDirty && { designs: designEdits }) }),
-      })
-      const body = await response.json()
-      if (response.status !== 201 || body.error !== null || !Number.isSafeInteger(body.response?.guid_id)
-        || body.response.guid_id < 1) {
-        setError(body.error_message || fallback)
-        setFieldErrors(body.field_errors ?? {})
+      const controller = new AbortController()
+      creationRequest.current = controller
+      const documentTitle = title.trim() || initialTemplate.title
+      const id = await createDocument({ templateId, template, title: documentTitle, edits: pageEdits,
+        designs: designDirty ? designEdits : undefined, mode: scope, automatic: creation.automatic, signal: controller.signal })
+      if (controller.signal.aborted) return
+      if (scope === 'MANUAL') {
+        onOpenGuide(id)
+        notify('success', '저장했어요.')
         return
       }
-      onOpenGuide(body.response.guid_id)
-      notify('success', '저장했어요.')
+      try {
+        const { plan, jobId } = await prepareDocument(id, scope, controller.signal)
+        if (controller.signal.aborted) return
+        if (jobId) onJobAccepted(jobId, documentTitle)
+        else onOpenGuide(id, null, plan)
+      } catch (reason) {
+        if (controller.signal.aborted) return
+        onOpenGuide(id)
+        notify('error', '문서를 저장했어요. ' + reason.message + ' 저장한 문서에서 다시 시도해 주세요.')
+      }
     } catch (saveError) {
+      if (creationRequest.current?.signal.aborted) return
       setError(saveError.fieldErrors ? saveError.message : fallback)
       setFieldErrors(saveError.fieldErrors ?? {})
     } finally {
@@ -672,20 +695,44 @@ function GuideDraft({
   }
 
   const draft = (
-    <form className="guid-draft ui-panel" onSubmit={event => {
+    <form className={editing ? 'guid-draft ui-panel' : 'guid-draft ui-panel document-create'} onSubmit={event => {
       event.preventDefault()
       submitGuide(event.nativeEvent.submitter?.value)
     }}>
       <fieldset className="guid-draft-fields" disabled={editingDisabled}>
-        <label className="guid-field guid-title">가이드 제목
-          <input required value={title} onChange={event => setTitle(event.target.value)} />
+        {!editing && <>
+          <TextArea label="작성 요청 (선택)" value={template.writing?.overrides?.global?.rules}
+            onChange={rules => {
+              const overrides = template.writing?.overrides
+              changeWriting({ ...template.writing, overrides: { ...overrides,
+                global: { ...overrides?.global, rules } } })
+            }} />
+          <div className="document-materials">
+            <label className="checkbox">
+              <input type="checkbox" checked={creation.automatic}
+                onChange={event => creation.setAutomatic(event.target.checked)} />
+              빈 위치에 내 사실 소재 자동 추천
+            </label>
+            <small>바로 생성과 계획 검토에서 내 이력·경험·자격증 중 문서와 항목에 맞는 최근 자료를 위치당 최대 3개까지
+              사용해요. 지원회사가 있으면 공고와 일치한 자료만 추천해요. 직접 고른 소재가 우선하며 계획에서 변경하거나 제외할 수 있어요.</small>
+          </div>
+          <details className="document-materials" onToggle={() => setVisitedMaterials(true)}>
+            <summary>지원회사와 소재 선택{creation.common.company && ' · ' + creation.common.company.name}</summary>
+            {visitedMaterials && <MaterialsSettings settings={creation.common} update={creation.updateCommon} sourceTypes={sourceTypes} />}
+          </details>
+        </>}
+        <label className="guid-field guid-title">{editing ? '가이드 제목' : '문서 제목'}
+          <input required={editing} value={title} onChange={event => setTitle(event.target.value)} />
         </label>
-        {editing && <WritingPlan documentId={documentId} updatedAt={updatedAt} disabled={dirty || editingDisabled}
+        {editing && <WritingPlan initialPlan={reviewPlan} onReviewClosed={onReviewClosed} documentId={documentId} updatedAt={updatedAt} disabled={dirty || editingDisabled}
           onSaved={async () => { await refreshSavedGuide(); notify('success', '작성 계획을 저장했어요.') }} />}
         <WritingScopes documentMode pageEdits={pageEdits} pages={template.pages} settings={template.writing}
-          onChange={writing => setTemplate({ ...template, writing })} />
+          onChange={changeWriting} />
+        {!editing && <button type="button" aria-expanded={advanced}
+          onClick={() => { setVisitedAdvanced(true); setAdvanced(!advanced) }}>고급 설정</button>}
+        {(editing || visitedAdvanced) && <div hidden={!editing && !advanced}>
         {!paragraphMode && <section className="portfolio-brief" aria-label="문서 디자인">
-          <h2>문서 디자인</h2>
+          <h2>{editing ? '디자인 편집' : '문서 디자인'}</h2>
           {hasLayout && <label className="guid-field">디자인 요청사항
             <textarea rows={3} value={designBrief} placeholder="예) 남색 제목과 흰 배경을 사용하고 핵심 수치를 강조해 주세요."
               onChange={event => changeDesign(patchDesign(convertGridPage(template.pages[0]),
@@ -780,12 +827,14 @@ function GuideDraft({
             )}
           </section>
         </div>
+        </div>}
       </fieldset>
       {generating && <SectionMessage>생성 요청을 보내고 있어요.</SectionMessage>}
       {error && (
         <SectionMessage kind="danger">
           <div>
             <p>{error}</p>
+            {!editing && <p>입력한 내용은 유지돼요. 다시 요청하거나 아래에서 직접 저장해 편집할 수 있어요.</p>}
             {Object.values(fieldErrors).length > 0 &&
               <ul>{[...new Set(Object.values(fieldErrors))].map(message => <li key={message}>{message}</li>)}</ul>}
           </div>
@@ -814,8 +863,14 @@ function GuideDraft({
             notify('success', '저장했어요.')
             setError(null)
           }} />}
-        <button className="button-large" type="submit" disabled={editingDisabled || (editing && !dirty)}>
-          {submitting && !generating ? '저장 중…' : '가이드 저장'}
+        {!editing && <>
+          <button className="button-primary" type="submit" value="CREATE" disabled={submitting}>
+            {submitting ? '처리 중…' : '바로 생성'}
+          </button>
+          <button className="button-outline" type="submit" value="REVIEW" disabled={submitting}>계획 먼저 검토</button>
+        </>}
+        <button value="MANUAL" className={editing ? 'button-large' : 'button-outline button-muted'} type="submit" disabled={editingDisabled || (editing && !dirty)}>
+          {submitting && !generating ? '저장 중…' : editing ? '가이드 저장' : '직접 작성'}
         </button>
         {editing && !showAiSettings && !needsLayout && (!designMode || needsPlan) && (
           <GuideGenerationActions
@@ -835,7 +890,7 @@ function GuideDraft({
     <GuideScreen title="저장된 가이드" closeLabel="가이드 상세 닫기" busy={submitting}
       onCloseSettings={showAiSettings ? () => setShowAiSettings(false) : null}
       onBack={requestExit}>
-      <p>가이드 유형 {templateDocumentTypes[template.documentType]}</p>
+      <p>작성 가이드 · {templateDocumentTypes[template.documentType]}</p>
       {draft}
       {showRegeneration && <RegenerationDialog options={regenerationChoices} submitting={submitting} error={error}
         missingBrief={missingBrief} onClearError={() => setError(null)} onCancel={() => setShowRegeneration(false)}
@@ -867,11 +922,11 @@ function GuideScreen({ title, closeLabel, onBack, busy, onCloseSettings, childre
   )
 }
 
-function SavedGuide({ notify, guideId, onBack, sourceTypes, onRequestDelete, onJobAccepted }) {
+function SavedGuide({ reviewPlan, onReviewClosed, notify, guideId, onBack, sourceTypes, onRequestDelete, onJobAccepted }) {
   const [result, retry] = useLoad(fetchGuideDraft, guideId)
 
   if (result?.data) {
-    return <GuideDraft notify={notify} onJobAccepted={onJobAccepted} onRequestDelete={onRequestDelete} documentId={guideId} template={result.data.template} savedGuide={result.data}
+    return <GuideDraft reviewPlan={reviewPlan} onReviewClosed={onReviewClosed} notify={notify} onJobAccepted={onJobAccepted} onRequestDelete={onRequestDelete} documentId={guideId} template={result.data.template} savedGuide={result.data}
       sourceTypes={sourceTypes} onBack={onBack} />
   }
 
@@ -888,29 +943,36 @@ function SavedGuide({ notify, guideId, onBack, sourceTypes, onRequestDelete, onJ
   )
 }
 
-function NewGuide({ notify, onBack, sourceTypes, onOpenGuide }) {
+function NewGuide({ onJobAccepted, notify, onBack, sourceTypes, onOpenGuide }) {
   const [documentType, setDocumentType] = useState('RESUME')
   const [templateId, setTemplateId] = useState(null)
   const [submitting, setSubmitting] = useState(false)
-  useUnsavedChanges(templateId !== null || documentType !== 'RESUME')
+  const [title, setTitle] = useState(null)
+  const [common, setCommon] = useState({})
+  const [automatic, setAutomatic] = useState(true)
+  const [global, setGlobal] = useState(null)
+  const creation = { title, setTitle, global, setGlobal, common, automatic, setAutomatic, updateCommon: patch => setCommon({ ...common, ...patch }),
+    changed: !automatic || templateId !== null || documentType !== 'RESUME' || title !== null || Object.keys(common).length > 0 }
   const [templates, retryTemplates] = useLoad(loadTemplates, 'templates')
   const [detail, retryDetail] = useLoad(loadTemplate, templateId)
   const availableTemplates = templates?.data?.filter(template => template.document_type === documentType) ?? []
-  const detailTemplate = detail?.data?.documentType === documentType ? detail.data : null
+  const starter = useMemo(() => starterTemplate(documentType), [documentType])
+  const detailTemplate = !templateId ? starter : detail?.data?.documentType === documentType ? detail.data : null
+  useUnsavedChanges(!detailTemplate && creation.changed)
 
   return (
-    <GuideScreen title="가이드 만들기" closeLabel="가이드 작성 닫기" onBack={onBack} busy={submitting}>
+    <GuideScreen title="문서 만들기" closeLabel="문서 만들기 닫기" onBack={onBack} busy={submitting}>
       <fieldset className="guid-template-fields ui-panel" disabled={submitting}>
-        <h2>템플릿 선택</h2>
-        <label className="guid-field">가이드 유형
-          <select value={documentType} onChange={event => { setDocumentType(event.target.value); setTemplateId(null) }}>
+        <h2>문서 기본 설정</h2>
+        <label className="guid-field">문서 유형
+          <select required value={documentType} onChange={event => { setDocumentType(event.target.value); setTemplateId(null) }}>
             {Object.entries(templateDocumentTypes).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
           </select>
         </label>
         <label className="guid-field">템플릿
           <select value={templateId ?? ''} onChange={event => setTemplateId(Number(event.target.value) || null)}
             disabled={!availableTemplates.length}>
-            <option value="">템플릿 선택</option>
+            <option value="">AI 자동 설계</option>
             {availableTemplates.map(template => (
               <option key={template.template_id} value={template.template_id}>{template.title}</option>
             ))}
@@ -923,22 +985,22 @@ function NewGuide({ notify, onBack, sourceTypes, onOpenGuide }) {
           <div><p>템플릿 목록을 불러오지 못했어요.</p><button type="button" onClick={retryTemplates}>다시 시도</button></div>
         </SectionMessage>
       )}
-      {templates?.data && !availableTemplates.length && <p>이 유형의 템플릿이 없어요.</p>}
+      {!templateId && <p>문서 유형에 맞춰 AI가 항목과 순서를 정해요. 직접 작성은 한 항목으로 시작해요.</p>}
       {templateId !== null && !detail && <SectionMessage>템플릿을 불러오는 중이에요.</SectionMessage>}
       {detail?.error && <SectionMessage kind="danger">
         <div><p>{detail.error}</p><button type="button" onClick={retryDetail}>다시 시도</button></div>
       </SectionMessage>}
       {detail?.data && !detailTemplate && <SectionMessage kind="danger">가이드 유형과 템플릿의 유형이 달라요.</SectionMessage>}
       {detailTemplate && (
-        <GuideDraft notify={notify} key={templateId} templateId={templateId} template={detailTemplate} sourceTypes={sourceTypes}
+        <GuideDraft notify={notify} key={templateId ?? documentType} creation={creation} onJobAccepted={onJobAccepted} templateId={templateId} template={detailTemplate} sourceTypes={sourceTypes}
           onBusy={setSubmitting} onOpenGuide={onOpenGuide} />
       )}
     </GuideScreen>
   )
 }
 
-export default function GuideEditor({ notify, guideId, onBack, sourceTypes, onOpenGuide, onRequestDelete, onJobAccepted }) {
+export default function GuideEditor({ reviewPlan, onReviewClosed, notify, guideId, onBack, sourceTypes, onOpenGuide, onRequestDelete, onJobAccepted }) {
   return guideId === null
-    ? <NewGuide notify={notify} onBack={onBack} sourceTypes={sourceTypes} onOpenGuide={onOpenGuide} />
-    : <SavedGuide notify={notify} onJobAccepted={onJobAccepted} onRequestDelete={onRequestDelete} guideId={guideId} onBack={onBack} sourceTypes={sourceTypes} />
+    ? <NewGuide onJobAccepted={onJobAccepted} notify={notify} onBack={onBack} sourceTypes={sourceTypes} onOpenGuide={onOpenGuide} />
+    : <SavedGuide reviewPlan={reviewPlan} onReviewClosed={onReviewClosed} notify={notify} onJobAccepted={onJobAccepted} onRequestDelete={onRequestDelete} guideId={guideId} onBack={onBack} sourceTypes={sourceTypes} />
 }

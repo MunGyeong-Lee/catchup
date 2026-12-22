@@ -73,7 +73,7 @@ test('generates a portfolio across pages and keeps the reference out of the cont
   }
   await sample.close()
   await page.goto('/')
-  await button('가이드 목록').click()
+  await button('내 문서').click()
   await button(title).click()
   await page.getByLabel('디자인 요청사항', { exact: true }).fill('제목은 네이비 #142A50, 본문은 11pt. 참고 자료처럼 여백을 넓게 사용하세요.')
   const [accepted] = await Promise.all([

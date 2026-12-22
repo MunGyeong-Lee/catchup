@@ -38,7 +38,7 @@ test('matches posting facts, preserves manual choices and isolates company chang
   const path = '/api/documents/' + guide.guid_id
   const button = name => page.getByRole('button', { name, exact: true })
   await page.goto(CATCHUP_BROWSER_URL)
-  await button('가이드 목록').click()
+  await button('내 문서').click()
   await button(title).click()
   await button('수동 경험 선택').click()
   const panel = page.locator('details').filter({ has: page.getByText('지원회사 공고로 소재 찾기', { exact: true }) }).last()

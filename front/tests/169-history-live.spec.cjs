@@ -51,7 +51,7 @@ test('edits, exports and restores the actual two-page AI portfolio from the #168
   })
   const original = await get()
   const openGuide = async () => {
-    await button('가이드 목록').click()
+    await button('내 문서').click()
     await button(title).click()
     await page.getByRole('navigation', { name: '템플릿 미리 보기 페이지' }).getByRole('button', { name: '2 페이지' }).click()
   }
@@ -91,8 +91,8 @@ test('edits, exports and restores the actual two-page AI portfolio from the #168
     await download.saveAs(join(CATCHUP_EXPORT_ARTIFACTS, 'edited.' + (format === 'JPG' ? 'zip' : format.toLowerCase())))
   }
   assert.deepEqual(await get(), edited)
-  await page.goto('/')
-  await openGuide()
+  await page.reload()
+  await page.getByRole('navigation', { name: '템플릿 미리 보기 페이지' }).getByRole('button', { name: '2 페이지' }).click()
   async function restorePrevious(expected) {
     const before = await versions()
     await button('버전 이력').click()

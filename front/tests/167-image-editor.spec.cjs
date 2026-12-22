@@ -111,7 +111,7 @@ test('image transforms, replacement and removal stay local to each template or g
   const guidePhoto = async () => photo((await request('GET', guidePath)).template_structure)
   assert.deepEqual(await guidePhoto(), saved)
   await button('← 템플릿').click()
-  await button('가이드 목록').click()
+  await button('내 문서').click()
   await button(title).click()
   await button('이미지 교체 및 편집').click()
   const portrait = await upload(60, 160)

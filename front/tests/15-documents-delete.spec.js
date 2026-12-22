@@ -43,7 +43,7 @@ test('cancels list deletion and retries editor deletion without losing input', {
     const keptGuide = await createGuide(keptTitle)
     const path = '/api/documents/' + guid_id
     await page.goto('/')
-    await page.getByRole('button', { name: '가이드 목록', exact: true }).click()
+    await page.getByRole('button', { name: '내 문서', exact: true }).click()
     const button = name => page.getByRole('button', { name, exact: true })
     const dialog = page.getByRole('dialog')
     let deletes = 0
