@@ -1,4 +1,4 @@
-const { loginFixture, testApi } = require('./account.cjs')
+const { loginFixture, mockAccount, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { join } = require('node:path')
@@ -152,4 +152,50 @@ test('creates, edits, groups and restores freeform and legacy templates on an is
   assert.deepEqual(copied.content, [card])
   assert.equal(copied.y, original.y + 6)
   assert.deepEqual(failures, [])
+})
+
+test('guide settings follow the paper height and stack on narrow screens', {
+  skip: !(CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM),
+}, async t => {
+  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
+  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 1440, height: 720 } })
+  page.setDefaultTimeout(4000)
+  const guide = {
+    guid_id: 42, title: '배치 확인', guid_type: 'RESUME', updated_at: '2026-12-15T10:00:00Z',
+    template_structure: { pages: [{ orientation: 'PORTRAIT', blocks: [
+      { id: 1, title: '자기소개', type: 'TEXT', placement: { row: 1, column: 1, row_span: 2, column_span: 6 } },
+    ] }] },
+    pages: [{ page_number: 1, blocks: [{ block_id: 1 }] }],
+  }
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    const response = path === '/api/documents/42' ? guide
+      : { items: path === '/api/documents' ? [guide] : [], pageNumber: 1, totalPages: 1 }
+    return route.fulfill({ json: { error: null, response } })
+  })
+  await mockAccount(page)
+  await page.goto(CATCHUP_BROWSER_URL)
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('가이드 목록').click()
+  await button(guide.title).click()
+  await button('자유 배치로 전환').click()
+  const board = page.locator('.freeform-board')
+  const settings = page.locator('.freeform-settings')
+  await settings.waitFor()
+  const checkHeight = async () => {
+    const left = await board.boundingBox()
+    const right = await settings.boundingBox()
+    assert.equal(right.y, left.y)
+    assert.equal(right.height, left.height)
+  }
+  await checkHeight()
+  await settings.getByText('공통 디자인', { exact: true }).click()
+  await page.getByLabel('용지 방향').selectOption('LANDSCAPE')
+  await checkHeight()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const paper = await board.boundingBox()
+  const panel = await settings.boundingBox()
+  assert.ok(panel.y >= paper.y + paper.height && panel.height > 0)
 })
