@@ -43,7 +43,7 @@ function Color({ label, value, onChange }) {
   )
 }
 
-export function Background({ label, value = {}, onChange, transparent }) {
+export function Background({ label, value = {}, onChange, transparent, allowImage = true }) {
   const [error, setError] = useState('')
   const patch = values => onChange({ ...value, ...values })
   async function loadImage(event) {
@@ -70,11 +70,11 @@ export function Background({ label, value = {}, onChange, transparent }) {
           onChange={opacity => patch({ opacity: opacity / 100 })} />
       </div>
       {transparent && <button type="button" onClick={() => patch({ color: 'transparent' })}>배경색 지우기</button>}
-      <label className="field">{label} 이미지
+      {allowImage && <label className="field">{label} 이미지
         <input type="file" accept="image/png,image/jpeg" onChange={loadImage} />
-      </label>
-      {error && <p role="alert">{error}</p>}
-      {value.image && (
+      </label>}
+      {allowImage && error && <p role="alert">{error}</p>}
+      {allowImage && value.image && (
         <div className="freeform-fields">
           <label className="field">이미지 맞춤
             <select value={value.fit ?? 'COVER'} onChange={event => patch({ fit: event.target.value })}>
@@ -121,7 +121,7 @@ function Borders({ borders, onChange }) {
   )
 }
 
-export function BlockStyleSettings({ style = {}, type, onChange, commonStyle }) {
+export function BlockStyleSettings({ style = {}, type, onChange, commonStyle, allowBackgroundImage }) {
   const { shadow } = style
   const patch = values => onChange({ ...style, ...values })
   const patchShadow = values => patch({ shadow: { ...shadow, ...values } })
@@ -133,7 +133,7 @@ export function BlockStyleSettings({ style = {}, type, onChange, commonStyle }) 
           onChange={body => patch({ body })} />
         <button type="button" onClick={() => patch({ body: undefined })}>공통 본문 서식으로 복원</button>
       </details>
-      <Background label="블록 배경" value={style.background} onChange={background => patch({ background })} transparent />
+      <Background label="블록 배경" allowImage={allowBackgroundImage} value={style.background} onChange={background => patch({ background })} transparent />
       <Borders borders={style.borders ?? {}} onChange={borders => patch({ borders })} />
       <details>
         <summary>내부 여백과 모서리 (mm)</summary>

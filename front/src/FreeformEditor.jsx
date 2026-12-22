@@ -73,14 +73,14 @@ function point(event, layout) {
 }
 
 export default function FreeformEditor({ page, updatePage, applyToAll, createId, clipboard = [], onCopy,
-  fixedBlocks = false, portfolio = false, selectedBlockId, onSelect, getBody, getImage, renderTable }) {
+  fixedBlocks = false, portfolio = false, selectedBlockIds, onSelectBlocks, getBody, getImage, renderTable }) {
   const surface = useRef(null)
   const drag = useRef(null)
   const [draft, setDraft] = useState(null)
   const [editing, setEditing] = useState(null)
   const [selection, setSelection] = useState([])
   const [grid, setGrid] = useState(false)
-  const selected = selectedBlockId === undefined || selectedBlockId === selection[0] ? selection : [selectedBlockId]
+  const selected = selectedBlockIds ?? selection
   const ids = selected.filter(id => page.design.blocks[id])
   const active = page.blocks.find(block => block.id === ids[0])
   const current = draft?.page ?? page
@@ -93,8 +93,8 @@ export default function FreeformEditor({ page, updatePage, applyToAll, createId,
   const copy = () => copyBlocks(page, ids)
 
   function select(next) {
-    setSelection(next)
-    onSelect?.(next[0] ?? null)
+    if (onSelectBlocks) onSelectBlocks(next)
+    else setSelection(next)
   }
 
   function visibleContent(id) {
@@ -369,7 +369,8 @@ export default function FreeformEditor({ page, updatePage, applyToAll, createId,
                 )))}
             </div>
           </details>
-          <BlockStyleSettings commonStyle={page.design.commonStyle} style={design.style} type={active.type} onChange={style => patch({ style })} />
+          <BlockStyleSettings allowBackgroundImage={!fixedBlocks || (!multiple && active.type === 'IMAGE_PLACEHOLDER')}
+            commonStyle={page.design.commonStyle} style={design.style} type={active.type} onChange={style => patch({ style })} />
         </>}
       </section>
     </div>
