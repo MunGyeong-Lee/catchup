@@ -277,7 +277,11 @@ function GuideDraft({
   const [template, setTemplate] = useState(initialTemplate)
   const [title, setTitle] = useState(initialTemplate.title)
   const [pageNumber, setPageNumber] = useState(1)
-  const [activeId, setActiveId] = useState(null)
+  const [selectedIds, setSelectedIds] = useState(null)
+  const activeId = selectedIds?.[0] ?? null
+  function setActiveId(id) {
+    setSelectedIds(id == null ? null : [id])
+  }
   const [pageEdits, setPageEdits] = useState(savedGuide?.pageEdits ?? {})
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState(null)
@@ -597,10 +601,10 @@ function GuideDraft({
             {editing && !paragraphMode && !page.design && <button type="button"
               onClick={() => changeDesign(convertGridPage(page))}>자유 배치로 전환</button>}
             {page.design && editing ? (
-              <FreeformEditor key={pageNumber} page={page} fixedBlocks portfolio={designMode} selectedBlockId={activeId ?? undefined}
+              <FreeformEditor key={pageNumber} page={page} fixedBlocks portfolio={designMode} selectedBlockIds={selectedIds ?? [blockId]}
                 clipboard={clipboard} onCopy={setClipboard}
                 updatePage={(next, editedId) => changeDesign(next, null, editedId)}
-                applyToAll={patch => changeDesign(null, patch)} onSelect={setActiveId}
+                applyToAll={patch => changeDesign(null, patch)} onSelectBlocks={setSelectedIds}
                 getImage={getGuideImage} getBody={getGuideBody} renderTable={renderGuideTable} />
             ) : page.design ? (
               <FreeformPage page={page} selectedIds={[blockId]} onSelect={setActiveId} />
@@ -615,8 +619,8 @@ function GuideDraft({
           </section>
           <section className="guid-settings" aria-label="작성 설정" ref={settingsPanel} tabIndex={-1}>
             <h2>{paragraphMode ? (paragraphPending ? `문단 ${paragraphIndex + 1}` : '문항') : blockName(block)}</h2>
-            {block?.type === 'IMAGE_PLACEHOLDER' && (
-              <GuideImageSettings key={pageNumber + ':' + blockId} page={page} blockId={blockId}
+            {block?.type === 'IMAGE_PLACEHOLDER' && (!selectedIds || selectedIds.length === 1) && (
+              <GuideImageSettings key={'image:' + pageNumber + ':' + blockId} page={page} blockId={blockId}
                 sourceUrl={getGuideImage(blockId)} onApply={changeDesign} />
             )}
             {paragraphMode ? paragraphPending ? (

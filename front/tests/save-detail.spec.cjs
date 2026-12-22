@@ -48,6 +48,7 @@ test('a new guide can attach a photo and reload the saved layout without changin
     title: '사진 템플릿', document_type: 'RESUME',
     structure: { pages: [{ orientation: 'PORTRAIT', blocks: [
       { id: 1, type: 'IMAGE_PLACEHOLDER', placement: { row: 1, column: 1, row_span: 4, column_span: 4 } },
+      { id: 2, type: 'TEXT', placement: { row: 1, column: 5, row_span: 4, column_span: 4 } },
     ] }] },
   } })
   assert.equal(response.status(), 201, await response.text())
@@ -58,6 +59,11 @@ test('a new guide can attach a photo and reload the saved layout without changin
   await button('가이드 생성').click()
   await page.getByRole('combobox', { name: '템플릿', exact: true }).selectOption(String(id))
   await page.getByLabel('가이드 제목').fill('사진 가이드')
+  const imageSettings = page.getByRole('group', { name: '이미지 파일', exact: true })
+  await imageSettings.waitFor()
+  await page.locator('.guid-grid-paper button').nth(1).click()
+  assert.equal(await imageSettings.count(), 0)
+  await page.locator('.guid-grid-paper button').first().click()
   await button('이미지 첨부').click()
   const src = await page.evaluate(() => document.createElement('canvas').toDataURL())
   await page.locator('.photo-tools').getByLabel('이미지 파일').setInputFiles({
@@ -74,6 +80,20 @@ test('a new guide can attach a photo and reload the saved layout without changin
   assert.equal(await page.locator('.freeform-board img').getAttribute('src'), src)
   const guidePath = '/api/documents/' + (await saved.json()).response.guid_id
   await button('알림 닫기').click()
+  const layers = page.locator('.freeform-layer-list button')
+  const backgroundImage = page.getByLabel('블록 배경 이미지')
+  await layers.first().click()
+  assert.equal(await backgroundImage.count(), 1)
+  await layers.nth(1).click({ modifiers: ['Shift'] })
+  assert.equal(await backgroundImage.count(), 0)
+  assert.equal(await imageSettings.count(), 0)
+  await layers.nth(1).click()
+  assert.equal(await backgroundImage.count(), 0)
+  assert.equal(await imageSettings.count(), 0)
+  await layers.first().click()
+  await button('이미지 교체 및 편집').waitFor()
+  await layers.first().click({ modifiers: ['Shift'] })
+  assert.equal(await imageSettings.count(), 0)
   await page.getByLabel('가이드 제목').fill('사진 가이드 수정')
   const detail = page.waitForResponse(item => item.request().method() === 'GET' && item.url().endsWith(guidePath))
   await button('가이드 저장').click()
