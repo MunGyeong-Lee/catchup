@@ -91,7 +91,7 @@ export async function createDocument({ templateId, template, draftDesign, title,
   return id
 }
 
-export async function prepareDocument(id, mode, signal) {
+export async function prepareDocument(id, mode, signal, layoutOptions = {}) {
   let plan
   try {
     plan = await requestWritingPlan(id, 'POST', null, signal)
@@ -102,5 +102,5 @@ export async function prepareDocument(id, mode, signal) {
     return { plan: { ...plan, error: error.message } }
   }
   signal.throwIfAborted()
-  return { jobId: await requestGuideGeneration(id, null) }
+  return { jobId: await requestGuideGeneration(id, null, null, layoutOptions) }
 }

@@ -380,7 +380,10 @@ public class GuidServiceImpl implements GuidService {
         GridTemplateStructureVo structure = GridTemplateStructureVo.from((Map<?, ?>) content.get("templateStructure"));
         content.put("templateStructure", design.apply(structure).toStoredFields());
         guid.update(guid.getTitle(), content);
-        if (!bodyList.isEmpty()) validateAndApplyBodies(guid, bodyList);
+        if (!bodyList.isEmpty()) {
+            validateAndApplyBodies(guid, bodyList);
+            guid.update(guid.getTitle(), design.relocate(guid.getContent()));
+        }
     }
 
     /**

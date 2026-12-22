@@ -26,6 +26,10 @@ public interface GenerationJobStatusDocs {
             Sec-Fetch-Site가 있으면 same-origin 또는 none만 허용합니다. X-Catchup-Request는 필요하지 않습니다.
             성공과 오류 모두 Cache-Control: no-store를 적용합니다.
             QUEUED와 RUNNING은 공통 작업 필드만, FAILED는 failure를, SUCCEEDED는 result를 추가합니다.
+            문제가 발견되면 quality에 위치, 근거 불일치·문맥 단절·누락·중복·잘림·디자인 불일치 원인,
+            보정 후 남은 문제와 추가 호출 수를 제공합니다. 작업당 최대 2회이며 연결·한도 오류는 재시도하지 않습니다.
+            검증에 실패한 본문은 적용하지 않습니다. 실패한 작업에도 위치별 진단이 있을 수 있습니다.
+            targets는 접수 위치입니다. 새 페이지로 이동한 작업의 drafts와 quality는 반영된 위치를 표시합니다.
             새 작업의 drafts에는 실제 출처 ID, 소스별 근거 원문과 근거 부족 생략 여부가 포함됩니다.
             생략한 대상은 빈 본문을 반환하고 기존 편집을 유지합니다. 디자인만 변경한 경우 출처는 비어 있습니다.
             APPLIED는 본문 반영, EDIT_CONFLICT는 편집 충돌, OMITTED는 근거 부족으로 전부 미반영한 경우입니다.

@@ -1,8 +1,10 @@
 package com.moon.catchup.service.generation;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -12,14 +14,25 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import com.moon.catchup.common.http.ApiException;
+import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.common.security.JobUserScope;
 import com.moon.catchup.domain.ai.AiGeneratedParagraphVo;
+import com.moon.catchup.domain.export.DocumentExportInputVo;
+import com.moon.catchup.domain.export.DocumentExportInputVo.PageVo;
+import com.moon.catchup.domain.export.DocumentExportInputVo.TextVo;
 import com.moon.catchup.domain.generation.GenerationInputVo;
 import com.moon.catchup.domain.generation.GenerationJobEntity;
 import com.moon.catchup.domain.generation.GenerationJobFailureReason;
+import com.moon.catchup.domain.generation.GenerationQualityVo;
 import com.moon.catchup.domain.generation.GenerationTargetInputVo;
+import com.moon.catchup.domain.generation.GenerationTargetVo;
+import com.moon.catchup.domain.guid.GridGuidContentVo;
 import com.moon.catchup.domain.guid.GuidType;
+import com.moon.catchup.domain.template.GridTemplateBlockVo;
+import com.moon.catchup.domain.template.GridTemplatePageVo;
 import com.moon.catchup.service.ai.AiParagraphGenerationProvider;
+import com.moon.catchup.service.export.PdfDocumentExportRenderer;
+import com.moon.catchup.service.guid.GuidService;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -45,6 +58,8 @@ public class GenerationJobExecutor {
     private final AiParagraphGenerationProvider aiParagraphGenerationProvider;
     private final ApplicationEventPublisher applicationEventPublisher;
     private final PortfolioGenerator portfolioGenerator;
+    private final GuidService guidService;
+    private final PdfDocumentExportRenderer pdfDocumentExportRenderer;
 
     /**
      * 접수 커밋 또는 복구 스캔 때 대기 작업 선점·생성 루프를 제출한다.
@@ -120,14 +135,15 @@ public class GenerationJobExecutor {
      * @param job 선점을 커밋한 실행 작업
      */
     private void executeJob(GenerationJobEntity job) {
+        GenerationQuality quality = new GenerationQuality(() -> this.generationJobStorageService.canCorrect(job));
         List<AiGeneratedParagraphVo> paragraphList;
         try {
             GenerationInputVo input = job.getInput();
             if (input.getPortfolio() != null) {
-                this.portfolioGenerator.generate(job, input);
+                this.portfolioGenerator.generate(job, input, quality);
                 return;
             }
-            paragraphList = this.generateParagraphs(job, input);
+            paragraphList = this.generateParagraphs(job, input, quality);
         } catch (ApiException e) {
             GenerationJobFailureReason reason = switch (e.getCode()) {
                 case AI_CONNECTION_UNAVAILABLE, AI_CONNECTION_NOT_REGISTERED, AI_GENERATION_PLAN_ACCESS_REQUIRED ->
@@ -137,21 +153,21 @@ public class GenerationJobExecutor {
             };
             log.warn("Generation job failed jobId={} stage=generate failureReason={} code={}",
                     job.getJobId(), reason, e.getCode());
-            this.recordFailure(job.getJobId(), reason);
+            this.recordFailure(job.getJobId(), reason, quality);
             return;
         } catch (RuntimeException e) {
             log.error("Generation job failed jobId={} stage=generate exceptionType={}",
                     job.getJobId(), e.getClass().getSimpleName());
-            this.recordFailure(job.getJobId(), GenerationJobFailureReason.GENERATION_FAILED);
+            this.recordFailure(job.getJobId(), GenerationJobFailureReason.GENERATION_FAILED, quality);
             return;
         }
         try {
-            this.applicationEventPublisher.publishEvent(new DraftGenerated(job.getJobId(), paragraphList));
+            this.applicationEventPublisher.publishEvent(new DraftGenerated(job.getJobId(), paragraphList, quality.reports()));
             log.info("Generation draft event published jobId={} stage=publish", job.getJobId());
         } catch (RuntimeException e) {
             log.error("Generation draft event failed jobId={} stage=publish exceptionType={}",
                     job.getJobId(), e.getClass().getSimpleName());
-            this.recordFailure(job.getJobId(), GenerationJobFailureReason.GENERATION_FAILED);
+            this.recordFailure(job.getJobId(), GenerationJobFailureReason.GENERATION_FAILED, quality);
         }
     }
 
@@ -159,11 +175,16 @@ public class GenerationJobExecutor {
      * 생성 실패를 저장하고 DB에 기록할 수 없으면 식별자와 안전한 분류로 장애를 남긴다.
      *
      * @param jobId 실행 작업 UUID
+     * @param quality 보정 중 실패한 경우 위치별 기록
      * @param reason 공개 가능한 생성 실패 분류
      */
-    private void recordFailure(UUID jobId, GenerationJobFailureReason reason) {
+    private void recordFailure(UUID jobId, GenerationJobFailureReason reason, GenerationQuality quality) {
         try {
-            this.generationJobStorageService.markFailed(jobId, reason);
+            if (quality != null && !quality.reports().isEmpty()) {
+                this.generationJobStorageService.failWithQuality(jobId, reason, quality.reports());
+            } else {
+                this.generationJobStorageService.markFailed(jobId, reason);
+            }
         } catch (RuntimeException e) {
             log.error("Generation job failure state could not be stored jobId={} stage=recordFailure "
                     + "failureReason={} exceptionType={}", jobId, reason, e.getClass().getSimpleName());
@@ -174,15 +195,18 @@ public class GenerationJobExecutor {
      * 접수 시 저장된 입력과 연결을 사용해 자기소개서는 문항별로, 그리드는 블록별로 생성한다.
      *
      * @param job 선점을 커밋한 실행 작업
+     * @param quality 작업 전체의 보정 한도와 진단
      * @param input 저장된 입력 스냅샷
      * @return 제공자가 반환한 대상별 초안
      * @throws ApiException 고정 연결의 자격 또는 제공자 호출에 문제가 생긴 경우
      */
-    private List<AiGeneratedParagraphVo> generateParagraphs(GenerationJobEntity job, GenerationInputVo input) {
+    private List<AiGeneratedParagraphVo> generateParagraphs(GenerationJobEntity job, GenerationInputVo input,
+                                                              GenerationQuality quality) {
         if (input.getGuidType() == GuidType.COVER_LETTER) {
-            return new CoverLetterGenerator(this.aiParagraphGenerationProvider).generate(job, input);
+            return new CoverLetterGenerator(this.aiParagraphGenerationProvider).generate(job, input, quality);
         }
         List<AiGeneratedParagraphVo> paragraphList = new ArrayList<>();
+        GridGuidContentVo grid = null;
         for (GenerationTargetInputVo target : input.getTargetList()) {
             UUID targetId = targetId(job.getJobId(), paragraphList.size());
             String prompt = """
@@ -197,10 +221,62 @@ public class GenerationJobExecutor {
                     JsonMapper.shared().writeValueAsString(input.getContextList()));
             if (!input.getInstructions().isBlank()) prompt += "추가 요청: " + input.getInstructions();
             prompt += "\n" + new GenerationEvidence(target).instructions();
-            paragraphList.add(this.aiParagraphGenerationProvider.generate(
-                    job.getRequesterId(), job.getConnectionId(), targetId, prompt));
+            GenerationQuality.Check check = quality.check(target.getCurrent().getPosition());
+            String request = prompt;
+            while (true) {
+                AiGeneratedParagraphVo paragraph = this.aiParagraphGenerationProvider.generate(
+                        job.getRequesterId(), job.getConnectionId(), targetId, request);
+                check.begin();
+                GenerationEvidence evidence = new GenerationEvidence(target);
+                String text = evidence.resolve(paragraph.getParagraph());
+                check.inspect(evidence, text, !paragraphList.isEmpty(), 0);
+                if (paragraph.getParagraph().codePointCount(0, paragraph.getParagraph().length())
+                        > DraftGenerated.MAX_CODE_POINTS) {
+                    check.reject("잘림 · 본문이 2,000자를 초과해요.");
+                } else if (!text.isBlank() && job.getGuidId() != null) {
+                    if (grid == null) grid = (GridGuidContentVo) this.guidService.get(job.getGuidId()).getContent();
+                    if (this.exceedsGrid(grid, target.getCurrent().getPosition(), text)) {
+                        check.reject("잘림 · 출력 영역의 너비나 높이를 초과해요.");
+                    }
+                }
+                if (check.accept(text) || !evidence.hasFacts() || !check.retry()) {
+                    if (!text.isBlank() && check.hasRemaining()) {
+                        throw new ApiException(ErrorCode.AI_GENERATION_INVALID_RESPONSE);
+                    }
+                    paragraphList.add(paragraph);
+                    break;
+                }
+                request = prompt + check.instructions();
+            }
         }
         return paragraphList;
+    }
+
+    /**
+     * 고정 그리드의 행 수와 배치를 유지하며 대상 본문만 출력 렌더러로 검사한다.
+     * @param grid 저장된 템플릿 복사본
+     * @param position 요청 위치
+     * @param text 근거 검증을 마친 본문
+     * @return PDF와 DOCX가 사용하는 출력 경계 초과 여부
+     * @throws ApiException 출력 글꼴을 읽지 못한 경우
+     */
+    private boolean exceedsGrid(GridGuidContentVo grid, GenerationTargetVo position, String text) {
+        GridTemplatePageVo page = grid.getTemplateStructure().getPages().get(position.getPageNumber() - 1);
+        int rows = 16;
+        GridTemplateBlockVo selected = null;
+        for (GridTemplateBlockVo block : page.getBlocks()) {
+            rows = Math.max(rows, block.getPlacement().getRow() - 1 + block.getPlacement().getRowSpan());
+            if (block.getId() == position.getBlockId().intValue()) selected = block;
+        }
+        if (selected == null) throw new ApiException(ErrorCode.GUID_BODY_CONFLICT);
+        TextVo element = TextVo.of(text, selected.getPlacement(), selected.getId());
+        PageVo candidate = PageVo.of(page.getOrientation(), List.of(element), position.getPageNumber(), rows,
+                page.getDesign());
+        try {
+            return !this.pdfDocumentExportRenderer.inspect(DocumentExportInputVo.of("검사", List.of(candidate))).isEmpty();
+        } catch (IOException exception) {
+            throw new ApiException(ErrorCode.INTERNAL_ERROR);
+        }
     }
 
     /**
@@ -221,7 +297,7 @@ public class GenerationJobExecutor {
         } catch (RuntimeException e) {
             log.error("Draft application failed jobId={} stage=apply exceptionType={}",
                     event.jobId(), e.getClass().getSimpleName());
-            this.recordFailure(event.jobId(), GenerationJobFailureReason.GENERATION_FAILED);
+            this.recordFailure(event.jobId(), GenerationJobFailureReason.GENERATION_FAILED, null);
         }
     }
 
@@ -248,13 +324,20 @@ public class GenerationJobExecutor {
      * 목록 순번으로 계산한다. 이벤트 발행 시 DB의 작업 상태는 RUNNING이다.
      *
      * @param jobId 선점한 생성 작업 UUID
+     * @param reports 문제가 발견된 위치의 진단
      * @param paragraphList 제공자가 반환한 전체 대상의 문단 목록
      */
-    public record DraftGenerated(UUID jobId, List<AiGeneratedParagraphVo> paragraphList) {
+    public record DraftGenerated(UUID jobId, List<AiGeneratedParagraphVo> paragraphList,
+                                 Map<GenerationTargetVo, GenerationQualityVo> reports) {
+        public DraftGenerated(UUID jobId, List<AiGeneratedParagraphVo> paragraphList) {
+            this(jobId, paragraphList, Map.of());
+        }
+
         protected static final int MAX_CODE_POINTS = 2_000;
 
         public DraftGenerated {
             paragraphList = List.copyOf(paragraphList);
+            reports = Map.copyOf(reports);
         }
 
         /**

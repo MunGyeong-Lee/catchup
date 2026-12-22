@@ -11,6 +11,8 @@ import lombok.Getter;
 /** 파일과 배경 이미지 없이 포트폴리오의 블록 문맥과 작성할 영역을 고정한다. */
 @Getter
 public final class PortfolioInputVo {
+    private final boolean allowLayoutAdjustment;
+    private final boolean allowPageAddition;
     private final String designBrief;
     private final List<UUID> referenceIdList;
     private final List<Map<String, Object>> blockList;
@@ -18,6 +20,8 @@ public final class PortfolioInputVo {
 
     /**
      * 접수한 포트폴리오 입력을 복원한다.
+     * @param allowLayoutAdjustment 대상 블록 이동 및 크기 변경 허용 여부
+     * @param allowPageAddition 새 페이지 이동 허용 여부
      * @param designBrief 문서 디자인 요청
      * @param referenceIdList 참조 파일 버전 식별자
      * @param blockList 문서 순서의 블록 문맥
@@ -27,7 +31,11 @@ public final class PortfolioInputVo {
     private PortfolioInputVo(@JsonProperty("designBrief") String designBrief,
                              @JsonProperty("referenceIdList") List<UUID> referenceIdList,
                              @JsonProperty("blockList") List<Map<String, Object>> blockList,
-                             @JsonProperty("targetAreas") Map<String, List<String>> targetAreas) {
+                             @JsonProperty("targetAreas") Map<String, List<String>> targetAreas,
+                             @JsonProperty("allowLayoutAdjustment") Boolean allowLayoutAdjustment,
+                             @JsonProperty("allowPageAddition") Boolean allowPageAddition) {
+        this.allowLayoutAdjustment = Boolean.TRUE.equals(allowLayoutAdjustment);
+        this.allowPageAddition = this.allowLayoutAdjustment && Boolean.TRUE.equals(allowPageAddition);
         this.designBrief = designBrief;
         this.referenceIdList = List.copyOf(referenceIdList);
         this.blockList = blockList.stream().map(Map::copyOf).toList();
@@ -44,7 +52,17 @@ public final class PortfolioInputVo {
      */
     public static PortfolioInputVo of(String designBrief, List<UUID> referenceIdList,
                                       List<Map<String, Object>> blockList, Map<String, List<String>> targetAreas) {
-        return new PortfolioInputVo(designBrief, referenceIdList, blockList, targetAreas);
+        return new PortfolioInputVo(designBrief, referenceIdList, blockList, targetAreas, false, false);
+    }
+
+    /**
+     * 접수 요청에서 명시적으로 허용한 배치 변경만 고정한다.
+     * @param allowPageAddition 같은 페이지에서 해결되지 않으면 새 페이지를 허용하는지 여부
+     * @return 배치 변경이 허용된 자유 배치 입력
+     */
+    public PortfolioInputVo withLayoutAdjustment(boolean allowPageAddition) {
+        return new PortfolioInputVo(this.designBrief, this.referenceIdList, this.blockList, this.targetAreas,
+                true, allowPageAddition);
     }
 
     /**

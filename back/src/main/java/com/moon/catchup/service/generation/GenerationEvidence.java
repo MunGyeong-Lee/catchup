@@ -27,6 +27,7 @@ public final class GenerationEvidence {
     private final Map<Long, String> sourceFacts = new LinkedHashMap<>();
     private final Set<String> usedTexts = new LinkedHashSet<>();
     private boolean omitted;
+    private boolean duplicate;
 
     /**
      * 접수 당시 본인 소스에서 공개 가능한 사실 단위를 만든다.
@@ -142,15 +143,27 @@ public final class GenerationEvidence {
                 continue;
             }
             String text = cited ? citation.group(2).strip() : fact;
-            if (this.usedTexts.add(text)) {
-                textList.add(text);
-                long sourceId = Long.parseLong(key.substring(0, key.indexOf(':')));
-                this.sourceFacts.merge(sourceId, fact,
-                        (previous, next) -> previous.equals(next) ? previous : previous + " / " + next);
+            if (!this.usedTexts.add(text)) {
+                this.duplicate = true;
+                continue;
             }
+            textList.add(text);
+            long sourceId = Long.parseLong(key.substring(0, key.indexOf(':')));
+            this.sourceFacts.merge(sourceId, fact,
+                    (previous, next) -> previous.equals(next) ? previous : previous + " / " + next);
         }
-        if (textList.isEmpty()) this.omitted = true;
+        if (textList.isEmpty() && !this.duplicate) this.omitted = true;
         return String.join(" ", textList);
+    }
+
+    /** @return 같은 문구를 한 번만 반영했는지 여부 */
+    public boolean hasDuplicate() {
+        return this.duplicate;
+    }
+
+    /** @return 허용된 근거가 하나라도 있는지 여부 */
+    public boolean hasFacts() {
+        return !this.facts.isEmpty();
     }
 
     /** @return 생략한 문장이 있고 반영할 근거가 하나도 없는지 여부 */

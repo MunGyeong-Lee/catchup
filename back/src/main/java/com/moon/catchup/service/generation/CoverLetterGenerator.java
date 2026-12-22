@@ -41,6 +41,19 @@ public final class CoverLetterGenerator {
      * @throws ApiException 제공자 호출이나 문단 검증에 실패한 경우
      */
     public List<AiGeneratedParagraphVo> generate(GenerationJobEntity job, GenerationInputVo input) {
+        return this.generate(job, input, new GenerationQuality(() -> false));
+    }
+
+    /**
+     * 문항별 생성 후 문제가 있는 문단만 같은 근거 범위로 다시 요청한다.
+     * @param job 고정 연결을 가진 작업
+     * @param input 접수 입력
+     * @param quality 작업 전체의 보정 한도와 진단
+     * @return 입력 순서의 후보 문단
+     * @throws ApiException 응답 구조 또는 연결 오류
+     */
+    public List<AiGeneratedParagraphVo> generate(GenerationJobEntity job, GenerationInputVo input,
+                                                  GenerationQuality quality) {
         Map<Integer, List<GenerationTargetInputVo>> targetsByPage = input.getTargetList().stream()
                 .collect(Collectors.groupingBy(target -> target.getCurrent().getPosition().getPageNumber(),
                         LinkedHashMap::new, Collectors.toList()));
@@ -50,18 +63,41 @@ public final class CoverLetterGenerator {
             String response = this.aiParagraphGenerationProvider.generateCoverLetterAnswer(
                     job.getRequesterId(), job.getConnectionId(), request);
             Map<Integer, String> contentById = parseAnswer(response);
-            if (contentById.size() != targetList.size()) {
-                throw invalidAnswer();
-            }
+            if (!targetList.stream().map(target -> target.getCurrent().getPosition().getParagraphId())
+                    .toList().containsAll(contentById.keySet())) throw invalidAnswer();
+            boolean preceding = false;
             for (GenerationTargetInputVo target : targetList) {
-                String content = contentById.get(target.getCurrent().getPosition().getParagraphId());
-                AiGeneratedParagraphVo paragraph = AiGeneratedParagraphVo.of(
-                        GenerationJobExecutor.targetId(job.getJobId(), paragraphList.size()), content);
-                String body = paragraph.getParagraph();
-                if (body.codePointCount(0, body.length()) > GenerationJobExecutor.DraftGenerated.MAX_CODE_POINTS) {
-                    throw invalidAnswer();
+                int id = target.getCurrent().getPosition().getParagraphId();
+                GenerationQuality.Check check = quality.check(target.getCurrent().getPosition());
+                String content = contentById.get(id);
+                boolean context = preceding || input.getContextList().stream().anyMatch(item ->
+                        item.getPosition().getPageNumber() == target.getCurrent().getPosition().getPageNumber()
+                                && item.getOrderInPage() < target.getCurrent().getOrderInPage()
+                                && item.getContent() != null && !item.getContent().isBlank());
+                while (true) {
+                    check.begin();
+                    GenerationEvidence evidence = new GenerationEvidence(target);
+                    boolean missing = content == null || content.isBlank();
+                    boolean tooLong = !missing && content.codePointCount(0, content.length())
+                            > GenerationJobExecutor.DraftGenerated.MAX_CODE_POINTS;
+                    String text = missing || tooLong ? "" : evidence.resolve(content);
+                    if (tooLong) check.reject("잘림 · 문단이 2,000자를 초과해요.");
+                    else check.inspect(evidence, text, context, 0);
+                    if (check.accept(text) || !evidence.hasFacts() || !check.retry()) {
+                        if (missing || tooLong || !text.isBlank() && check.hasRemaining()) throw invalidAnswer();
+                        paragraphList.add(AiGeneratedParagraphVo.of(
+                                GenerationJobExecutor.targetId(job.getJobId(), paragraphList.size()), content));
+                        preceding |= !text.isBlank();
+                        break;
+                    }
+                    ObjectNode correction = (ObjectNode) JSON.readTree(createRequest(input, List.of(target)));
+                    correction.put("instructions", input.getInstructions() + check.instructions());
+                    correction.putArray("targetParagraphIds").add(id);
+                    Map<Integer, String> corrected = parseAnswer(this.aiParagraphGenerationProvider.generateCoverLetterAnswer(
+                            job.getRequesterId(), job.getConnectionId(), JSON.writeValueAsString(correction)));
+                    if (corrected.keySet().stream().anyMatch(key -> key != id)) throw invalidAnswer();
+                    content = corrected.get(id);
                 }
-                paragraphList.add(paragraph);
             }
         }
         return paragraphList;
