@@ -125,12 +125,7 @@ export default function FreeformEditor({ page, updatePage, applyToAll, createId,
     if (block.type === 'IMAGE_PLACEHOLDER') {
       const sourceUrl = getImage?.(block.id)
       if (editing?.id !== block.id) return <ImageContent design={item} sourceUrl={sourceUrl} />
-      const padding = item.style?.padding ?? {}
-      const borders = item.style?.borders ?? {}
-      const inset = side => (padding[side] ?? 0) + (borders[side]?.width ?? 0) * 25.4 / 72
-      const width = Math.max(0.01, item.width - inset('left') - inset('right'))
-      const height = Math.max(0.01, item.height - inset('top') - inset('bottom'))
-      return <ImageEditor design={item} sourceUrl={sourceUrl} aspectRatio={width / height} onClose={close}
+      return <ImageEditor design={item} sourceUrl={sourceUrl} onClose={close}
         onChange={photo => updatePage(updateBlocks(page, [block.id], { photo }))} />
     }
     if (editing?.id === block.id) {
