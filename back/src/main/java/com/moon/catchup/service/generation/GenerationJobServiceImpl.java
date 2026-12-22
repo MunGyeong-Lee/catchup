@@ -71,8 +71,18 @@ public class GenerationJobServiceImpl implements GenerationJobService {
             input = input.withPortfolio(input.getPortfolio().withLayoutAdjustment(request.isAllowPageAddition()));
         }
         try {
-            UUID jobId = this.generationJobStorageService.create(requesterId,
-                    installation.getConnectionId(), input);
+            UUID jobId;
+            if (request instanceof SelectedGenerationJobRequest selected && selected.getClarification() != null) {
+                if (input.getTargetList().size() != 1 || request.isAllowLayoutAdjustment()
+                        || request.getInstructions() != null || input.getRegenerationMode() != null
+                        && input.getRegenerationMode() != RegenerationMode.BODY) {
+                    throw new ApiException(ErrorCode.INVALID_REQUEST);
+                }
+                jobId = this.generationJobStorageService.createClarified(requesterId,
+                        installation.getConnectionId(), input, selected.getClarification());
+            } else {
+                jobId = this.generationJobStorageService.create(requesterId, installation.getConnectionId(), input);
+            }
             log.info("Generation job accepted jobId={}", jobId);
             return jobId;
         } catch (DataIntegrityViolationException exception) {

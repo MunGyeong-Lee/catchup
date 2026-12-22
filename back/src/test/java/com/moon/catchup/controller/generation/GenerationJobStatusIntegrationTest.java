@@ -254,7 +254,7 @@ public class GenerationJobStatusIntegrationTest {
         assertThat(schemas.at("/GenerationStatusResult/properties").propertyNames())
                 .containsExactlyInAnyOrder("application_status", "drafts");
         assertThat(schemas.at("/GenerationStatusDraft/properties").propertyNames())
-                .containsExactlyInAnyOrder("target", "content", "source_ids", "omitted", "source_facts");
+                .containsExactlyInAnyOrder("target", "content", "source_ids", "omitted", "source_facts", "questions");
         assertThat(schemas.at("/GenerationStatusFailure/properties").propertyNames())
                 .containsExactlyInAnyOrder("code", "message");
     }

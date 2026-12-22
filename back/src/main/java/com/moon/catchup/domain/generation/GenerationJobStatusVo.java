@@ -12,6 +12,7 @@ import lombok.Getter;
  */
 @Getter
 public final class GenerationJobStatusVo {
+    private final List<List<GenerationSourceInputVo>> questionSourceList;
     private final UUID jobId;
     private final long documentId;
     private final Instant requestedDocumentUpdatedAt;
@@ -23,20 +24,25 @@ public final class GenerationJobStatusVo {
     private final GenerationJobFailureReason failureReason;
 
     /**
-     * 입력 복사본에서 대상 위치만 추출하고 실행 상태에 해당하는 결과를 읽는다.
+     * 입력 복사본에서 대상 위치와 누락된 사실을 확인하고 실행 상태에 해당하는 결과를 읽는다.
      * @param job 소유 확인을 마친 생성 작업
      */
     private GenerationJobStatusVo(GenerationJobEntity job) {
         this.jobId = job.getJobId();
         this.documentId = job.getDocumentId();
         this.requestedDocumentUpdatedAt = job.getRequestedDocumentUpdatedAt();
-        this.targetList = job.getInput().getTargetList().stream()
+        GenerationInputVo input = job.getInput();
+        this.targetList = input.getTargetList().stream()
                 .map(target -> target.getCurrent().getPosition()).toList();
         this.status = job.getStatus();
         boolean succeeded = this.status == GenerationJobStatus.SUCCEEDED;
         this.applicationStatus = succeeded ? job.getApplicationStatus() : null;
         this.draftContentList = succeeded ? job.getDraftContentList() : List.of();
         this.evidenceList = job.getEvidenceList();
+        this.questionSourceList = input.getTargetList().stream()
+                .map(target -> target.getMaterialList().stream()
+                        .filter(source -> input.getRegenerationMode() != RegenerationMode.DESIGN
+                                && !source.getMissingFields().isEmpty()).toList()).toList();
         this.failureReason = this.status == GenerationJobStatus.FAILED ? job.getFailureReason() : null;
     }
 

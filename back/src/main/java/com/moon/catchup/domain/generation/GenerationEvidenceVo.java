@@ -1,5 +1,6 @@
 package com.moon.catchup.domain.generation;
 
+import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -17,10 +18,12 @@ public final class GenerationEvidenceVo {
     private final boolean omitted;
     private final GenerationQualityVo quality;
     private final Integer appliedPage;
+    private final Instant resultUpdatedAt;
 
     /**
      * 저장한 검증 결과를 복원한다.
      * @param sourceFacts 출처별로 사용한 문구
+     * @param resultUpdatedAt 결과 확정 시점의 가이드 수정 시각
      * @param appliedPage 새 페이지로 이동한 경우 실제 페이지 번호
      * @param quality 문제를 발견한 위치의 진단. 이전 작업은 null
      * @param omitted 근거 부족으로 생략한 항목이 있는지 여부
@@ -29,7 +32,9 @@ public final class GenerationEvidenceVo {
     private GenerationEvidenceVo(@JsonProperty("sourceFacts") Map<Long, String> sourceFacts,
                                  @JsonProperty("omitted") boolean omitted,
                                  @JsonProperty("quality") GenerationQualityVo quality,
-                                 @JsonProperty("appliedPage") Integer appliedPage) {
+                                 @JsonProperty("appliedPage") Integer appliedPage,
+                                 @JsonProperty("resultUpdatedAt") Instant resultUpdatedAt) {
+        this.resultUpdatedAt = resultUpdatedAt;
         this.appliedPage = appliedPage;
         this.quality = quality;
         this.sourceFacts = Collections.unmodifiableMap(new LinkedHashMap<>(sourceFacts));
@@ -43,7 +48,7 @@ public final class GenerationEvidenceVo {
      * @return 대상별 근거
      */
     public static GenerationEvidenceVo of(Map<Long, String> sourceFacts, boolean omitted) {
-        return new GenerationEvidenceVo(sourceFacts, omitted, null, null);
+        return new GenerationEvidenceVo(sourceFacts, omitted, null, null, null);
     }
 
     /**
@@ -52,7 +57,7 @@ public final class GenerationEvidenceVo {
      * @return 진단이 포함된 근거
      */
     public GenerationEvidenceVo withQuality(GenerationQualityVo quality) {
-        return new GenerationEvidenceVo(this.sourceFacts, this.omitted, quality, this.appliedPage);
+        return new GenerationEvidenceVo(this.sourceFacts, this.omitted, quality, this.appliedPage, this.resultUpdatedAt);
     }
 
     /**
@@ -61,12 +66,21 @@ public final class GenerationEvidenceVo {
      * @return 적용 위치가 있는 출처
      */
     public GenerationEvidenceVo withAppliedPage(int page) {
-        return new GenerationEvidenceVo(this.sourceFacts, this.omitted, this.quality, page);
+        return new GenerationEvidenceVo(this.sourceFacts, this.omitted, this.quality, page, this.resultUpdatedAt);
     }
 
     /** @return 사용 순서의 소스 ID */
     @JsonIgnore
     public List<Long> getSourceIds() {
         return List.copyOf(this.sourceFacts.keySet());
+    }
+
+    /**
+     * 결과와 이후 편집을 구분하는 시각을 기록한다.
+     * @param updatedAt 가이드 저장 시각
+     * @return 보완 요청의 기준 시각이 포함된 근거
+     */
+    public GenerationEvidenceVo withResultUpdatedAt(Instant updatedAt) {
+        return new GenerationEvidenceVo(this.sourceFacts, this.omitted, this.quality, this.appliedPage, updatedAt);
     }
 }

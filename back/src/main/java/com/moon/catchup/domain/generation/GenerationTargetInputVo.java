@@ -171,4 +171,17 @@ public final class GenerationTargetInputVo {
         return new GenerationTargetInputVo(Map.of(), current, materialList, null, directMaterial, writingStyle, directWritingStyle,
                 example, pageGuidelines, paragraphGuidelines);
     }
+
+    /**
+     * 지정한 소스만 새 입력으로 교체한다.
+     * @param clarified 검증한 보완 사실
+     * @return 나머지 자료와 작성 설정을 보존한 대상
+     */
+    public GenerationTargetInputVo withSource(GenerationSourceInputVo clarified) {
+        List<GenerationSourceInputVo> sourceList = this.materialList.stream()
+                .map(source -> source.getSourceId() == clarified.getSourceId() ? clarified : source).toList();
+        return new GenerationTargetInputVo(this.preferences, this.current, sourceList, this.referenceList,
+                this.directMaterial, this.writingStyle, this.directWritingStyle, this.example,
+                this.pageGuidelines, this.paragraphGuidelines);
+    }
 }

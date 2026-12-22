@@ -111,3 +111,13 @@ test('reports the remaining output problem after failed correction without expos
   assert.match(markup, /원본을 유지/)
   assert.doesNotMatch(markup, /2회 한도/)
 })
+
+test('offers only missing fields after generation and defaults to one-time use', () => {
+  const job = structuredClone(examples.applied.body.response)
+  job.result.drafts[0].questions = [{ name: '검색', sourceId: 7, fields: ['outcome'] }]
+  const markup = renderPanel(job)
+  assert.match(markup, /검색 #7 · 부족한 정보 보완/)
+  assert.match(markup, /어떤 성과/)
+  assert.match(markup, /이번에만 사용해 생성/)
+  assert.doesNotMatch(markup, /언제 시작|직접 맡은 일|type="checkbox"/)
+})
