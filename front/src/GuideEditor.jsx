@@ -1,3 +1,4 @@
+import WritingPlan from './WritingPlan.jsx'
 import { hasAnalyzedReferences, resolveField, writingMode } from './writingScopes.js'
 import WritingScopes from './WritingScopes.jsx'
 import { useUnsavedChanges } from './workspaceNavigation.js'
@@ -679,6 +680,8 @@ function GuideDraft({
         <label className="guid-field guid-title">가이드 제목
           <input required value={title} onChange={event => setTitle(event.target.value)} />
         </label>
+        {editing && <WritingPlan documentId={documentId} updatedAt={updatedAt} disabled={dirty || editingDisabled}
+          onSaved={async () => { await refreshSavedGuide(); notify('success', '작성 계획을 저장했어요.') }} />}
         <WritingScopes documentMode pageEdits={pageEdits} pages={template.pages} settings={template.writing}
           onChange={writing => setTemplate({ ...template, writing })} />
         {!paragraphMode && <section className="portfolio-brief" aria-label="문서 디자인">

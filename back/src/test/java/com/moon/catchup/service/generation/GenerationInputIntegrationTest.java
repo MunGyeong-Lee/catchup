@@ -13,6 +13,7 @@ import com.moon.catchup.domain.generation.GenerationContextVo;
 import com.moon.catchup.domain.generation.GenerationInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetVo;
+import com.moon.catchup.domain.generation.RegenerationMode;
 import com.moon.catchup.domain.guid.GuidBodyVo;
 import com.moon.catchup.domain.source.SourceType;
 import com.moon.catchup.service.guid.GuidService;
@@ -244,5 +245,32 @@ public class GenerationInputIntegrationTest {
                 INSERT INTO sources (source_type, name, details)
                 VALUES (?, '소스', CAST(? AS jsonb)) RETURNING source_id
                 """, Long.class, type, details);
+    }
+
+    /** 문항 공통 소재를 문단별로 제한하고 저장한 방향을 전체·선택·재생성에 전달한다. */
+    @Test
+    public void usesPlanForAllSelectedAndRegeneratedParagraphs() {
+        long first = this.insertSource("EXPERIENCE", "{\"title\":\"첫 경험\"}");
+        long second = this.insertSource("EXPERIENCE", "{\"title\":\"다른 경험\"}");
+        long guidId = this.insertGuide("COVER_LETTER", """
+                {"templateStructure":{"pages":[{"headingId":5,"paragraphIds":[1,2]}]},
+                 "writingPlan":{"flow":"역량에서 성과로","sections":{
+                    "1:p1":{"sourceIds":[%d],"direction":"담당 역할","tone":"명확","length":"두 줄","missing":""},
+                    "1:p2":{"sourceIds":[%d],"direction":"성과","tone":"간결","length":"한 줄","missing":""}}},
+                 "pages":[{"pageNumber":1,"question":"직무 경험","materials":{"sourceIds":[%d,%d]},
+                   "paragraphs":[{"paragraphId":1,"guidelines":""},{"paragraphId":2,"guidelines":""}]}],
+                 "bodies":[{"pageNumber":1,"targetId":1,"text":"기존 본문"}]}
+                """.formatted(first, second, first, second));
+        List<GenerationTargetVo> selectedList = List.of(GenerationTargetVo.ofParagraph(1, 1));
+        GenerationInputVo all = this.generationInputService.createForAll(guidId);
+        assertThat(all.getTargetList().getLast().getMaterialList()).singleElement()
+                .satisfies(source -> assertThat(source.getSourceId()).isEqualTo(second));
+        for (GenerationInputVo input : List.of(all, this.generationInputService.createForSelected(guidId, selectedList),
+                this.generationInputService.createForRegeneration(guidId, RegenerationMode.BODY, "수정", selectedList))) {
+            GenerationTargetInputVo target = input.getTargetList().getFirst();
+            assertThat(target.getMaterialList()).singleElement()
+                    .satisfies(source -> assertThat(source.getSourceId()).isEqualTo(first));
+            assertThat(GenerationEvidence.writingContext(target).toString()).contains("역량에서 성과로", "담당 역할", "두 줄");
+        }
     }
 }

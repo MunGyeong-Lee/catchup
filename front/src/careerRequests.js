@@ -100,6 +100,7 @@ export function guideDraftKey(template, title, pageEdits) {
   return JSON.stringify(buildGuideUpdateRequest(template, title, pageEdits), (key, value) => {
     if (key === 'writing_settings') return JSON.stringify(value)
     if (key === 'materials') {
+      if (value?.company_id) return value
       if (!value?.source_ids.length && !value?.direct_input) return undefined
       return { source_ids: value.source_ids, direct_input: value.direct_input || undefined }
     }

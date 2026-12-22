@@ -1,0 +1,16 @@
+.plan-entry { grid-column: 1 / -1; }
+.writing-plan { width: min(700px, 94vw); max-height: 88dvh; border: 0; border-radius: 16px; padding: 0 24px; color: #20364a; overflow-wrap: anywhere; }
+.writing-plan::backdrop { background: #12263b70; }
+.writing-plan header, .writing-plan footer { position: sticky; display: flex; align-items: center; background: white; padding: 14px 0; }
+.writing-plan header { top: 0; justify-content: space-between; }
+.writing-plan footer { bottom: 0; justify-content: flex-end; }
+.writing-plan h2, .writing-plan h3 { margin: 0; font-size: 1.08rem; }
+.writing-plan fieldset { border: 0; padding: 0; min-width: 0; }
+.writing-plan section, .writing-plan aside { margin-top: 18px; padding: 16px; border: 1px solid #d7dfe7; border-radius: 12px; }
+.writing-plan aside { background: #edf6ff; }
+.writing-plan label { display: grid; grid-template-columns: 6rem 1fr; align-items: center; margin-top: 12px; }
+.writing-plan .plan-source { display: inline-flex; gap: 5px; margin-right: 14px; }
+.writing-plan input:not([type=checkbox]) { min-width: 0; border: 1px solid #bdcbd8; border-radius: 6px; padding: 8px; }
+.writing-plan [role] { color: #95440d; }
+.writing-plan button, .plan-entry button { padding: 8px 13px; border: 1px solid #c3d3df; border-radius: 8px; }
+.writing-plan footer button:enabled { background: #164c83; color: white; }
