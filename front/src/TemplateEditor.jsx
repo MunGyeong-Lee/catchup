@@ -1,7 +1,7 @@
 import { apiFetch } from './apiFetch.js'
 import { useEffect, useRef, useState } from 'react'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
-import { PageState, SectionMessage } from './UiFeedback.jsx'
+import { PageState } from './UiFeedback.jsx'
 import {
   adjustGridPlacement, buildTemplateRequest, gridColumnCount, isParagraphTemplate, overlappingBlockIds,
   placementsOverlap, restoreTemplateDraft, templateDocumentTypes,
@@ -313,7 +313,7 @@ function StoredTemplateEditor({ templateId, onBack, onSaved, onRequestDelete, no
 
 export default function TemplateEditor({ templateId, onBack, onSaved, onRequestDelete, notify }) {
   return templateId == null
-    ? <TemplateForm onBack={onBack} notify={notify} />
+    ? <TemplateForm onBack={onBack} onSaved={onSaved} notify={notify} />
     : <StoredTemplateEditor templateId={templateId} onBack={onBack} onSaved={onSaved}
         onRequestDelete={onRequestDelete} notify={notify} />
 }
@@ -334,7 +334,6 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
   const savingRequest = useRef(false)
   const [documentType, setDocumentType] = useState(draft?.documentType ?? 'RESUME')
   const [title, setTitle] = useState(draft?.title ?? '')
-  const [savedTitle, setSavedTitle] = useState(draft?.title)
   const [history, setHistory] = useState(() => ({
     past: [], current: draft && !storedParagraphMode ? draft.pages : [createFreeformPage(1)], future: [],
   }))
@@ -344,7 +343,6 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
     ? draft.pages : [{ id: 2, paragraphs: [3] }])
   const [fieldErrors, setFieldErrors] = useState({})
   const [saving, setSaving] = useState(false)
-  const [savedId, setSavedId] = useState(null)
   const paragraphMode = isParagraphTemplate(documentType)
   const pages = paragraphMode ? paragraphPages : gridPages
   const overlapsByPage = paragraphMode ? [] : gridPages.map(page => page.design ? new Set() : overlappingBlockIds(page.blocks))
@@ -353,7 +351,6 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
 
   function clearResult() {
     setFieldErrors({})
-    setSavedId(null)
   }
 
   function updatePages(update) {
@@ -402,7 +399,6 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
     event.preventDefault()
     if (savingRequest.current || hasOverlap) return
     const { payload, fieldErrors: errors } = buildTemplateRequest(documentType, title, pages)
-    setSavedId(null)
     setFieldErrors(errors)
     if (Object.keys(errors).length) return
 
@@ -425,14 +421,8 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
         return
       }
 
-      if (editingStoredTemplate) {
-        setSavedTitle(payload.title.trim())
-        onSaved()
-        notify('success', '템플릿을 수정했어요.')
-      } else {
-        setSavedId(body.response.template_id)
-        notify('success', '템플릿을 저장했어요.')
-      }
+      notify('success', '저장했어요.')
+      onSaved(templateId ?? body.response.template_id)
     } catch {
       notify('error', '템플릿을 저장하지 못했어요. 다시 시도해 주세요.')
     } finally {
@@ -516,10 +506,9 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
             <button type="button" onClick={addPage}>{pageLabel} 추가</button>
           </div>
           <div className="template-actions template-submit">
-            {savedId !== null && <SectionMessage kind="success">저장한 템플릿 번호 {savedId}</SectionMessage>}
             {editingStoredTemplate && (
               <button type="button" className="button-danger-text" aria-haspopup="dialog"
-                onClick={event => onRequestDelete(templateId, savedTitle, event.currentTarget)}>템플릿 삭제</button>
+                onClick={event => onRequestDelete(templateId, draft.title, event.currentTarget)}>템플릿 삭제</button>
             )}
             {hasOverlap && <FieldError message="겹친 블록을 옮기거나 크기를 조절한 뒤 저장해 주세요." />}
             <button className="button-large" type="submit" disabled={hasOverlap}>{saving ? '저장 중…' : '템플릿 저장'}</button>

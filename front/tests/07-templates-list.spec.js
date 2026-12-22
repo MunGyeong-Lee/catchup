@@ -51,7 +51,8 @@ test('lists, creates, edits, and reopens templates against the real API', browse
     const savedResponse = await saved
     assert.equal(savedResponse.status(), 201)
     const { template_id: templateId } = (await savedResponse.json()).response
-    await page.getByText(`저장한 템플릿 번호 ${templateId}`).waitFor()
+    await page.locator('.toast-stack').getByText('저장했어요.', { exact: true }).waitFor()
+    await page.getByRole('heading', { name: '템플릿 상세' }).waitFor()
     await page.getByRole('button', { name: '← 템플릿', exact: true }).click()
     const savedCard = list.getByRole('listitem').filter({ hasText: title })
     await savedCard.getByText('자기소개서', { exact: true }).waitFor()
@@ -145,7 +146,7 @@ test('lists, creates, edits, and reopens templates against the real API', browse
     assert.equal(paragraphPayload.title, updatedParagraphTitle)
     assert.deepEqual(paragraphPayload.structure.pages.map(item => item.paragraph_ids), [[1, 2], [1, 2]])
     await page.unroute(detailUrl.href, holdParagraphSave)
-    await page.getByText('템플릿을 수정했어요.', { exact: true }).waitFor()
+    await page.getByText('저장했어요.', { exact: true }).waitFor()
     await backToTemplates.click()
 
     const updatedParagraphButton = list.getByRole('button', { name: updatedParagraphTitle, exact: true })

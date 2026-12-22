@@ -87,7 +87,7 @@ test('confirms template deletion from list and detail and keeps the correct list
       && response.request().method() === 'PUT')
     await editor.getByRole('button', { name: '템플릿 저장', exact: true }).click()
     assert.equal((await rename).status(), 200)
-    await page.getByText('템플릿을 수정했어요.', { exact: true }).waitFor()
+    await page.getByText('저장했어요.', { exact: true }).waitFor()
 
     const unsavedTitle = '저장하지 않은 제목'
     await title.fill(unsavedTitle)

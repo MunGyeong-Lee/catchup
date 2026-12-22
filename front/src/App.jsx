@@ -639,6 +639,12 @@ export default function App() {
     openDetail(sourceId)
   }
 
+  function showSavedTemplate(id) {
+    setShowTemplateEditor(false)
+    setTemplateId(id)
+    setTemplateListRevision(revision => revision + 1)
+  }
+
   function openGuide(guideId, trigger) {
     if (trigger) guideTrigger.current = trigger
     setGuideEditor({ guideId })
@@ -682,11 +688,13 @@ export default function App() {
         <GuideEditor key={guideEditor.guideId ?? 'new'} guideId={guideEditor.guideId} sourceTypes={sourceTypes}
           onJobAccepted={generationFeed.accept} onRequestDelete={requestGuideDeletion} onOpenGuide={openGuide} onBack={() => setGuideEditor(null)} />
       )}
-      {showTemplateEditor && <TemplateEditor onBack={() => setShowTemplateEditor(false)} notify={notify} />}
-      {templateId !== null && (
-        <TemplateEditor key={templateId} templateId={templateId} onBack={() => setTemplateId(null)}
-          onSaved={() => setTemplateListRevision(revision => revision + 1)} notify={notify}
-          onRequestDelete={requestTemplateDeletion} />
+      {(showTemplateEditor || templateId !== null) && (
+        <TemplateEditor key={templateListRevision} templateId={templateId} notify={notify}
+          onBack={() => {
+            setShowTemplateEditor(false)
+            setTemplateId(null)
+          }}
+          onSaved={showSavedTemplate} onRequestDelete={requestTemplateDeletion} />
       )}
       {guideToDelete && (
         <DeleteConfirmation targetLabel="가이드를" title={guideToDelete.title} deleting={guideDeletePending}
