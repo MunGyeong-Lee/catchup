@@ -7,7 +7,7 @@ import { PageState } from './UiFeedback.jsx'
 import { formatSourceCreatedAt } from './sourceDates.js'
 import './GenerationJobList.css'
 
-function GenerationDraft({ jobId, conflict, failed, onClose, onReview }) {
+function GenerationDraft({ jobs, jobId, conflict, failed, onClose, onReview }) {
   const title = failed ? '실패 사유 확인' : conflict ? '반영되지 않은 초안' : '생성 근거 확인'
   const dialog = useRef(null)
   const [result, setResult] = useState(null)
@@ -30,7 +30,7 @@ function GenerationDraft({ jobId, conflict, failed, onClose, onReview }) {
     <h2>{title}</h2>
     {!result && <p role="status">초안을 불러오고 있어요.</p>}
     {result?.failed && <p role="alert">초안을 불러오지 못했어요. 다시 시도해 주세요.</p>}
-    {result?.job && <GenerationStatusPanel job={result.job} />}
+    {result?.job && <GenerationStatusPanel jobs={jobs} job={result.job} />}
     {onReview && result?.job?.result?.drafts.some(draft => draft.omitted) && (
       <button type="button" onClick={onReview}>가이드에서 소재 확인</button>
     )}
@@ -105,7 +105,7 @@ export default function GenerationJobList({ feed, onOpenGuide, timeZone }) {
     </div>}
     {page?.totalPages > 1 && <ListPagination label="AI 생성 작업 페이지" pageNumber={pageNumber} totalPages={page.totalPages}
       onChange={next => { setResult(null); setPageNumber(next) }} />}
-    {draft && <GenerationDraft jobId={draft.job_id} failed={draft.status === 'FAILED'} conflict={draft.application_status === 'EDIT_CONFLICT'}
+    {draft && <GenerationDraft jobs={page?.items} jobId={draft.job_id} failed={draft.status === 'FAILED'} conflict={draft.application_status === 'EDIT_CONFLICT'}
       onReview={draft.guid_id == null ? null : () => {
         setDraft(null)
         onOpenGuide(draft.guid_id, draft.trigger)

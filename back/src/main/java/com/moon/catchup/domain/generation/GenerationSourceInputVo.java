@@ -1,5 +1,6 @@
 package com.moon.catchup.domain.generation;
 
+import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -15,6 +16,7 @@ import lombok.Getter;
 /** 선택한 소스의 식별자, 유형, 이름과 현재 상세 값을 보관한다. */
 @Getter
 public final class GenerationSourceInputVo {
+    private final Instant sourceUpdatedAt;
     private final long sourceId;
     private final SourceType sourceType;
     private final String name;
@@ -22,6 +24,7 @@ public final class GenerationSourceInputVo {
 
     /**
      * 선택한 소스의 메타데이터와 JSONB 상세 값을 복사한다.
+     * @param sourceUpdatedAt 소스 수정 시각. 이전 입력은 null
      * @param sourceId 선택한 소스 식별자
      * @param sourceType 선택한 소스 유형
      * @param name 선택한 소스 이름
@@ -29,10 +32,12 @@ public final class GenerationSourceInputVo {
      */
     @JsonCreator
     private GenerationSourceInputVo(
+            @JsonProperty("sourceUpdatedAt") Instant sourceUpdatedAt,
             @JsonProperty("sourceId") long sourceId,
             @JsonProperty("sourceType") SourceType sourceType,
             @JsonProperty("name") String name,
             @JsonProperty("details") Map<String, Object> details) {
+        this.sourceUpdatedAt = sourceUpdatedAt;
         this.sourceId = sourceId;
         this.sourceType = sourceType;
         this.name = name;
@@ -46,7 +51,7 @@ public final class GenerationSourceInputVo {
      * @param source 검증한 소스
      */
     private GenerationSourceInputVo(SourceEntity source) {
-        this(source.getId(), source.getType(), source.getName(), snapshot(source));
+        this(source.getUpdatedAt(), source.getId(), source.getType(), source.getName(), snapshot(source));
     }
 
     /** @return 지원자의 사실을 기록하는 유형인지 여부 */
@@ -95,5 +100,33 @@ public final class GenerationSourceInputVo {
             return items.stream().map(GenerationSourceInputVo::copyJsonValue).toList();
         }
         return value;
+    }
+
+    /**
+     * 이번 생성에만 사용할 검증된 상세 값으로 입력을 복사한다.
+     * @param updatedAt 저장 후 소스 시각
+     * @param details 답변을 합친 사실
+     * @return 원본과 독립된 생성 입력
+     */
+    public GenerationSourceInputVo withDetails(Instant updatedAt, Map<String, Object> details) {
+        return new GenerationSourceInputVo(updatedAt, this.sourceId, this.sourceType, this.name, details);
+    }
+
+    /**
+     * 본문 근거로 사용할 수 있고 값이 없는 필드만 반환한다.
+     * @return 진행 중인 이력의 종료일과 이전 규격 입력을 제외한 질문 대상
+     */
+    @JsonIgnore
+    public List<String> getMissingFields() {
+        if (this.sourceUpdatedAt == null) return List.of();
+        List<String> fieldList = switch (this.sourceType) {
+            case EXPERIENCE -> List.of("startMonth", "endMonth", "contribution", "outcome", "technologies");
+            case CAREER_HISTORY -> Boolean.TRUE.equals(this.details.get("ongoing"))
+                    ? List.of("role", "description") : List.of("role", "endMonth", "description");
+            case CERTIFICATION -> List.of("issuer");
+            default -> List.of();
+        };
+        return fieldList.stream().filter(field -> !this.details.containsKey(field)
+                || this.details.get(field) instanceof String text && text.isBlank()).toList();
     }
 }

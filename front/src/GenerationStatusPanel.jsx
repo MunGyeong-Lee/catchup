@@ -1,3 +1,4 @@
+import SourceClarification from './SourceClarification.jsx'
 import './GenerationStatusPanel.css'
 import { SectionMessage } from './UiFeedback.jsx'
 
@@ -22,7 +23,7 @@ function QualityReport({ quality }) {
 }
 
 // job is the response field of a successful generation job lookup.
-export default function GenerationStatusPanel({ job }) {
+export default function GenerationStatusPanel({ job, jobs }) {
   switch (job?.status) {
     case 'QUEUED':
       return <SectionMessage>초안 생성을 기다리고 있어요.</SectionMessage>
@@ -55,7 +56,7 @@ export default function GenerationStatusPanel({ job }) {
       )}
       <QualityReport quality={job.quality} />
       <ul className="generation-drafts" aria-label="생성 초안">
-        {drafts.map(({ target, content, source_ids: sourceIds, source_facts: facts, omitted }) => {
+        {drafts.map(({ target, content, source_ids: sourceIds, source_facts: facts, omitted, questions }) => {
           const { page_number: pageNumber, block_id: blockId, paragraph_id: paragraphId } = target
           const targetType = blockId === undefined ? '문단' : '블록'
           const targetId = blockId ?? paragraphId
@@ -71,6 +72,8 @@ export default function GenerationStatusPanel({ job }) {
               ))}
               {sourceIds === undefined && applied && <p>이전 작업에는 출처 기록이 없어요.</p>}
               {omitted && <p role="status">근거가 부족한 항목은 생략했어요. 이력·경험·자격증 중 추가할 소스가 있나요?</p>}
+              {questions?.map(question => <SourceClarification key={question.sourceId}
+                jobs={jobs} job={job} target={target} content={content} question={question} />)}
             </li>
           )
         })}

@@ -381,4 +381,32 @@ public class GenerationJobIntegrationTest {
         assertThat(result.propertyNames()).containsExactly("job_id");
         return UUID.fromString(result.get("job_id").asString());
     }
+
+    /** 답변 재사용을 막고 동의한 필드만 저장하며 최초 작업은 유지한다. */
+    @Test
+    public void clarifiesOnlyMissingFieldsInNewJob() {
+        HttpResponse<String> first = this.post(ALL).join();
+        this.verifyJob(first, 2);
+        UUID jobId = this.readJobId(this.jsonMapper.readTree(first.body()));
+        String request = """
+                {"scope":"SELECTED","targets":[{"page_number":1,"paragraph_id":2}],"regeneration_mode":"BODY",
+                 "clarification":{"job_id":"%s","sourceId":%d,"answers":[
+                   {"field":"startMonth","value":"2024-03","save":true},{"field":"endMonth","value":"2024-06"}]}}
+                """.formatted(jobId, this.sourceId);
+        for (String invalid : List.of(request.replace("2024-06", "2023-06"), request.replace("2024-03", "2024-13"),
+                request.replace("endMonth", "startMonth"), request.replace("endMonth", "contribution"),
+                request.replace("endMonth", "role"), request.replace("true", "1"))) {
+            assertThat(this.post(invalid).join().statusCode()).as(invalid).isEqualTo(400);
+        }
+        HttpResponse<String> second = this.post(request).join();
+        this.verifyJob(second, 1);
+        UUID nextId = this.readJobId(this.jsonMapper.readTree(second.body()));
+        assertThat(this.generationJobRepository.findById(nextId).orElseThrow().getInput().getTargetList()
+                .getFirst().getMaterialList().getFirst().getDetails()).containsEntry("endMonth", "2024-06");
+        assertThat(this.generationJobRepository.findById(jobId).orElseThrow().getInput().getTargetList()
+                .getFirst().getMaterialList().getFirst().getDetails()).doesNotContainKeys("startMonth", "endMonth");
+        assertThat(this.jdbcTemplate.queryForObject("SELECT details::text FROM sources WHERE source_id = ?",
+                String.class, this.sourceId)).contains("2024-03").doesNotContain("2024-06");
+        assertThat(this.post(request).join().statusCode()).isEqualTo(409);
+    }
 }

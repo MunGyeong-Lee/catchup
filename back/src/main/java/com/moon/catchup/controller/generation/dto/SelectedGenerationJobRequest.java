@@ -28,4 +28,10 @@ public final class SelectedGenerationJobRequest extends GenerationJobRequest {
             requiredMode = Schema.RequiredMode.REQUIRED))
     @NotEmpty
     private List<@NotNull @Valid GenerationTargetRequest> targetList;
+
+    /** 선택한 위치에서만 사용하는 답변 */
+    @JsonProperty
+    @Schema(description = "완료한 작업의 위치 한 곳에 대한 선택 답변")
+    @Valid
+    private SourceClarificationRequest clarification;
 }

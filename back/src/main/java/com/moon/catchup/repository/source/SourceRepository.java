@@ -1,5 +1,6 @@
 package com.moon.catchup.repository.source;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -125,4 +126,12 @@ public interface SourceRepository extends OwnedRepository<SourceEntity> {
     @Query("SELECT item FROM SourceEntity item WHERE item.analysisKey = :key AND " + OWNER_CONDITION
             + " ORDER BY item.analysisRequestedAt DESC, item.id DESC LIMIT 1")
     public Optional<SourceEntity> getCachedAnalysis(String key);
+
+    /**
+     * 잠근 소스의 수정 후 시각을 DB 정밀도로 조회한다.
+     * @param id 현재 소유자의 소스
+     * @return 원본 저장 후 다음 보완의 기준 시각
+     */
+    @Query("SELECT item.updatedAt FROM SourceEntity item WHERE item.id = :id AND " + OWNER_CONDITION)
+    public Instant getStoredUpdatedAt(@Param("id") long id);
 }

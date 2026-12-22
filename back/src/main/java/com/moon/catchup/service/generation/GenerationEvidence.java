@@ -48,6 +48,9 @@ public final class GenerationEvidence {
                 case CERTIFICATION -> {
                     if (details.get("name") instanceof String name && details.get("issuedOn") instanceof String date) {
                         this.facts.put(prefix + "certificate", name + " " + date.replace('-', '.'));
+                        if (details.get("issuer") instanceof String issuer && !issuer.isBlank()) {
+                            this.facts.put(prefix + "certificate.issuer", issuer.strip());
+                        }
                     }
                 }
                 case CAREER_HISTORY -> this.add(prefix + "career", details,
@@ -120,7 +123,7 @@ public final class GenerationEvidence {
                 형식 예시 [12:experience]저는 중복 조회를 제거했습니다.|[12:experience]그 결과 응답 시간을 줄였습니다.
                 한 문장에는 한 키의 사실만 담고 원문의 핵심어, 회사, 기술, 숫자와 단위를 지킨다. 키만 나열하지 않는다.
                 원문에 있는 명사와 동작을 중심으로 조사, 어미, 문장 순서와 연결 표현을 다듬는다.
-                자격증은 예외로 12:certificate처럼 키만 쓴다. 서버가 자격증명과 취득일을 함께 채운다.
+                자격증명과 취득일은 예외로 12:certificate처럼 키만 쓴다. 발급 기관은 [12:certificate.issuer] 뒤에 적는다. 서버가 자격증명과 취득일을 함께 채운다.
                 직접 입력, 문체, 예시, 기존 본문, 참조와 분석은 표현만 참고한다. 근거가 부족한 항목은 ?로 표시한다.
                 허용한 사실 목록: """ + JsonMapper.shared().writeValueAsString(this.facts);
     }

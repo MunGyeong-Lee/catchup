@@ -1,5 +1,6 @@
 package com.moon.catchup.service.generation;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -9,6 +10,7 @@ import java.util.UUID;
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.common.security.CurrentUser;
+import com.moon.catchup.controller.generation.dto.SourceClarificationRequest;
 import com.moon.catchup.domain.generation.GenerationEvidenceVo;
 import com.moon.catchup.domain.generation.GenerationInputVo;
 import com.moon.catchup.domain.generation.GenerationJobApplicationStatus;
@@ -40,6 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class GenerationJobStorageService {
     private final GenerationJobRepository generationJobRepository;
+    private final SourceClarificationService sourceClarificationService;
     private final GenerationEventRepository generationEventRepository;
     private final GuidRepository guidRepository;
     private final GuidService guidService;
@@ -134,12 +137,12 @@ public class GenerationJobStorageService {
             evidenceList.add(evidence.result().withQuality(quality));
             if (!text.isBlank()) bodyList.add(GuidBodyVo.of(position.getPageNumber(), targetId, text));
         }
-        job.recordEvidence(evidenceList);
         boolean applied = !bodyList.isEmpty() && job.getGuidId() != null && (input.getRegenerationMode() == null
                 ? this.guidService.updateGeneratedBodies(job.getDocumentId(), input.getGuidType(),
                         job.getRequestedDocumentUpdatedAt(), bodyList)
                 : this.guidService.updateGeneratedBodies(job.getDocumentId(), input.getGuidType(),
                         job.getRequestedDocumentUpdatedAt(), bodyList, true));
+        this.recordResult(job, evidenceList, applied);
         job.markSucceeded(applicationStatus(bodyList, applied), draftList);
         this.publishChange(job);
     }
@@ -175,9 +178,9 @@ public class GenerationJobStorageService {
                         referenceIdList, design, changedBodyList)
                 : this.guidService.updateGeneratedPortfolio(job.getDocumentId(), job.getRequestedDocumentUpdatedAt(),
                         referenceIdList, design, changedBodyList, true));
-        job.recordEvidence(applied ? evidenceList : evidenceList.stream()
+        this.recordResult(job, applied ? evidenceList : evidenceList.stream()
                 .map(evidence -> GenerationEvidenceVo.of(evidence.getSourceFacts(), evidence.isOmitted())
-                        .withQuality(evidence.getQuality())).toList());
+                        .withQuality(evidence.getQuality())).toList(), applied);
         job.markSucceeded(applicationStatus(changedBodyList, applied), bodyList.stream().map(GuidBodyVo::getText).toList());
         this.publishChange(job);
     }
@@ -266,5 +269,39 @@ public class GenerationJobStorageService {
      * @param jobId 접수된 작업 UUID
      */
     public record JobQueued(UUID jobId) {
+    }
+
+    /**
+     * 완료한 작업의 질문을 검증하고 원본 동의분과 새 생성 입력을 함께 확정한다.
+     * @param requesterId 로그인 사용자
+     * @param connectionId 현재 연결
+     * @param input 최신 가이드의 선택 위치
+     * @param clarification 필드별 답변
+     * @return 새 생성 작업 UUID
+     * @throws ApiException 이전 결과나 원본이 달라졌거나 허용하지 않은 답변인 경우
+     */
+    @Transactional
+    public UUID createClarified(UUID requesterId, UUID connectionId, GenerationInputVo input,
+                                SourceClarificationRequest clarification) {
+        GenerationJobEntity previous = this.generationJobRepository
+                .findByJobIdAndRequesterId(clarification.getJobId(), requesterId)
+                .orElseThrow(() -> new ApiException(ErrorCode.GENERATION_JOB_NOT_FOUND));
+        this.guidRepository.findForShareByGuidId(input.getDocumentId())
+                .filter(guid -> guid.getUpdatedAt().equals(input.getRequestedDocumentUpdatedAt()))
+                .orElseThrow(() -> new ApiException(ErrorCode.GUID_BODY_CONFLICT));
+        GenerationInputVo clarified = this.sourceClarificationService.apply(previous, input, clarification);
+        return this.create(requesterId, connectionId, clarified);
+    }
+
+    /**
+     * 반영 시에는 DB 정밀도의 저장 시각, 생략 시에는 접수 시각을 근거에 남긴다.
+     * @param job 완료할 작업
+     * @param evidenceList 위치별 근거
+     * @param applied 실제 반영 성공 여부
+     */
+    private void recordResult(GenerationJobEntity job, List<GenerationEvidenceVo> evidenceList, boolean applied) {
+        Instant updatedAt = applied ? this.guidRepository.getStoredUpdatedAt(job.getDocumentId())
+                : job.getRequestedDocumentUpdatedAt();
+        job.recordEvidence(evidenceList.stream().map(item -> item.withResultUpdatedAt(updatedAt)).toList());
     }
 }

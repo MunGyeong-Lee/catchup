@@ -74,4 +74,22 @@ public class GenerationEvidenceTest {
         assertThat(GenerationClaimVerifier.supports("응답 시간을 230ms에서 820ms로 줄였습니다.", fact)).isFalse();
         assertThat(GenerationClaimVerifier.supports("응답 시간을 820초에서 230초로 줄였습니다.", fact)).isFalse();
     }
+
+    /** 입력된 값과 진행 중인 이력의 종료일은 묻지 않으며 이전 작업의 입력도 그대로 둔다. */
+    @Test
+    public void asksOnlyMissingUsableFacts() {
+        GenerationTargetInputVo target = JsonMapper.shared().readValue("""
+                {"materialList":[{"sourceId":1,"sourceUpdatedAt":"2026-01-01T00:00:00Z",
+                "sourceType":"CAREER_HISTORY","name":"개발","details":{"ongoing":true,"role":"개발자"}},
+                {"sourceId":2,"sourceUpdatedAt":"2026-01-01T00:00:00Z","sourceType":"EXPERIENCE",
+                "name":"검색","details":{"contribution":"검색 구현","endMonth":"2024-06"}},
+                {"sourceId":3,"sourceUpdatedAt":"2026-01-01T00:00:00Z","sourceType":"CERTIFICATION",
+                "name":"자격","details":{"name":"SQLD","issuedOn":"2024-06-21","issuer":"데이터원"}}]}
+                """, GenerationTargetInputVo.class);
+        assertThat(target.getMaterialList().getFirst().getMissingFields()).containsExactly("description");
+        assertThat(target.getMaterialList().get(1).getMissingFields()).containsExactly("startMonth", "outcome", "technologies");
+        assertThat(target.getMaterialList().getLast().getMissingFields()).isEmpty();
+        assertThat(this.target().getMaterialList().getFirst().getMissingFields()).isEmpty();
+        assertThat(new GenerationEvidence(target).resolve("[3:certificate.issuer]데이터원")).isEqualTo("데이터원");
+    }
 }

@@ -110,4 +110,14 @@ public final class GenerationInputVo {
         return new GenerationInputVo(this.documentId, this.guidType, this.title, this.requestedDocumentUpdatedAt,
                 this.targetList, this.contextList, this.selected, this.portfolio, mode, instructions);
     }
+
+    /**
+     * 단일 보완 대상만 교체하며 기존 문맥과 배치 권한을 유지한다.
+     * @param target 답변을 반영한 선택 위치
+     * @return 새 작업 입력
+     */
+    public GenerationInputVo withClarifiedTarget(GenerationTargetInputVo target) {
+        return new GenerationInputVo(this.documentId, this.guidType, this.title, this.requestedDocumentUpdatedAt,
+                List.of(target), this.contextList, true, this.portfolio, this.regenerationMode, this.instructions);
+    }
 }

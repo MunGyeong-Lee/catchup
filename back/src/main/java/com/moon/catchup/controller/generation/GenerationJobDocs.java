@@ -30,6 +30,10 @@ public interface GenerationJobDocs {
             새 그리드형 AI 초안은 빈 자유 배치 영역과 기본 디자인 요청으로 시작합니다. 작성 계획을 저장한 뒤
             제목·부제·본문 서식, 목록, 구분선과 카드, 다단·표·태그·타임라인을 편집 가능한 요소로 생성합니다.
             다단·표·태그·타임라인은 METRIC_CARD의 variant와 items로 저장합니다. 등록 사진과 고정 요소를 유지합니다.
+            SELECTED 위치 한 곳에는 clarification으로 이전 성공 작업의 job_id, sourceId, answers를 보낼 수 있습니다.
+            answers는 질문에 있는 field와 value, 선택 save(기본 false)로 구성합니다. 명시한 true만 접수와 함께 저장하며
+            나머지는 새 작업 입력에서만 사용합니다. 반영한 본문은 BODY, 생략한 위치는 최초 생성으로 요청합니다.
+            기존 문서·소스 변경, 중복 필드, 잘못된 기간, 추가 지침 및 배치 변경은 허용하지 않습니다.
             전체는 {"scope":"ALL"}이며 targets 키를 허용하지 않습니다.
             선택은 {"scope":"SELECTED","targets":[{"page_number":1,"block_id":2}]}처럼 지정합니다.
             자유 배치 포트폴리오는 AI 작성 블록만 대상으로 하며 문서 디자인 요청 또는 참조 파일이 필요합니다.
@@ -73,9 +77,9 @@ public interface GenerationJobDocs {
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
     @ApiResponse(responseCode = "403", description = "AI_CONNECTION_FORBIDDEN · 로컬 출처 위반, AI_GENERATION_PLAN_ACCESS_REQUIRED · 미연결, 소유자 불일치 또는 권한 부족",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
-    @ApiResponse(responseCode = "404", description = "GUID_NOT_FOUND 또는 SOURCE_NOT_FOUND · 가이드 또는 선택 소스 없음",
+    @ApiResponse(responseCode = "404", description = "GENERATION_JOB_NOT_FOUND, GUID_NOT_FOUND 또는 SOURCE_NOT_FOUND · 가이드 또는 선택 소스 없음",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
-    @ApiResponse(responseCode = "409", description = "GENERATION_JOB_DUPLICATE · 같은 사용자, 가이드, 대상 집합의 대기 또는 실행 작업 존재",
+    @ApiResponse(responseCode = "409", description = "SOURCE_CLARIFICATION_CONFLICT 또는 GUID_BODY_CONFLICT · 원본 변경, GENERATION_JOB_DUPLICATE · 같은 사용자, 가이드, 대상 집합의 대기 또는 실행 작업 존재",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))
     @ApiResponse(responseCode = "503", description = "AI_CONNECTION_UNAVAILABLE · 연결 저장소 읽기 실패",
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseVo.class)))

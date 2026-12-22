@@ -14,6 +14,7 @@ import com.moon.catchup.domain.generation.GenerationJobFailureReason;
 import com.moon.catchup.domain.generation.GenerationJobStatus;
 import com.moon.catchup.domain.generation.GenerationJobStatusVo;
 import com.moon.catchup.domain.generation.GenerationQualityVo;
+import com.moon.catchup.domain.generation.GenerationSourceInputVo;
 import com.moon.catchup.domain.generation.GenerationTargetVo;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
@@ -70,7 +71,9 @@ public final class GenerationJobStatusResponse {
         this.result = this.status == GenerationJobStatus.SUCCEEDED
                 ? new Result(vo.getApplicationStatus(), IntStream.range(0, this.targets.size())
                         .mapToObj(index -> new Draft(this.appliedTarget(vo, index), vo.getDraftContentList().get(index),
-                                vo.getEvidenceList() == null ? null : vo.getEvidenceList().get(index)))
+                                vo.getEvidenceList() == null ? null : vo.getEvidenceList().get(index),
+                                vo.getApplicationStatus() == GenerationJobApplicationStatus.EDIT_CONFLICT
+                                        ? List.of() : vo.getQuestionSourceList().get(index)))
                         .toList()) : null;
         this.failure = this.status == GenerationJobStatus.FAILED ? new Failure(vo.getFailureReason()) : null;
     }
@@ -180,13 +183,21 @@ public final class GenerationJobStatusResponse {
         @Schema(description = "소스 ID별로 문장 검증에 사용한 원문. 고정 문구 및 미선택 소스 제외")
         private final Map<Long, String> sourceFacts;
 
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        @Schema(description = "선택한 사실 소스별 누락 필드. 답하지 않아도 기존 결과를 유지합니다.")
+        private final List<SourceQuestionResponse> questions;
+
         /**
          * 해당 위치의 초안과 출처만 공개한다.
          * @param target 접수 위치
          * @param content 검증된 본문
+         * @param sources 누락 필드가 있는 사실 소스
          * @param evidence 대상별 근거. 이전 작업은 null
          */
-        private Draft(Target target, String content, GenerationEvidenceVo evidence) {
+        private Draft(Target target, String content, GenerationEvidenceVo evidence,
+                      List<GenerationSourceInputVo> sources) {
+            this.questions = evidence == null || evidence.getResultUpdatedAt() == null ? List.of()
+                    : sources.stream().map(SourceQuestionResponse::from).toList();
             this.target = target;
             this.content = content;
             this.sourceIds = evidence == null ? null : evidence.getSourceIds();
