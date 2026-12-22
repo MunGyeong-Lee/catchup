@@ -75,7 +75,14 @@ public class SocialProviderClientImpl implements SocialProviderClient {
                 .queryParam("response_type", "code").queryParam("client_id", "{id}")
                 .queryParam("redirect_uri", "{redirect}").queryParam("state", "{state}");
         if (provider == SocialProvider.GOOGLE) {
-            url.queryParam("scope", "openid email");
+            url.queryParam("scope", "openid email profile");
+        }
+        if (state.startsWith("withdraw.") || state.startsWith("link.")) {
+            switch (provider) {
+                case GOOGLE -> url.queryParam("prompt", "select_account").queryParam("max_age", "0");
+                case KAKAO -> url.queryParam("prompt", "login");
+                case NAVER -> url.queryParam("auth_type", "reauthenticate");
+            }
         }
         if (provider != SocialProvider.NAVER) {
             url.queryParam("code_challenge_method", "S256").queryParam("code_challenge", this.challenge(verifier));
@@ -143,7 +150,8 @@ public class SocialProviderClientImpl implements SocialProviderClient {
     private SocialProfileVo profile(SocialProvider provider, JsonNode profile) {
         return switch (provider) {
             case GOOGLE -> SocialProfileVo.of(this.text(profile, "sub"),
-                    profile.path("email_verified").equals(BooleanNode.TRUE) ? this.text(profile, "email") : null);
+                    profile.path("email_verified").equals(BooleanNode.TRUE) ? this.text(profile, "email") : null,
+                    this.text(profile, "name"), this.text(profile, "picture"));
             case KAKAO -> {
                 JsonNode id = profile.path("id");
                 if (!id.isIntegralNumber() || !id.canConvertToLong() || id.longValue() <= 0) {
@@ -152,14 +160,19 @@ public class SocialProviderClientImpl implements SocialProviderClient {
                 JsonNode account = profile.path("kakao_account");
                 boolean verified = account.path("is_email_valid").equals(BooleanNode.TRUE)
                         && account.path("is_email_verified").equals(BooleanNode.TRUE);
-                yield SocialProfileVo.of(Long.toString(id.longValue()), verified ? this.text(account, "email") : null);
+                JsonNode details = account.path("profile");
+                yield SocialProfileVo.of(Long.toString(id.longValue()), verified ? this.text(account, "email") : null,
+                        this.text(details, "nickname"), this.text(details, "profile_image_url"));
             }
             case NAVER -> {
                 if (!"00".equals(this.text(profile, "resultcode"))) {
                     throw new ApiException(ErrorCode.SOCIAL_PROVIDER_ERROR);
                 }
                 JsonNode account = profile.path("response");
-                yield SocialProfileVo.of(this.text(account, "id"), this.text(account, "email"));
+                String nickname = this.text(account, "nickname");
+                yield SocialProfileVo.of(this.text(account, "id"), this.text(account, "email"),
+                        nickname == null || nickname.isBlank() ? this.text(account, "name") : nickname,
+                        this.text(account, "profile_image"));
             }
         };
     }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { fetchSocialProviders, providerNames, startSocial, unlinkSocial } from './socialRequests.js'
+import Withdrawal from './Withdrawal.jsx'
 import './SocialAccounts.css'
 
 function useProviders() {
@@ -39,20 +40,26 @@ export function SocialLogin({ busy, onStart }) {
   const [settings, retry] = useProviders()
   if (!settings?.items) return <LoadingProviders failed={settings?.failed} retry={retry} />
   return <section className="social-login" aria-label="소셜 로그인">
-    <div className="provider-divider">또는</div>
-    <small>기존 회원은 로그인 후 ‘계정 연동’에서 연결하세요. 소셜 로그인으로 새 계정이 생겨도 기존 계정과 자동으로 합쳐지지 않아요.</small>
-    {settings.items.map(({ provider, configured }) => (
-      <button key={provider} type="button" data-provider={provider} disabled={!configured || busy}
-        aria-label={providerNames[provider] + '로 계속하기'} onClick={() => onStart(provider)}>
-        <ProviderMark provider={provider} />
-        {providerNames[provider]}로 계속하기
-        {!configured && <small>설정 필요</small>}
-      </button>
-    ))}
+    <div className="provider-divider">소셜 계정으로 계속하기</div>
+    {settings.items.some(item => item.configured) &&
+      <small>기존 회원은 로그인 후 ‘계정 연동’에서 연결하세요.<br />처음 이용하면 별도 계정이 만들어져요.</small>}
+    <div className="provider-options">
+      {settings.items.map(({ provider, configured }) => (
+        <button key={provider} type="button" data-provider={provider} disabled={!configured || busy}
+          aria-label={providerNames[provider] + '로 계속하기'} onClick={() => onStart(provider)}>
+          <ProviderMark provider={provider} />
+          <span>{providerNames[provider]}</span>
+          {!configured && <small>준비 중</small>}
+        </button>
+      ))}
+    </div>
+    {settings.items.every(item => !item.configured) &&
+      <small>아직 소셜 로그인을 사용할 수 없어요. 이메일로 로그인해 주세요.</small>}
   </section>
 }
 
-export function SocialAccounts({ user, onClose }) {
+export function SocialAccounts({ user, onClose, initialToken, onWithdrawn }) {
+  const [withdrawing, setWithdrawing] = useState(Boolean(initialToken))
   const ref = useRef(null)
   const [settings, retry] = useProviders()
   const [busy, setBusy] = useState(false)
@@ -86,9 +93,11 @@ export function SocialAccounts({ user, onClose }) {
   const singleLogin = settings?.items && !settings.passwordEnabled && settings.items.filter(item => item.linked).length === 1
   return <dialog ref={ref} className="social-dialog" aria-labelledby="social-account-title"
     onCancel={event => { event.preventDefault(); if (!busy) onClose() }}>
-    <h2 id="social-account-title">소셜 계정 연동</h2>
-    <p className="social-owner">{user.email ?? '소셜 계정'}</p>
-    {confirm ? <>
+    <h2 id="social-account-title">{withdrawing ? '회원 탈퇴' : '소셜 계정 연동'}</h2>
+    <p className="social-owner">{[user.name, user.email].filter(Boolean).join(' · ') || user.providerLabel || '내 계정'}</p>
+    {withdrawing ? (settings?.items
+      ? <Withdrawal {...{ settings, initialToken, onClose, onWithdrawn, busy, setBusy }} />
+      : <LoadingProviders failed={settings?.failed} retry={retry} />) : confirm ? <>
       <p>{providerNames[confirm]} 연동을 해제할까요? 다시 연결하기 전까지 이 로그인 방법을 사용할 수 없어요.</p>
       <div className="social-actions">
         <button type="button" disabled={busy} onClick={() => { setConfirm(null); setError('') }}>취소</button>
@@ -113,9 +122,13 @@ export function SocialAccounts({ user, onClose }) {
           </div>
         ))}
       {singleLogin && <small>다른 로그인 방법을 추가한 뒤 마지막 연동을 해제할 수 있어요.</small>}
-      <button className="button-muted" disabled={busy} type="button" onClick={onClose}>닫기</button>
     </>}
     {message && <p role="status">{message}</p>}
     {error && <p role="alert">{error}</p>}
+    {!withdrawing && !confirm && <div className="social-footer">
+      <button className="button-muted" disabled={busy} type="button" onClick={onClose}>닫기</button>
+      <button type="button" className="withdrawal-start" disabled={busy || !settings?.items}
+        onClick={() => { setWithdrawing(true); setError(''); setMessage('') }}>회원 탈퇴</button>
+    </div>}
   </dialog>
 }

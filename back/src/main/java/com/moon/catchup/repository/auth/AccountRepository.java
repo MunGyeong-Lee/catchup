@@ -17,15 +17,16 @@ public interface AccountRepository extends JpaRepository<AccountEntity, UUID> {
      * 중복 예외의 상세 정보에 계정 정보가 포함되지 않도록 충돌한 행은 생략한다.
      * @param id 계정 식별자
      * @param email 정규화된 이메일
-     * @param passwordHash 단방향 해시
+     * @param passwordHash 단방향 해시 또는 소셜 전용 계정의 null
+     * @param name 표시 이름 또는 null
      * @return 등록 1건 또는 중복 0건
      */
     @Modifying
     @NativeQuery("""
-            INSERT INTO catchup_users(user_id, email, password_hash) VALUES (:id, :email, :passwordHash)
+            INSERT INTO catchup_users(user_id, email, password_hash, name) VALUES (:id, :email, :passwordHash, :name)
             ON CONFLICT (email) DO NOTHING
             """)
-    public int create(UUID id, String email, String passwordHash);
+    public int create(UUID id, String email, String passwordHash, String name);
 
     /**
      * 로그인할 이메일을 조회한다.

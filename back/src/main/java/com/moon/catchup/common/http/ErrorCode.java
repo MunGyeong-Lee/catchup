@@ -10,9 +10,16 @@ import org.springframework.http.HttpStatus;
 public enum ErrorCode {
 
     // 4xx 요청 오류
+    WITHDRAWAL_INVALID(HttpStatus.FORBIDDEN, "본인 확인에 실패했거나 확인 시간이 지났어요. 다시 인증해 주세요."),
+    WITHDRAWAL_BUSY(HttpStatus.CONFLICT, "진행 중인 요청이나 작업이 끝난 후 다시 시도해 주세요."),
     UNAUTHENTICATED(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다."),
     INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "이메일 또는 비밀번호를 확인해 주세요."),
     EMAIL_ALREADY_REGISTERED(HttpStatus.CONFLICT, "이미 가입한 이메일입니다."),
+    MERGE_INVALID(HttpStatus.FORBIDDEN, "통합 요청이 만료되었거나 계정이 변경됐어요. 다시 연동해 주세요."),
+    MERGE_PASSWORD(HttpStatus.FORBIDDEN, "현재 일반 계정의 비밀번호를 확인해 주세요."),
+    MERGE_UNSUPPORTED(HttpStatus.CONFLICT, "일반 계정에서 로그인 수단이 하나인 소셜 전용 계정만 통합할 수 있어요."),
+    MERGE_BUSY(HttpStatus.CONFLICT, "진행 중인 생성, 업로드 또는 인증 작업이 끝나면 다시 시도해 주세요."),
+    MERGE_CHANGED(HttpStatus.CONFLICT, "자료 수가 변경됐어요. 계정 연동을 다시 시작해 확인해 주세요."),
     SOCIAL_BUSY(HttpStatus.TOO_MANY_REQUESTS, "인증 진행 중인 요청이 많습니다. 잠시 후 다시 시도해 주세요."),
     SOCIAL_DISABLED(HttpStatus.SERVICE_UNAVAILABLE, "이 로그인 제공자의 앱 설정이 필요합니다."),
     SOCIAL_PROVIDER_ERROR(HttpStatus.BAD_GATEWAY, "소셜 계정 정보를 확인하지 못했습니다. 다시 시도해 주세요."),

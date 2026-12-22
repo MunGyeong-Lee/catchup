@@ -10,12 +10,15 @@ import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.common.http.ResponseVo;
 import com.moon.catchup.common.security.CurrentUser;
 import com.moon.catchup.common.security.SessionToken;
+import com.moon.catchup.controller.auth.dto.AccountMergeResponse;
 import com.moon.catchup.controller.auth.dto.AccountResponse;
 import com.moon.catchup.controller.auth.dto.SocialCallbackRequest;
 import com.moon.catchup.controller.auth.dto.SocialListResponse;
 import com.moon.catchup.controller.auth.dto.SocialProviderResponse;
 import com.moon.catchup.controller.auth.dto.SocialStartResponse;
+import com.moon.catchup.controller.auth.dto.WithdrawalProofResponse;
 import com.moon.catchup.domain.auth.SocialAttemptVo;
+import com.moon.catchup.domain.auth.SocialAuthResultVo;
 import com.moon.catchup.domain.auth.SocialProvider;
 import com.moon.catchup.domain.auth.UserSessionVo;
 import com.moon.catchup.service.auth.SocialAccountService;
@@ -76,20 +79,38 @@ public class SocialAuthController implements SocialAuthDocs {
         return this.start(provider, request, response, CurrentUser.session());
     }
 
-    /** 소셜 로그인 또는 연동 완료 */
+    /** 회원 탈퇴 소셜 재인증 시작 */
+    @Override
+    @PostMapping("/{provider}/withdrawal")
+    public ResponseVo withdrawal(@PathVariable String provider, HttpServletRequest request, HttpServletResponse response) {
+        String browserId = UUID.randomUUID().toString();
+        String url = this.socialAuthService.startWithdrawal(providerOf(provider), request.getHeader(HttpHeaders.ORIGIN),
+                browserId, CurrentUser.session());
+        response.addHeader(HttpHeaders.SET_COOKIE, browserCookie(provider, browserId, request.isSecure()));
+        return ResponseVo.buildResponse(new SocialStartResponse(url));
+    }
+
+    /** 소셜 로그인, 연동 또는 탈퇴 재인증 완료 */
     @Override
     @PostMapping(path = "/{provider}/callback", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseVo callback(@PathVariable String provider, @Valid @RequestBody SocialCallbackRequest req,
                                @CookieValue(name = BROWSER_COOKIE, required = false) String browserId,
                                HttpServletRequest request, HttpServletResponse response) {
         UserSessionVo current = CurrentUser.session();
-        UserSessionVo result = this.socialAuthService.complete(providerOf(provider), request.getHeader(HttpHeaders.ORIGIN),
+        if (req.getState().startsWith("withdraw.")) {
+            UUID token = this.socialAuthService.completeWithdrawal(providerOf(provider), request.getHeader(HttpHeaders.ORIGIN),
+                    browserId, req.getState(), req.getCode(), req.getError() != null, current);
+            response.addHeader(HttpHeaders.SET_COOKIE, browserCookie(provider, "", request.isSecure()));
+            return ResponseVo.buildResponse(new WithdrawalProofResponse(token));
+        }
+        SocialAuthResultVo result = this.socialAuthService.complete(providerOf(provider), request.getHeader(HttpHeaders.ORIGIN),
                 browserId, req.getState(), req.getCode(), req.getError() != null, current);
         if (current == null) {
-            response.addHeader(HttpHeaders.SET_COOKIE, SessionCookie.build(this.sessionToken.issue(result), request.isSecure()));
+            response.addHeader(HttpHeaders.SET_COOKIE, SessionCookie.build(this.sessionToken.issue(result.getAccount()), request.isSecure()));
         }
         response.addHeader(HttpHeaders.SET_COOKIE, browserCookie(provider, "", request.isSecure()));
-        return ResponseVo.buildResponse(AccountResponse.from(result));
+        if (result.getMerge() != null) return ResponseVo.buildResponse(AccountMergeResponse.from(result.getMerge()));
+        return ResponseVo.buildResponse(AccountResponse.from(result.getAccount()));
     }
 
     /** 소셜 계정 연동 해제 */

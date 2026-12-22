@@ -2,9 +2,30 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { observeSession, requestAccount, resetSessionRevision } from './apiFetch.js'
 import { SessionContext } from './sessionContext.js'
 import { SocialAccounts, SocialLogin } from './SocialAccounts.jsx'
-import { finishSocial, providerNames, startSocial } from './socialRequests.js'
+import { fetchSocialProviders, finishSocial, providerNames, startSocial } from './socialRequests.js'
 import catchupBottle from './assets/catchup-bottle.png'
+import AccountMerge from './AccountMerge.jsx'
+import AccountField from './AccountField.jsx'
 import './SessionGate.css'
+
+const rememberedEmailKey = 'catchup.rememberedEmail'
+
+function readRememberedEmail() {
+  try {
+    return localStorage.getItem(rememberedEmailKey) || ''
+  } catch {
+    return ''
+  }
+}
+
+function rememberEmail(email) {
+  try {
+    if (email) localStorage.setItem(rememberedEmailKey, email)
+    else localStorage.removeItem(rememberedEmailKey)
+  } catch {
+    // Browser storage may be disabled. Login must still work.
+  }
+}
 
 const expiredMessage = '로그인 시간이 만료됐어요. 다시 로그인해 주세요.'
 const accountErrors = {
@@ -15,7 +36,9 @@ const accountErrors = {
 
 function AccountForm({ onLogin, message }) {
   const [signup, setSignup] = useState(false)
-  const [email, setEmail] = useState('')
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState(readRememberedEmail)
+  const [remember, setRemember] = useState(Boolean(email))
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -45,12 +68,15 @@ function AccountForm({ onLogin, message }) {
     }
     setBusy(true)
     try {
-      const account = await requestAccount(signup ? 'signup' : 'login', { email: email.trim(), password })
+      const credentials = { email: email.trim(), password }
+      if (signup && name.trim()) credentials.name = name.trim()
+      const account = await requestAccount(signup ? 'signup' : 'login', credentials)
       if (signup) {
         setNotice('가입이 완료됐어요. 새 계정으로 로그인해 주세요.')
         setSignup(false)
         setPassword('')
       } else {
+        if (remember) rememberEmail(account.email)
         onLogin(account)
       }
     } catch (failure) {
@@ -62,23 +88,37 @@ function AccountForm({ onLogin, message }) {
 
   return <form onSubmit={submit} className="session-form">
     <h1>{signup ? '회원가입' : '로그인'}</h1>
-    <p>Catchup 계정으로 나만의 자료와 문서를 관리하세요. ChatGPT는 로그인 후 AI 설정에서 연결할 수 있어요.</p>
-    <label>이메일<input type="email" name="email" autoComplete="username" required maxLength={254}
-      value={email} onChange={event => setEmail(event.target.value)} disabled={busy} /></label>
-    <label>비밀번호<input type="password" name="password" autoComplete={signup ? 'new-password' : 'current-password'}
-      required maxLength={128} value={password} onChange={event => setPassword(event.target.value)} disabled={busy} /></label>
+    <div className="account-fields" key={signup ? 'signup' : 'login'}>
+      {signup && <AccountField name="name" label="이름 또는 닉네임 (선택)" value={name} onChange={setName} busy={busy} />}
+      <AccountField name="email" label="이메일" value={email} onChange={setEmail} busy={busy} />
+      <AccountField name="password" label="비밀번호" value={password} onChange={setPassword}
+        signup={signup} busy={busy} />
+    </div>
+    {!signup && <label className="remember-email">
+      <input type="checkbox" checked={remember} disabled={busy} onChange={event => {
+        setRemember(event.target.checked)
+        if (!event.target.checked) rememberEmail('')
+      }} />
+      아이디 기억하기
+    </label>}
     {signup && <small>10~128자, 공백만 입력할 수 없어요.</small>}
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     <button type="submit" className="button-large button-primary" disabled={busy}>
       {busy ? '처리 중…' : signup ? '회원가입' : '로그인'}
     </button>
-    <button type="button" className="button-muted" disabled={busy} onClick={() => {
-      setSignup(!signup)
-      setError('')
-      setNotice('')
-      setPassword('')
-    }}>{signup ? '로그인으로 돌아가기' : '회원가입'}</button>
+    <div className="account-switch">
+      {signup ? '이미 계정이 있으신가요?' : '아직 계정이 없으신가요?'}
+      <button type="button" disabled={busy} onClick={() => {
+        setSignup(!signup)
+        setError('')
+        setNotice('')
+        setName('')
+        setEmail(signup ? readRememberedEmail() : '')
+        setRemember(signup && Boolean(readRememberedEmail()))
+        setPassword('')
+      }}>{signup ? '로그인으로 돌아가기' : '회원가입'}</button>
+    </div>
     {!signup && <SocialLogin busy={busy} onStart={loginWithSocial} />}
   </form>
 }
@@ -100,6 +140,20 @@ export default function SessionGate({ children, takeSocialCallback }) {
   }, [])
 
   const user = session?.user
+  useEffect(() => {
+    if (!user || user.name || user.email || user.providerLabel) return
+    const controller = new AbortController()
+    fetchSocialProviders(controller.signal).then(({ items }) => {
+      const linked = items.find(item => item.linked)
+      if (!linked || controller.signal.aborted) return
+      const providerLabel = providerNames[linked.provider] + ' 사용자'
+      setSession(current => current?.user === user ? { ...current, user: { ...user, providerLabel } } : current)
+    }).catch(() => {
+      // Keep the generic account label when provider settings are unavailable.
+    })
+    return () => controller.abort()
+  }, [user])
+
   const verify = useCallback(async () => {
     check.current?.abort()
     const controller = new AbortController()
@@ -110,6 +164,13 @@ export default function SessionGate({ children, takeSocialCallback }) {
       try {
         const account = await finishSocial(callback, controller.signal)
         if (controller.signal.aborted) return
+        if (account.token || account.merge) {
+          const current = await requestAccount('me', null, controller.signal)
+          if (controller.signal.aborted) return
+          replaceSession(current ? { user: current } : { message: expiredMessage })
+          if (current) setShowSocial(account)
+          return
+        }
         const text = providerNames[callback.provider.toUpperCase()] + ' 인증을 완료했어요.'
         replaceSession({ user: account, initialToast: { id: 'social', kind: 'success', text } })
         channel.current.postMessage('changed')
@@ -178,11 +239,23 @@ export default function SessionGate({ children, takeSocialCallback }) {
   }
 
   if (user) {
-    return <SessionContext.Provider key={user.user_id} value={{
+    return <SessionContext.Provider key={user.user_id + (session.merged ? '-merged' : '')} value={{
       user, logout, loggingOut, logoutFailed, initialToast: session.initialToast, openSocial: () => setShowSocial(true),
     }}>
       {children}
-      {showSocial && <SocialAccounts user={user} onClose={() => setShowSocial(false)} />}
+      {showSocial?.merge && <AccountMerge preview={showSocial.merge} email={user.email}
+        onClose={() => setShowSocial(false)} onMerged={provider => {
+          replaceSession({ user, merged: true, initialToast: {
+            id: 'merged', kind: 'success', text: provider + ' 계정을 통합했어요.',
+          } })
+          channel.current.postMessage('changed')
+        }} />}
+      {showSocial && !showSocial.merge && <SocialAccounts user={user} initialToken={showSocial.token} onClose={() => setShowSocial(false)}
+        onWithdrawn={pending => {
+          if (user.email && readRememberedEmail() === user.email) rememberEmail('')
+          replaceSession({ message: pending ? '탈퇴했어요. 남은 파일은 자동으로 다시 정리해요.' : '계정과 자료를 영구 삭제했어요.' })
+          channel.current.postMessage('changed')
+        }} />}
     </SessionContext.Provider>
   }
   return <main className="session-page">

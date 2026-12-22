@@ -5,15 +5,16 @@ CREATE TABLE IF NOT EXISTS catchup_users (
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- 소셜 전용 계정은 일반 로그인 자격을 저장하지 않는다. 기존 계정의 데이터는 그대로 유지한다.
-ALTER TABLE catchup_users ALTER COLUMN email DROP NOT NULL, ALTER COLUMN password_hash DROP NOT NULL;
+-- 소셜 계정의 연락처와 일반 계정의 비밀번호를 구분한다.
+ALTER TABLE catchup_users ALTER COLUMN email DROP NOT NULL, ALTER COLUMN password_hash DROP NOT NULL,
+    ADD COLUMN IF NOT EXISTS name varchar(50), ADD COLUMN IF NOT EXISTS profile_image_url text;
 DO 'BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = ''catchup_users''::regclass AND conname = ''catchup_users_credentials_check''
+        WHERE conrelid = ''catchup_users''::regclass AND conname = ''catchup_users_password_email_check''
     ) THEN
-        ALTER TABLE catchup_users ADD CONSTRAINT catchup_users_credentials_check
-            CHECK ((email IS NULL) = (password_hash IS NULL));
+        ALTER TABLE catchup_users DROP CONSTRAINT IF EXISTS catchup_users_credentials_check,
+            ADD CONSTRAINT catchup_users_password_email_check CHECK (password_hash IS NULL OR email IS NOT NULL);
     END IF;
 END';
 
@@ -195,3 +196,26 @@ ALTER TABLE upload_attempts ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES ca
 CREATE INDEX IF NOT EXISTS sources_owner_order_idx ON sources(owner_id, created_at DESC, source_id DESC);
 CREATE INDEX IF NOT EXISTS templates_owner_order_idx ON templates(owner_id, created_at DESC, template_id DESC);
 CREATE INDEX IF NOT EXISTS guids_owner_order_idx ON guids(owner_id, created_at DESC, guid_id DESC);
+
+-- 세션 종료와 연동 해제 시 해당 탈퇴 확인도 함께 폐기한다.
+CREATE TABLE IF NOT EXISTS withdrawal_proofs (
+    session_id uuid PRIMARY KEY REFERENCES catchup_sessions(session_id) ON DELETE CASCADE,
+    token uuid NOT NULL,
+    social_account_id uuid REFERENCES catchup_social_accounts(social_account_id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL
+);
+
+-- 계정 삭제 커밋 후에도 외부 저장소 정리 대상만 보존한다.
+CREATE TABLE IF NOT EXISTS withdrawal_cleanup (
+    user_id uuid NOT NULL,
+    target text NOT NULL,
+    PRIMARY KEY (user_id, target)
+);
+
+-- 유지된 회원이 탈퇴하면 통합 이력도 함께 삭제한다. 소셜 식별자와 인증값은 남기지 않는다.
+CREATE TABLE IF NOT EXISTS account_merge_history (
+    merge_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES catchup_users(user_id) ON DELETE CASCADE,
+    provider text NOT NULL,
+    merged_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

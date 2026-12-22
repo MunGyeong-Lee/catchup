@@ -39,6 +39,21 @@ public class AuthIntegrationTest {
     }
 
     /**
+     * 가입 이름의 길이를 제한하고 공백을 제거한 이름을 세션에 반환한다.
+     * @throws Exception HTTP 통신 실패
+     */
+    @Test
+    public void validatesAndReturnsProfileName() throws Exception {
+        String input = this.credentials.substring(0, this.credentials.length() - 1) + ",\"name\":\"  달  \"}";
+        assertThat(this.request("/api/auth/signup", input.replace("달", "가".repeat(51)), null).statusCode())
+                .isEqualTo(400);
+        assertThat(this.request("/api/auth/signup", input, null).statusCode()).isEqualTo(201);
+        HttpResponse<String> login = this.request("/api/auth/login", this.credentials, null);
+        String cookie = login.headers().firstValue("Set-Cookie").orElseThrow().split(";")[0];
+        assertThat(this.request("/api/auth/me", null, cookie).body()).contains("\"name\":\"달\"", "profile_image_url");
+    }
+
+    /**
      * 자격 증명은 응답에 포함되지 않고 폐기한 쿠키를 다시 전송해도 거절한다.
      * @throws Exception 로컬 HTTP 통신 실패
      */

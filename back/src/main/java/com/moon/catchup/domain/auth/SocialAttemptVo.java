@@ -14,6 +14,7 @@ public final class SocialAttemptVo {
     private final String browserId;
     private final String verifier;
     private final UUID sessionId;
+    private final UUID withdrawalLink;
     private final Instant expiresAt;
 
     /**
@@ -22,14 +23,16 @@ public final class SocialAttemptVo {
      * @param redirectUri 복귀 경로
      * @param browserId 브라우저별 난수
      * @param verifier 코드 교환용 난수
+     * @param withdrawalLink 탈퇴 재인증 시작 시의 연동 식별자. 로그인·연동은 null
      * @param sessionId 연동을 시작한 세션. 로그인 요청은 null
      */
-    private SocialAttemptVo(SocialProvider provider, String redirectUri, String browserId, String verifier, UUID sessionId) {
+    private SocialAttemptVo(SocialProvider provider, String redirectUri, String browserId, String verifier, UUID sessionId, UUID withdrawalLink) {
         this.provider = provider;
         this.redirectUri = redirectUri;
         this.browserId = browserId;
         this.verifier = verifier;
         this.sessionId = sessionId;
+        this.withdrawalLink = withdrawalLink;
         this.expiresAt = Instant.now().plusSeconds(LIFETIME_SECONDS);
     }
 
@@ -39,11 +42,12 @@ public final class SocialAttemptVo {
      * @param redirectUri 검증된 로컬 주소
      * @param browserId 브라우저별 난수
      * @param verifier 코드 교환용 난수
+     * @param withdrawalLink 탈퇴 재인증 시작 시의 연동 식별자. 로그인·연동은 null
      * @param sessionId 연동 세션 또는 null
      * @return 5분간 유효한 인증 시도
      */
     public static SocialAttemptVo of(SocialProvider provider, String redirectUri, String browserId, String verifier,
-                                     UUID sessionId) {
-        return new SocialAttemptVo(provider, redirectUri, browserId, verifier, sessionId);
+                                     UUID sessionId, UUID withdrawalLink) {
+        return new SocialAttemptVo(provider, redirectUri, browserId, verifier, sessionId, withdrawalLink);
     }
 }

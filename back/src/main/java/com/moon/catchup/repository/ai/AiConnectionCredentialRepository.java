@@ -2,11 +2,19 @@ package com.moon.catchup.repository.ai;
 
 import com.moon.catchup.domain.ai.AiConnectionCredentialsVo;
 import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
+import java.io.IOException;
 import java.util.Optional;
 import java.util.UUID;
 
 /** 계정 연결 자격을 저장하고 같은 등록의 갱신과 해제를 직렬화한다. */
 public interface AiConnectionCredentialRepository {
+    /** @return 해당 계정의 AI 연결 관리 작업 진행 여부 */
+    public boolean isManaging(UUID userId);
+
+    /** 탈퇴가 확정된 계정의 로컬 인증 파일을 제거한다. */
+    public void deleteCredentials(UUID userId) throws IOException;
+
+
     /**
      * 로그인한 계정의 연결 파일을 읽는다. 대기 중인 쓰기와 경합하면 마지막으로 교체된 값을 읽는다.
      *
