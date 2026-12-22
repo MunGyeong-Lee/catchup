@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from './workspaceNavigation.js'
 import { apiFetch } from './apiFetch.js'
 import { useEffect, useRef, useState } from 'react'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
@@ -345,16 +346,19 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
   const [saving, setSaving] = useState(false)
   const paragraphMode = isParagraphTemplate(documentType)
   const pages = paragraphMode ? paragraphPages : gridPages
+  const snapshot = JSON.stringify([documentType, title, pages])
+  const [baseline] = useState(snapshot)
+  useUnsavedChanges(snapshot !== baseline)
   const overlapsByPage = paragraphMode ? [] : gridPages.map(page => page.design ? new Set() : overlappingBlockIds(page.blocks))
   const hasOverlap = overlapsByPage.some(ids => ids.size > 0)
   const pageLabel = paragraphMode ? '문항' : '페이지'
 
-  function clearResult() {
+  function clearFieldErrors() {
     setFieldErrors({})
   }
 
   function updatePages(update) {
-    clearResult()
+    clearFieldErrors()
     if (paragraphMode) setParagraphPages(update)
     else setHistory(current => ({
       past: [...current.past.slice(-49), current.current], current: update(current.current), future: [],
@@ -365,7 +369,7 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
     if (saving || paragraphMode) return
     const { past, current, future } = history
     if (redo ? !future.length : !past.length) return
-    clearResult()
+    clearFieldErrors()
     setHistory(redo
       ? { past: [...past, current], current: future[0], future: future.slice(1) }
       : { past: past.slice(0, -1), current: past.at(-1), future: [current, ...future] })
@@ -440,7 +444,7 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
               <label htmlFor="template-document-type">문서 유형</label>
               <select id="template-document-type" value={documentType} disabled={editingStoredTemplate}
                 onChange={event => {
-                  clearResult()
+                  clearFieldErrors()
                   setDocumentType(event.target.value)
                 }} aria-invalid={Boolean(fieldErrors.documentType)}
               aria-describedby={fieldErrors.documentType ? 'template-type-error' : undefined}>
@@ -451,7 +455,7 @@ function TemplateForm({ templateId, draft, onBack, onSaved, onRequestDelete, not
             <div className="field">
               <label htmlFor="template-title">템플릿 제목</label>
               <input id="template-title" value={title} required onChange={event => {
-                clearResult()
+                clearFieldErrors()
                 setTitle(event.target.value)
               }} aria-invalid={Boolean(fieldErrors.title)}
               aria-describedby={fieldErrors.title ? 'template-title-error' : undefined} />

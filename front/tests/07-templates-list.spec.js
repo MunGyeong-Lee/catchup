@@ -53,6 +53,7 @@ test('lists, creates, edits, and reopens templates against the real API', browse
     const { template_id: templateId } = (await savedResponse.json()).response
     await page.locator('.toast-stack').getByText('저장했어요.', { exact: true }).waitFor()
     await page.getByRole('heading', { name: '템플릿 상세' }).waitFor()
+    assert.equal(await page.getByText(/저장한 템플릿 번호/).count(), 0)
     await page.getByRole('button', { name: '← 템플릿', exact: true }).click()
     const savedCard = list.getByRole('listitem').filter({ hasText: title })
     await savedCard.getByText('자기소개서', { exact: true }).waitFor()
@@ -117,8 +118,23 @@ test('lists, creates, edits, and reopens templates against the real API', browse
     await savedButton.click()
     await editor.getByLabel('템플릿 제목').waitFor()
     assert.ok(await editor.getByLabel('문서 유형').isDisabled())
-    const updatedParagraphTitle = '목록에서 확인할 수정된 자기소개서'
-    await editor.getByLabel('템플릿 제목').fill(updatedParagraphTitle)
+    const titleInput = editor.getByLabel('템플릿 제목')
+    await titleInput.scrollIntoViewIfNeeded()
+    const bounds = await titleInput.boundingBox()
+    const centerY = bounds.y + bounds.height / 2
+    await page.mouse.move(bounds.x + bounds.width - 12, centerY)
+    await page.mouse.down()
+    await page.mouse.move(bounds.x + 80, centerY, { steps: 10 })
+    await page.mouse.up()
+    const [start, end] = await titleInput.evaluate(input => [input.selectionStart, input.selectionEnd])
+    assert.ok(start > 0 && start < end)
+    assert.equal(end, title.length)
+    const updatedParagraphTitle = title.slice(0, start) + '수정된 자기소개서'
+    await page.keyboard.insertText('수정된 자기소개서')
+    assert.equal(await titleInput.inputValue(), updatedParagraphTitle)
+    await page.goBack()
+    await page.getByRole('button', { name: '계속 작업' }).click()
+    assert.equal(await titleInput.inputValue(), updatedParagraphTitle)
     await heading2.getByRole('button', { name: '문단 추가' }).click()
     const paragraphSubmit = editor.getByRole('button', { name: '템플릿 저장', exact: true })
     const isParagraphPut = request => request.url() === detailUrl.href && request.method() === 'PUT'
