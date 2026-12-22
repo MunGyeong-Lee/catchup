@@ -31,3 +31,15 @@ export function hasAnalyzedReferences(template) {
     return ids?.some(id => template.writing.copies?.[id]?.analysis)
   }))
 }
+
+// 배치를 교체해도 새 위치가 존재하는 범위에서 직접 입력한 조건을 작성 순서대로 유지한다.
+export function proposalSettings(previousPages, nextPages, settings, global) {
+  const defaults = { global: { ...global, ...settings?.defaults?.global, linkOnly: true } }
+  const nextPositions = writingPositions(nextPages)
+  writingPositions(previousPages).forEach(([key], index) => {
+    if (index && nextPositions[index] && settings?.defaults?.[key]) {
+      defaults[nextPositions[index][0]] = settings.defaults[key]
+    }
+  })
+  return { defaults }
+}

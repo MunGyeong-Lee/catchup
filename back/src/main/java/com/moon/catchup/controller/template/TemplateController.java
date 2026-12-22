@@ -5,6 +5,8 @@ import com.moon.catchup.common.http.PageResponse;
 import com.moon.catchup.common.http.ResponseVo;
 import com.moon.catchup.controller.template.dto.BlockCapacityRequest;
 import com.moon.catchup.controller.template.dto.BlockCapacityResponse;
+import com.moon.catchup.controller.template.dto.ReferenceTemplateRequest;
+import com.moon.catchup.controller.template.dto.ReferenceTemplateResponse;
 import com.moon.catchup.controller.template.dto.TemplateCreateRequest;
 import com.moon.catchup.controller.template.dto.TemplateCreateResponse;
 import com.moon.catchup.controller.template.dto.TemplateListResponse;
@@ -12,6 +14,7 @@ import com.moon.catchup.controller.template.dto.TemplateResponse;
 import com.moon.catchup.controller.template.dto.TemplateUpdateRequest;
 import com.moon.catchup.domain.template.TemplateDocumentType;
 import com.moon.catchup.domain.template.TemplateLayoutType;
+import com.moon.catchup.service.template.ReferenceTemplateService;
 import com.moon.catchup.service.template.TemplateService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +35,17 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class TemplateController implements TemplateDocs {
     private final TemplateService templateService;
+    private final ReferenceTemplateService referenceTemplateService;
+
+    /** 레퍼런스 기반 템플릿 제안
+     * @param req 분석 자료와 작성 조건
+     * @return 저장 전 편집할 제안 */
+    @Override
+    @PostMapping("/api/templates/suggestions")
+    public ResponseVo suggest(@Valid @RequestBody ReferenceTemplateRequest req) {
+        return ResponseVo.buildResponse(ReferenceTemplateResponse.from(this.referenceTemplateService.suggest(
+                req.getReferences(), req.getDocumentType(), req.getRules())));
+    }
 
     /**
      * 블록 작성 분량 확인
