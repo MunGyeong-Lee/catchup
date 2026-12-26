@@ -1,18 +1,18 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { join } = require('node:path')
 const { test } = require('node:test')
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
+const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
 
 // Persist test documents on the isolated server. Intercept every AI request before opening the guide.
 test('controls regeneration scope, locks, failure and retry without calling an AI provider', {
-  skip: !(CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM && process.env.CATCHUP_LAYOUT_E2E === '1'),
+  skip: !(browserUrl && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM && process.env.CATCHUP_LAYOUT_E2E === '1'),
   timeout: 90000,
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1350, height: 1000 } })
+  const browser = await requireDisposableApp()
+  const page = await browser.newPage({ baseURL: browserUrl, viewport: { width: 1350, height: 1000 } })
   await loginFixture(page)
   page.setDefaultTimeout(10000)
   const title = '재생성 검증 ' + randomUUID().slice(0, 8)
@@ -59,7 +59,7 @@ test('controls regeneration scope, locks, failure and retry without calling an A
     if (path === '/api/ai/connection') return route.fulfill({ json: { error: null, response: {
       connectionStatus: 'READY', generationAvailable: !limited, usageLimitReached: limited, operationStatus: 'IDLE',
     } } })
-    if (!path.includes('generation-jobs')) return route.continue()
+    if (!path.includes('generation-jobs')) return route.fallback()
     if (req.method() === 'POST') {
       requests.push(req.postDataJSON())
       if (requests.length !== 5) return route.fulfill({ status: 409, json: { error: 'GENERATION_JOB_DUPLICATE' } })

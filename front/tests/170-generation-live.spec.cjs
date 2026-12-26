@@ -1,17 +1,17 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { join } = require('node:path')
 const { test } = require('node:test')
-const { CATCHUP_BROWSER_URL, CATCHUP_CHROMIUM, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_EXPORT_ARTIFACTS } = process.env
+const { CATCHUP_EXPORT_ARTIFACTS } = process.env
 
 // The isolated backend must have a connected plan. No HTTP requests or SSE frames are intercepted.
 test('delivers a cover letter result once after leaving the editor, including when already completed', {
   timeout: 420000, skip: process.env.CATCHUP_ACTIVITY_LIVE !== '1',
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
-  const context = await browser.newContext({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1360, height: 960 } })
+  const browser = await requireDisposableApp()
+  const context = await browser.newContext({ baseURL: browserUrl, viewport: { width: 1360, height: 960 } })
   const page = await context.newPage()
   await loginFixture(page, { connected: true })
   page.setDefaultTimeout(12000)

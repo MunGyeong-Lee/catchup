@@ -1,10 +1,9 @@
-import { loginFixture } from './account.cjs'
+import { browserUrl, requireDisposableApp } from './browserGuard.cjs'
+import { loginFixture, testApi } from './account.cjs'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { adjustGridPlacement, buildTemplateRequest } from '../src/templateDraft.js'
 
-const browserUrl = process.env.CATCHUP_BROWSER_URL
 const playwrightModule = process.env.CATCHUP_PLAYWRIGHT_MODULE
 const chromiumPath = process.env.CATCHUP_CHROMIUM
 const browserOptions = { skip: !(browserUrl && playwrightModule && chromiumPath)
@@ -53,8 +52,7 @@ test('grid edits clamp to the page and keep at least one cell on each axis', () 
 })
 
 async function openEditor(run) {
-  const { chromium } = createRequire(import.meta.url)(playwrightModule)
-  const browser = await chromium.launch({ executablePath: chromiumPath })
+  const browser = await requireDisposableApp()
   try {
     const page = await browser.newPage()
     await loginFixture(page)
@@ -236,7 +234,7 @@ test('sends final paragraph numbering and shows field errors from the server', b
     await page.route('**/api/templates', route => {
       const payload = route.request().postDataJSON()
       payload.structure.pages[0].paragraph_ids = [1, 3]
-      return route.continue({ postData: JSON.stringify(payload) })
+      return route.fallback({ postData: JSON.stringify(payload) })
     }, { times: 1 })
     const rejected = templateResponse(page, 400)
     await save.click()
@@ -301,7 +299,7 @@ test('resizes from eight handles and saves a moved block only after resolving ov
       && response.request().method() === 'PUT')
     await save.click()
     assert.equal((await updated).status(), 200)
-    const detail = await page.request.get(new URL(`/api/templates/${id}`, browserUrl).href)
+    const detail = await testApi(page).get(new URL(`/api/templates/${id}`, browserUrl).href)
     assert.deepEqual((await detail.json()).response.structure.pages[0].blocks.map(item => item.placement), [
       { row: 9, column: 2, row_span: 4, column_span: 4 },
       { row: 4, column: 4, row_span: 4, column_span: 4 },

@@ -12,6 +12,7 @@ public class CatchupApplication {
 
 	/** Spring Boot 애플리케이션을 실행한다. */
 	public static void main(String[] args) {
+		TestRuntimeGuard.verifyProductionEntry(args);
 		SpringApplication.run(CatchupApplication.class, args);
 	}
 

@@ -1,14 +1,13 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { loginFixture, testApi } = require('./account.cjs')
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
 
 // Isolated Spring backend with a deterministic posting and generation provider.
 test('matches posting facts, preserves manual choices and isolates company changes', {
   skip: process.env.CATCHUP_MATCH_FIXTURE !== '1',
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   t.after(() => browser.close())
   const page = await browser.newPage()
   page.setDefaultTimeout(10000)
@@ -37,7 +36,7 @@ test('matches posting facts, preserves manual choices and isolates company chang
     pages: [{ page_number: 1, blocks: [{ block_id: 1 }] }] })
   const path = '/api/documents/' + guide.guid_id
   const button = name => page.getByRole('button', { name, exact: true })
-  await page.goto(CATCHUP_BROWSER_URL)
+  await page.goto(browserUrl)
   await button('내 문서').click()
   await button(title).click()
   await button('수동 경험 선택').click()

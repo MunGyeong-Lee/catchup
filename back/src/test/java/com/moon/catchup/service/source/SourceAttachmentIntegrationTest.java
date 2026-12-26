@@ -1095,6 +1095,15 @@ public class SourceAttachmentIntegrationTest {
     @Test
     public void appliesFinalAttachmentListToCurrentAttachments() throws Exception {
         String path = createdWithAttachment("최종 첨부 상태");
+        try {
+            this.verifyFinalAttachmentList(path);
+        } finally {
+            assertEquals(200, send(request(path).DELETE()).statusCode());
+        }
+    }
+
+    /** 이 테스트가 등록한 소스의 최종 첨부 목록을 검증한다. */
+    private void verifyFinalAttachmentList(String path) throws Exception {
         JsonNode before = successBody(send(request(path)));
         String retainedId = before.path("attachments").get(0).path("attachmentId").asText();
         String keepOriginal = """

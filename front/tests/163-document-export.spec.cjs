@@ -1,3 +1,4 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
@@ -5,8 +6,8 @@ const { readFile, writeFile } = require('node:fs/promises')
 const { join } = require('node:path')
 const { test } = require('node:test')
 
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
-const configured = CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM
+const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
+const configured = browserUrl && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM
   && process.env.CATCHUP_EXPORT_E2E === '1'
 
 async function readPdfPages(bytes) {
@@ -31,9 +32,8 @@ test('previews unsaved text, checks overflow and downloads selected pages with t
   skip: configured ? false : 'Set CATCHUP_EXPORT_E2E=1 and the browser variables for a disposable schema.',
   timeout: 120000,
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1440, height: 960 } })
+  const browser = await requireDisposableApp()
+  const page = await browser.newPage({ baseURL: browserUrl, viewport: { width: 1440, height: 960 } })
   await loginFixture(page)
   page.setDefaultTimeout(15000)
   const title = '출력 검증 ' + randomUUID().slice(0, 8)

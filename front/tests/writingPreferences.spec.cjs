@@ -1,15 +1,14 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { loginFixture, testApi } = require('./account.cjs')
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
 
 // 격리한 Spring 서버와 모의 AI 제공자를 사용한다.
 test('개인 작성 설정을 네 유형에 적용하고 해제, 격리, 사본과 경합을 검증한다', {
   skip: process.env.CATCHUP_PREFERENCE_FIXTURE !== '1',
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 390, height: 830 } })
+  const browser = await requireDisposableApp()
+  const page = await browser.newPage({ baseURL: browserUrl, viewport: { width: 390, height: 830 } })
   page.setDefaultTimeout(7000)
   t.after(async () => {
     if (!t.passed) console.log(await page.locator('body').innerText())

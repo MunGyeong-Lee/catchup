@@ -58,7 +58,7 @@
 - 저장소는 Spring Data JPA를 사용한다. 기존 엔티티 조회로 요구사항을 충족할 수 있으면 `findById(...)`, `findAll(Pageable)` 등 기존 메서드를 사용해 엔티티를 반환하고, 서비스에서 `VO.from(entity, ...)`로 변환한다. 페이지 조회는 `Page.map(VO::from)`으로 항목을 변환한다.
 - 조인·집계 결과나 조회 범위를 줄여야 하는 성능상 근거가 있을 때 프로젝션 또는 조회용 VO를 사용한다. 쿼리에서 `SELECT new ...`로 VO를 직접 생성하는 경우 엔티티 조회로 충족하기 어려운 이유를 저장소 JavaDoc에 기록한다. 고정된 사용자 정의 쿼리는 `@Query`로 선언하고, DB 전용 SQL에는 `@NativeQuery` 또는 `@Query(nativeQuery = true)`를 사용한다. 업무 규칙의 검증은 서비스와 값 객체가 맡는다.
 - 클래스 JavaDoc의 첫 문장은 담당 역할을 설명한다. 공통 업무 규칙이나 설계 이유는 `<p>` 문단에 기록한다. 메서드와 생성자 JavaDoc의 첫 문장은 동작을 설명하고, 호출자가 알아야 하는 입력 조건·검증 순서·정렬·트랜잭션·실패 동작을 본문에 기록한다. 중복되는 계약은 `{@link ...}`로 연결하고 여러 객체에 걸친 흐름은 필요한 경우 `package-info.java`에 기록한다.
-- 백엔드 코드를 수정한 뒤 `back/`에서 `./gradlew test`를 실행한다. 데이터베이스 연동 테스트는 `localhost:5432/catchup`에 연결하고, 기존 `public` 데이터에 영향을 주지 않도록 별도의 검증용 스키마를 사용한다.
+- 백엔드 변경 검증은 `back/test-db-isolation.md`를 확인하고 `back/`에서 `./gradlew test --rerun-tasks`로 실행한다. IDE는 Gradle에 위임하고 브라우저 통합 검증은 전용 소켓을 만든 검증 런처로만 기동한다. 테스트가 직접 초기화한 폐기용 PostgreSQL 18의 제한 계정과 사전 생성 스키마만 사용한다. 운영 main·bootRun·기존 DB·외부 URL·실제 계정·.env는 검증에 사용하지 않는다.
 
 ### 컨트롤러와 문서
 

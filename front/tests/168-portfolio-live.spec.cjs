@@ -1,3 +1,4 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
@@ -5,15 +6,14 @@ const { writeFile } = require('node:fs/promises')
 const { join } = require('node:path')
 const { test } = require('node:test')
 const { awaitAppliedJob } = require('./generationActivity.cjs')
-const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_BROWSER_URL, CATCHUP_EXPORT_ARTIFACTS } = process.env
+const { CATCHUP_EXPORT_ARTIFACTS } = process.env
 
 // Uses the connected plan. Run only on a disposable database and with synthetic inputs.
 test('generates a portfolio across pages and keeps the reference out of the content', {
   skip: process.env.CATCHUP_PORTFOLIO_LIVE !== '1', timeout: 600000,
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1440, height: 1000 } })
+  const browser = await requireDisposableApp()
+  const page = await browser.newPage({ baseURL: browserUrl, viewport: { width: 1440, height: 1000 } })
   await loginFixture(page, { connected: true })
   const button = name => page.getByRole('button', { name, exact: true })
   const title = '포트폴리오 연동 ' + randomUUID().slice(0, 8)

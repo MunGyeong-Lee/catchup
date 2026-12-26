@@ -1,17 +1,15 @@
+import { browserUrl, requireDisposableApp } from './browserGuard.cjs'
 import { loginFixture, testApi } from './account.cjs'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
 import { test } from 'node:test'
 
-const browserUrl = process.env.CATCHUP_BROWSER_URL
 const playwrightModule = process.env.CATCHUP_PLAYWRIGHT_MODULE
 const chromiumPath = process.env.CATCHUP_CHROMIUM
 const browserOptions = { skip: !(browserUrl && playwrightModule && chromiumPath)
   && 'Configure the frontend and browser with an empty, disposable Catchup database' }
 
 test('confirms template deletion from list and detail and keeps the correct list page', browserOptions, async () => {
-  const { chromium } = createRequire(import.meta.url)(playwrightModule)
-  const browser = await chromium.launch({ executablePath: chromiumPath })
+  const browser = await requireDisposableApp()
   try {
     const page = await browser.newPage()
     await loginFixture(page)
@@ -58,7 +56,7 @@ test('confirms template deletion from list and detail and keeps the correct list
     await cancel.click()
     await confirmation.waitFor({ state: 'hidden' })
     assert.deepEqual(deleteRequests, [])
-    assert.equal((await page.request.get(detailsUrl(listId))).status(), 200)
+    assert.equal((await testApi(page).get(detailsUrl(listId))).status(), 200)
     assert.ok(await listDelete.evaluate(button => button === document.activeElement))
 
     await listDelete.click()
@@ -71,7 +69,7 @@ test('confirms template deletion from list and detail and keeps the correct list
     await confirmation.waitFor({ state: 'hidden' })
     await listDelete.waitFor({ state: 'hidden' })
     await page.getByText('템플릿을 삭제했어요.', { exact: true }).waitFor()
-    assert.equal((await page.request.get(detailsUrl(listId))).status(), 404)
+    assert.equal((await testApi(page).get(detailsUrl(listId))).status(), 404)
     assert.equal(await pagination.getByRole('button', { name: '2 페이지', exact: true }).getAttribute('aria-current'),
       'page')
     assert.ok(await listHeading.evaluate(heading => heading === document.activeElement))
@@ -104,7 +102,7 @@ test('confirms template deletion from list and detail and keeps the correct list
     const failDelete = route => route.request().method() === 'DELETE' ? route.fulfill({
       status: 500,
       json: { error: 'INTERNAL_ERROR', error_message: failureMessage, response: null },
-    }) : route.continue()
+    }) : route.fallback()
     await page.route(detailsUrl(detailId), failDelete)
     await detailDelete.click()
     const failedDeletion = page.waitForResponse(response => response.url() === detailsUrl(detailId)
@@ -113,7 +111,7 @@ test('confirms template deletion from list and detail and keeps the correct list
     await failedDeletion
     await confirmation.getByRole('alert').filter({ hasText: failureMessage }).waitFor()
     assert.ok(await confirm.isEnabled())
-    const preserved = await page.request.get(detailsUrl(detailId))
+    const preserved = await testApi(page).get(detailsUrl(detailId))
     assert.equal(preserved.status(), 200)
     assert.equal((await preserved.json()).response.title, savedTitle)
 
@@ -132,7 +130,7 @@ test('confirms template deletion from list and detail and keeps the correct list
         await page.keyboard.press('Escape')
         assert.ok(await confirmation.isVisible())
       }
-      await route.continue()
+      await route.fallback()
     }
     await page.route(detailsUrl(detailId), holdDeletion)
     const retryDeletion = page.waitForResponse(response => response.url() === detailsUrl(detailId)
@@ -149,8 +147,8 @@ test('confirms template deletion from list and detail and keeps the correct list
     assert.equal(await list.getByRole('listitem').count(), 9)
     assert.equal(await pagination.count(), 0)
     assert.ok(await listHeading.evaluate(heading => heading === document.activeElement))
-    assert.equal((await page.request.get(detailsUrl(detailId))).status(), 404)
-    assert.equal((await page.request.get(detailsUrl(keptId))).status(), 200)
+    assert.equal((await testApi(page).get(detailsUrl(detailId))).status(), 404)
+    assert.equal((await testApi(page).get(detailsUrl(keptId))).status(), 200)
     assert.deepEqual(deleteRequests, [detailsUrl(listId), detailsUrl(detailId), detailsUrl(detailId)])
   } finally {
     await browser.close()

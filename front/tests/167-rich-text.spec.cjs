@@ -1,19 +1,19 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { join } = require('node:path')
 const { randomUUID } = require('node:crypto')
 
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
-const configured = CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM && process.env.CATCHUP_LAYOUT_E2E === '1'
+const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
+const configured = browserUrl && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM && process.env.CATCHUP_LAYOUT_E2E === '1'
 
 test('edits selected text, paragraphs, dividers and a generated card on a template', {
   skip: configured ? false : 'Set CATCHUP_LAYOUT_E2E=1 and configure a disposable server with Chromium.',
   timeout: 90000,
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1440, height: 1050 } })
+  const browser = await requireDisposableApp()
+  const page = await browser.newPage({ baseURL: browserUrl, viewport: { width: 1440, height: 1050 } })
   await loginFixture(page)
   page.setDefaultTimeout(8000)
   const ids = []
@@ -99,7 +99,7 @@ test('edits selected text, paragraphs, dividers and a generated card on a templa
   const [save] = await Promise.all([page.waitForResponse(response => response.request().method() === 'PUT'
     && new URL(response.url()).pathname === path), button('템플릿 저장').click()])
   assert.ok(save.ok(), await save.text())
-  const saved = (await (await page.request.get(path)).json()).response.structure.pages[0].design.blocks
+  const saved = (await (await testApi(page).get(path)).json()).response.structure.pages[0].design.blocks
   const [heading, paragraph, divider] = saved[1].content
   assert.equal(heading.align, 'CENTER')
   assert.deepEqual(heading.runs, [{ text: '개발 ' }, { text: '성과', bold: true, fontSize: 18 }])

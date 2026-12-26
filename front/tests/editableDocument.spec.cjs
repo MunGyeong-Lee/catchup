@@ -1,16 +1,16 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { readFile, writeFile } = require('node:fs/promises')
 const { join } = require('node:path')
 const { loginFixture, testApi } = require('./account.cjs')
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
+const { CATCHUP_EXPORT_ARTIFACTS } = process.env
 
 // The isolated Spring fixture supplies the outline, evidence keys and structured design responses.
 test('generates editable facts, saves individual cells and regenerates only unlocked blocks', {
   skip: process.env.CATCHUP_EDITABLE_FIXTURE !== '1', timeout: 90000,
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   const page = await browser.newPage({ viewport: { width: 1440, height: 1050 } })
   page.setDefaultTimeout(10000)
   t.after(async () => {
@@ -45,7 +45,7 @@ test('generates editable facts, saves individual cells and regenerates only unlo
     }
     assert.fail('Generation timed out')
   }
-  await page.goto(CATCHUP_BROWSER_URL)
+  await page.goto(browserUrl)
   await button('내 문서').click()
   await button('문서 만들기').click()
   await page.getByLabel('작성 요청 (선택)').fill('정산 설계')

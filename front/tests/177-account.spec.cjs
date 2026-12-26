@@ -1,17 +1,17 @@
+const { browserUrl, requireDisposableApp, launchMockBrowser, mockBrowserUrl } = require('./browserGuard.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { join } = require('node:path')
 const { test } = require('node:test')
 const { testApi, testCredentials } = require('./account.cjs')
 
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
-const configured = CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM
+const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
+const configured = browserUrl && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM
 
-async function browserPage(t) {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+async function browserPage(t, launch = requireDisposableApp) {
+  const browser = await launch()
   t.after(() => browser.close())
-  const context = await browser.newContext({ baseURL: CATCHUP_BROWSER_URL })
+  const context = await browser.newContext()
   const page = await context.newPage()
   page.setDefaultTimeout(8000)
   return page
@@ -30,7 +30,7 @@ async function register(page, account) {
   await submit(page, account, '회원가입')
   await page.getByText(/가입이 완료됐어요/).waitFor()
   assert.equal(await page.getByLabel('비밀번호').inputValue(), '')
-  assert.equal((await page.request.get('/api/auth/me')).status(), 401)
+  assert.equal((await testApi(page).get('/api/auth/me')).status(), 401)
 }
 
 // Isolated Spring/PostgreSQL server only. Both users and every request are synthetic.
@@ -97,18 +97,18 @@ test('signup, login, two account boundaries, tab reset, server logout and sessio
   await button(page, '로그아웃').click()
   await button(tab, '로그인').waitFor()
   await page.getByText('로그아웃했어요.').waitFor()
-  assert.equal((await page.request.get(guidePath)).status(), 401)
+  assert.equal((await testApi(page).get(guidePath)).status(), 401)
   await register(page, other)
   await submit(page, other)
   await page.getByText(other.email, { exact: true }).filter({ visible: true }).waitFor()
   await tab.getByText(other.email, { exact: true }).filter({ visible: true }).waitFor()
   await tab.close()
   assert.equal(await page.getByText(owner.email).count(), 0)
-  const ai = await page.request.get('/api/ai/connection')
+  const ai = await testApi(page).get('/api/ai/connection')
   assert.equal(ai.status(), 200)
   assert.equal((await ai.json()).response.generationAvailable, false)
   for (const path of ['/api/sources', '/api/templates', '/api/documents', '/api/generation-jobs']) {
-    const listing = await page.request.get(path + '?page_number=1&page_size=10')
+    const listing = await testApi(page).get(path + '?page_number=1&page_size=10')
     assert.equal(listing.status(), 200, path)
     assert.deepEqual((await listing.json()).response.items, [], path)
   }
@@ -117,7 +117,7 @@ test('signup, login, two account boundaries, tab reset, server logout and sessio
   await button(page, '템플릿').click()
   await page.getByText('등록된 템플릿이 없어요.').waitFor()
   for (const path of [guidePath, templatePath, sourcePath, guidePath + '/download?format=PDF']) {
-    assert.equal((await page.request.get(path)).status(), 404, path)
+    assert.equal((await testApi(page).get(path)).status(), 404, path)
   }
   for (const path of [guidePath, templatePath, sourcePath]) assert.equal((await api.delete(path)).status(), 404, path)
   assert.equal((await api.put(sourcePath, { data: { source_type: 'WRITING_STYLE', name: title, content: '타인 변경', attachment_ids: [] } })).status(), 404)
@@ -126,8 +126,8 @@ test('signup, login, two account boundaries, tab reset, server logout and sessio
   await button(page, '로그아웃').click()
   await submit(page, owner)
   await button(page, title).waitFor()
-  assert.equal((await (await page.request.get(sourcePath)).json()).response.content, '요약형')
-  assert.equal((await (await page.request.get(guidePath)).json()).response.bodies[0].content, '첫 계정에만 저장한 본문')
+  assert.equal((await (await testApi(page).get(sourcePath)).json()).response.content, '요약형')
+  assert.equal((await (await testApi(page).get(guidePath)).json()).response.bodies[0].content, '첫 계정에만 저장한 본문')
   if (CATCHUP_EXPORT_ARTIFACTS) await page.screenshot({ path: join(CATCHUP_EXPORT_ARTIFACTS, 'account-library.png') })
   const pdf = await api.post(guidePath + '/export', { data: { format: 'PDF' } })
   assert.equal(pdf.status(), 200, pdf.ok() ? undefined : await pdf.text())
@@ -142,9 +142,9 @@ test('signup, login, two account boundaries, tab reset, server logout and sessio
 })
 
 test('idle session expiry unmounts the workspace and closes the generation stream', {
-  skip: !configured, timeout: 25000,
+  skip: !mockBrowserUrl, timeout: 25000,
 }, async t => {
-  const page = await browserPage(t)
+  const page = await browserPage(t, launchMockBrowser)
   await page.addInitScript(() => {
     window.streams = []
     window.EventSource = class extends EventTarget {
@@ -165,9 +165,9 @@ test('idle session expiry unmounts the workspace and closes the generation strea
 })
 
 test('SSE authentication failure rechecks the session and clears the previous user on a narrow screen', {
-  skip: !configured, timeout: 25000,
+  skip: !mockBrowserUrl, timeout: 25000,
 }, async t => {
-  const page = await browserPage(t)
+  const page = await browserPage(t, launchMockBrowser)
   await page.setViewportSize({ width: 360, height: 800 })
   let sessionActive = true
   const account = testCredentials()

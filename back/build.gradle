@@ -1,3 +1,5 @@
+import java.nio.file.Files
+
 plugins {
 	id 'java'
 	id 'org.springframework.boot' version '4.1.2'
@@ -32,9 +34,101 @@ dependencies {
 	implementation 'org.apache.poi:poi-ooxml:6.0.0'
 	runtimeOnly 'org.postgresql:postgresql'
 	testImplementation 'org.springframework.boot:spring-boot-starter-test'
-	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+	testImplementation 'org.junit.platform:junit-platform-launcher'
 }
 
 tasks.named('test') {
 	useJUnitPlatform()
+}
+
+// 일반 JDBC URL을 처리하는 드라이버는 운영 클래스패스에만 둔다.
+// 테스트에서는 격리 드라이버의 전용 클래스 로더가 원본 jar를 읽는다.
+configurations {
+	isolatedPostgres {
+		canBeConsumed = false
+		transitive = false
+	}
+	testRuntimeClasspath {
+		exclude group: 'org.postgresql', module: 'postgresql'
+	}
+}
+
+dependencies {
+	isolatedPostgres 'org.postgresql:postgresql'
+}
+
+tasks.named('processTestResources') {
+	from(configurations.isolatedPostgres) {
+		rename { 'isolated-postgres.jar.bin' }
+	}
+}
+
+tasks.named('bootRun') {
+	doFirst {
+		if (['CODEX_SESSION_ID', 'CODEX_CI', 'ORCA_AGENT_SESSION_ID', 'CATCHUP_TEST_SOCKET',
+			 'CATCHUP_E2E_USER_ID', 'CATCHUP_RUN_LIVE_SIWC'].any { System.getenv(it) != null }
+				|| 'true'.equalsIgnoreCase(System.getenv('CI'))
+				|| gradle.taskGraph.allTasks.any { it instanceof Test || it.name == 'bootTestRun' }
+				|| args.any { it.startsWith('--catchup.test.') || it.contains('isolated.yml') ||
+						(it.startsWith('--spring.profiles.active=') && it.toLowerCase().contains('test')) }) {
+			throw new GradleException('Use the isolated test launcher for verification')
+		}
+	}
+}
+
+tasks.named('bootTestRun') {
+	mainClass = 'com.moon.catchup.support.IsolatedBrowserApplication'
+	systemProperty 'catchup.test.legacy', 'false'
+}
+
+def isolatedTasks = [tasks.named('test'), tasks.named('bootTestRun')]
+isolatedTasks.each { provider ->
+	def isolatedHome = objects.property(File)
+	def cleanup = tasks.register("clean${provider.name.capitalize()}Home", Delete) {
+		delete { isolatedHome.orNull == null ? [] : [isolatedHome.get()] }
+	}
+	provider.configure {
+		finalizedBy cleanup
+		environment = System.getenv().findAll { key, value ->
+			key in ['PATH', 'LANG', 'LC_ALL', 'JAVA_HOME']
+		}
+		systemProperty 'catchup.test.launcher', provider.name
+		systemProperty 'spring.config.location', 'classpath:/isolated.yml'
+		systemProperty 'aws.disableEc2Metadata', 'true'
+		systemProperty 'aws.endpointUrl.s3', 'http://127.0.0.1:1'
+		doFirst {
+			if (provider.name == 'bootTestRun') {
+				def socket = System.getenv('CATCHUP_TEST_SOCKET')
+				if (!socket || !args.isEmpty()) {
+					throw new GradleException('Browser launcher socket required, arguments forbidden')
+				}
+				environment 'CATCHUP_TEST_SOCKET', socket
+			} else if (System.getenv('CATCHUP_TEST_SOCKET') != null) {
+				throw new GradleException('Browser socket not permitted in unit tests')
+			}
+			def home = Files.createTempDirectory('catchup-test-home-').toFile()
+			isolatedHome.set(home)
+			environment 'HOME', home.absolutePath
+			systemProperty 'user.home', home.absolutePath
+			systemProperty 'catchup.test.home', home.absolutePath
+			systemProperty 'java.util.prefs.userRoot', home.absolutePath
+			systemProperty 'aws.sharedCredentialsFile', new File(home, 'credentials').absolutePath
+			systemProperty 'aws.configFile', new File(home, 'config').absolutePath
+			if (System.getenv().keySet().any { it.startsWith('SPRING_DATASOURCE_') ||
+					it.startsWith('SPRING_CONFIG_') || it.startsWith('SPRING_SQL_') || it.startsWith('SPRING_JPA_') ||
+					it.startsWith('SERVER_') || it in ['SPRING_APPLICATION_JSON', 'CATCHUP_RUN_LIVE_SIWC', 'CATCHUP_E2E_USER_ID'] }) {
+				throw new GradleException('External Spring configuration rejected for isolated tests')
+			}
+			def resources = sourceSets.test.output.resourcesDir
+			['isolated.yml', 'isolated_postgres.py', 'isolated-postgres.jar.bin',
+			 'META-INF/spring.factories', 'META-INF/services/org.junit.platform.launcher.LauncherSessionListener'].each { name ->
+				if (!new File(resources, name).isFile() || !classpath.files.contains(resources)) {
+					throw new GradleException('Missing isolated database runtime')
+				}
+			}
+			if (classpath.files.any { it.name.startsWith('postgresql-') }) {
+				throw new GradleException('Unrestricted PostgreSQL driver in test runtime')
+			}
+		}
+	}
 }

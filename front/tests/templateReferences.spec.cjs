@@ -1,16 +1,16 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { join } = require('node:path')
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
+const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
 
 test('template scopes and document copies survive reference updates and removal', {
-  skip: !(CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM),
+  skip: !(browserUrl && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM),
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   t.after(() => browser.close())
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL })
+  const page = await browser.newPage({ baseURL: browserUrl })
   page.setDefaultTimeout(6000)
   await loginFixture(page)
   const api = testApi(page)
@@ -20,7 +20,7 @@ test('template scopes and document copies survive reference updates and removal'
     assert.equal(response.status(), status, await response.text())
     return (await response.json()).response
   }
-  const get = async path => result(await page.request.get(path))
+  const get = async path => result(await testApi(page).get(path))
   const save = async (path, method, label) => {
     const request = page.waitForResponse(item => item.request().method() === method && item.url().endsWith(path))
     await button(label).click()
@@ -159,7 +159,7 @@ test('template scopes and document copies survive reference updates and removal'
       before, after: await get(path), fresh: copy, versions: await versions(),
     }, null, 2))
   }
-  const other = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL })
+  const other = await browser.newPage({ baseURL: browserUrl })
   await loginFixture(other)
   assert.equal((await testApi(other).post('/api/templates', { data: {
     ...data, writing_settings: { global: { references: ids.slice(0, 2) } },

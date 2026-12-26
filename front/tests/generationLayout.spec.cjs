@@ -1,16 +1,16 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { writeFile } = require('node:fs/promises')
 const { join } = require('node:path')
 const { loginFixture, testApi } = require('./account.cjs')
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
+const { CATCHUP_EXPORT_ARTIFACTS } = process.env
 
 // The isolated Spring fixture returns an oversized grounded project and a short certificate.
 test('moves an overflowing block once, regenerates at its destination and restores the original version', {
   skip: process.env.CATCHUP_LAYOUT_QUALITY_FIXTURE !== '1', timeout: 90000,
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   const page = await browser.newPage({ viewport: { width: 1440, height: 1050 } })
   page.setDefaultTimeout(10000)
   t.after(async () => {
@@ -45,7 +45,7 @@ test('moves an overflowing block once, regenerates at its destination and restor
     }
     assert.fail('Generation timed out')
   }
-  await page.goto(CATCHUP_BROWSER_URL)
+  await page.goto(browserUrl)
   await button('내 문서').click()
   await button('문서 만들기').click()
   await page.getByLabel('작성 요청 (선택)').fill('정산 설계 배치 검증')

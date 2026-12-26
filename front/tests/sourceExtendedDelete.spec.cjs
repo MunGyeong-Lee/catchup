@@ -1,11 +1,10 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { test } = require('node:test')
 
-// Run explicitly with CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE and CATCHUP_CHROMIUM set.
 // Use a disposable, initially empty Catchup database and object store.
-const browserUrl = process.env.CATCHUP_BROWSER_URL
 const playwrightModule = process.env.CATCHUP_PLAYWRIGHT_MODULE
 const chromiumPath = process.env.CATCHUP_CHROMIUM
 const configured = browserUrl && playwrightModule && chromiumPath
@@ -14,8 +13,7 @@ const pdf = Buffer.from('%PDF-1.7\nCatchup delete fixture')
 test('deletes extended sources and refreshes the list after cancel and retry', {
   skip: configured ? false : 'Configure the disposable frontend, Playwright and Chromium',
 }, async () => {
-  const { chromium } = require(playwrightModule)
-  const browser = await chromium.launch({ executablePath: chromiumPath })
+  const browser = await requireDisposableApp()
   const page = await browser.newPage()
   await loginFixture(page)
   page.setDefaultTimeout(10000)
@@ -70,11 +68,11 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
     fixtureIds.delete(source.sourceId)
     await dialog.waitFor({ state: 'hidden' })
     await button(source.name).waitFor({ state: 'hidden' })
-    assert.equal((await page.request.get(source.url)).status(), 404)
+    assert.equal((await testApi(page).get(source.url)).status(), 404)
   }
 
   try {
-    const initial = await page.request.get(sources)
+    const initial = await testApi(page).get(sources)
     assert.equal(initial.status(), 200)
     assert.equal((await initial.json()).response.totalElements, 0, 'Use an empty disposable database')
     const company = await createSource('TARGET_COMPANY', 'Delete company', { company_name: 'Company' }, 'removed.pdf')
@@ -85,8 +83,8 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
     const style = await createSource('WRITING_STYLE', 'Delete style', { content: 'Style draft' })
     const note = await createSource('OTHER_TEXT', 'Delete note', { content: 'Note draft' })
     const retained = await createSource('EXPERIENCE', 'Retained source', { title: 'Experience', contribution: 'Worked' }, 'retained.pdf')
-    const companyAttachment = (await (await page.request.get(company.url)).json()).response.attachments[0]
-    const retainedBefore = (await (await page.request.get(retained.url)).json()).response
+    const companyAttachment = (await (await testApi(page).get(company.url)).json()).response.attachments[0]
+    const retainedBefore = (await (await testApi(page).get(retained.url)).json()).response
 
     await page.goto(browserUrl)
     await category('자료보관').click()
@@ -104,7 +102,7 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
     await button(company.name).waitFor()
     page.off('request', observeDelete)
     assert.equal(canceledDeleteRequests.length, 0)
-    assert.equal((await page.request.get(company.url)).status(), 200)
+    assert.equal((await testApi(page).get(company.url)).status(), 200)
 
     await openConfirmation(company)
     await page.route(company.url, route => route.fulfill({
@@ -116,7 +114,7 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
     await page.getByText('소스를 삭제하지 못했어요. 다시 시도해 주세요.', { exact: true }).waitFor()
     await button(company.name).waitFor()
     const originalUrl = company.url + '/attachments/' + companyAttachment.attachmentId + '/download'
-    assert.deepEqual(await (await page.request.get(originalUrl)).body(), pdf)
+    assert.deepEqual(await (await testApi(page).get(originalUrl)).body(), pdf)
 
     await openConfirmation(company)
     const refreshedFirst = listResponse('TARGET_COMPANY', 1)
@@ -125,7 +123,7 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
     assert.equal((await refreshedPage.json()).response.items.length, 9)
     await button(pageOneSources[0].name).waitFor()
     assert.equal(await button('2 페이지').count(), 0)
-    assert.equal((await page.request.get(originalUrl)).status(), 404)
+    assert.equal((await testApi(page).get(originalUrl)).status(), 404)
 
     for (const [source, sourceType, label] of [
       [style, 'REFERENCE', '레퍼런스'],
@@ -138,8 +136,8 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
       assert.equal((await (await refresh).json()).response.totalElements, 0)
       await page.getByRole('heading', { name: '등록된 ' + label + ' 소스가 없어요.', exact: true }).waitFor()
     }
-    assert.deepEqual((await (await page.request.get(retained.url)).json()).response, retainedBefore)
-    const retainedOriginal = await page.request.get(retained.url + '/attachments/'
+    assert.deepEqual((await (await testApi(page).get(retained.url)).json()).response, retainedBefore)
+    const retainedOriginal = await testApi(page).get(retained.url + '/attachments/'
       + retainedBefore.attachments[0].attachmentId + '/download')
     assert.equal(retainedOriginal.status(), 200)
     assert.deepEqual(await retainedOriginal.body(), pdf)

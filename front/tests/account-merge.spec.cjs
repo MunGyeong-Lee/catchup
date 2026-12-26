@@ -1,19 +1,19 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { join } = require('node:path')
 const { test } = require('node:test')
 const { testApi, testCredentials } = require('./account.cjs')
 
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
+const { CATCHUP_EXPORT_ARTIFACTS } = process.env
 
 // Isolated server only. The provider fixture maps each synthetic code to a distinct identity.
 test('merge three independent social accounts after reauthentication and explicit confirmation', {
   skip: process.env.CATCHUP_MERGE_E2E !== '1', timeout: 90000,
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   t.after(() => browser.close())
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL })
+  const page = await browser.newPage({ baseURL: browserUrl })
   page.setDefaultTimeout(8000)
   const button = name => page.getByRole('button', { name, exact: true })
   const api = testApi(page)
@@ -27,7 +27,7 @@ test('merge three independent social accounts after reauthentication and explici
     const url = new URL(route.request().url())
     if (!ids.has(url.origin)) ids.set(url.origin, randomUUID())
     const callback = new URL(url.searchParams.get('redirect_uri'))
-    assert.equal(callback.origin, new URL(CATCHUP_BROWSER_URL).origin)
+    assert.equal(callback.origin, new URL(browserUrl).origin)
     callback.searchParams.set('state', url.searchParams.get('state'))
     callback.searchParams.set('code', ids.get(url.origin))
     return route.fulfill({ contentType: 'text/html', body: '<script>location.replace(' + JSON.stringify(callback.href) + ')</script>' })

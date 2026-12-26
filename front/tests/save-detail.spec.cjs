@@ -1,16 +1,16 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
+const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
 
 test('source registration and update fetch and display the saved detail', {
-  skip: !(CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM),
+  skip: !(browserUrl && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM),
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   t.after(() => browser.close())
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL })
+  const page = await browser.newPage({ baseURL: browserUrl })
   page.setDefaultTimeout(5000)
   await loginFixture(page)
   await page.goto('/')
@@ -36,12 +36,11 @@ test('source registration and update fetch and display the saved detail', {
 })
 
 test('a new guide can attach a photo and reload the saved layout without changing its template', {
-  skip: !(CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM),
+  skip: !(browserUrl && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM),
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   t.after(() => browser.close())
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL })
+  const page = await browser.newPage({ baseURL: browserUrl })
   page.setDefaultTimeout(5000)
   await loginFixture(page)
   const response = await testApi(page).post('/api/templates', { data: {
@@ -100,6 +99,6 @@ test('a new guide can attach a photo and reload the saved layout without changin
   await button('가이드 저장').click()
   assert.equal((await (await detail).json()).response.title, '사진 가이드 수정')
   await page.locator('.toast-stack').getByText('저장했어요.', { exact: true }).waitFor()
-  const template = await page.request.get('/api/templates/' + id)
+  const template = await testApi(page).get('/api/templates/' + id)
   assert.ok(!(await template.json()).response.structure.pages[0].design)
 })

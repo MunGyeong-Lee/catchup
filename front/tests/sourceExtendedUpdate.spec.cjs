@@ -1,11 +1,10 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { test } = require('node:test')
 
-// Run explicitly with CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE and CATCHUP_CHROMIUM set.
 // The URL must point to a frontend backed by a disposable Catchup database and object store.
-const browserUrl = process.env.CATCHUP_BROWSER_URL
 const playwrightModule = process.env.CATCHUP_PLAYWRIGHT_MODULE
 const chromiumPath = process.env.CATCHUP_CHROMIUM
 const configured = browserUrl && playwrightModule && chromiumPath
@@ -14,8 +13,7 @@ const pdf = Buffer.from('%PDF-1.7\nCatchup update fixture')
 test('edits the three extended source types and preserves a failed multipart draft', {
   skip: configured ? false : 'Configure the disposable frontend, Playwright and Chromium',
 }, async () => {
-  const { chromium } = require(playwrightModule)
-  const browser = await chromium.launch({ executablePath: chromiumPath })
+  const browser = await requireDisposableApp()
   const page = await browser.newPage()
   await loginFixture(page)
   page.setDefaultTimeout(10000)
@@ -41,7 +39,7 @@ test('edits the three extended source types and preserves a failed multipart dra
     const sourceId = (await seed.json()).response.sourceId
     fixtureIds.push(sourceId)
     const detailUrl = sources + '/' + sourceId
-    const original = (await (await page.request.get(detailUrl)).json()).response
+    const original = (await (await testApi(page).get(detailUrl)).json()).response
     const retainedId = original.attachments.find(attachment => attachment.name === 'retain.pdf').attachmentId
 
     await page.addInitScript(() => {
@@ -81,7 +79,7 @@ test('edits the three extended source types and preserves a failed multipart dra
     assert.equal(await name.inputValue(), fixtureName)
     await removedFile.getByRole('button', { name: '삭제 취소' }).waitFor()
     await page.getByText('replacement.pdf', { exact: false }).waitFor()
-    assert.equal((await (await page.request.get(detailUrl)).json()).response.companyName, 'Stored company')
+    assert.equal((await (await testApi(page).get(detailUrl)).json()).response.companyName, 'Stored company')
 
     const saved = requestFor(sourceId, 'PUT', 200)
     await button('수정 저장').click()
@@ -105,7 +103,7 @@ test('edits the three extended source types and preserves a failed multipart dra
     assert.equal(requestIdList[0], requestIdList[1])
     await button('← 소스 목록').click()
 
-    const updatedDetail = (await (await page.request.get(detailUrl)).json()).response
+    const updatedDetail = (await (await testApi(page).get(detailUrl)).json()).response
     const attachmentIds = updatedDetail.attachments.map(attachment => attachment.attachmentId)
     assert.equal(attachmentIds.length, 2)
     assert.ok(attachmentIds.includes(retainedId))
@@ -145,7 +143,7 @@ test('edits the three extended source types and preserves a failed multipart dra
     await page.route(detailUrl, route => {
       const payload = route.request().postDataJSON()
       delete payload.certificate_name
-      return route.continue({ postData: JSON.stringify(payload) })
+      return route.fallback({ postData: JSON.stringify(payload) })
     }, { times: 1 })
     const rejected = requestFor(sourceId, 'PUT', 400)
     await button('수정 저장').click()
@@ -158,7 +156,7 @@ test('edits the three extended source types and preserves a failed multipart dra
     await page.route(detailUrl, route => {
       const payload = route.request().postDataJSON()
       payload.attachment_ids = [randomUUID()]
-      return route.continue({ postData: JSON.stringify(payload) })
+      return route.fallback({ postData: JSON.stringify(payload) })
     }, { times: 1 })
     const invalidAttachment = requestFor(sourceId, 'PUT', 400)
     await button('수정 저장').click()
@@ -174,7 +172,7 @@ test('edits the three extended source types and preserves a failed multipart dra
       issued_on: '2026-11-01', attachment_ids: [],
     })
     await page.getByText('검증 자격증', { exact: true }).waitFor()
-    const finalDetail = (await (await page.request.get(detailUrl)).json()).response
+    const finalDetail = (await (await testApi(page).get(detailUrl)).json()).response
     assert.equal(finalDetail.certificateName, '검증 자격증')
     assert.equal(finalDetail.issuedOn, '2026-11-01')
     assert.deepEqual(finalDetail.attachments, [])
@@ -190,8 +188,7 @@ test('edits the three extended source types and preserves a failed multipart dra
 test('registers source fields in snake_case in both JSON and multipart requests', {
   skip: configured ? false : 'Configure the disposable frontend, Playwright and Chromium',
 }, async () => {
-  const { chromium } = require(playwrightModule)
-  const browser = await chromium.launch({ executablePath: chromiumPath })
+  const browser = await requireDisposableApp()
   const page = await browser.newPage()
   await loginFixture(page)
   page.setDefaultTimeout(10000)
@@ -227,7 +224,7 @@ test('registers source fields in snake_case in both JSON and multipart requests'
     await page.route(sources, route => {
       const payload = route.request().postDataJSON()
       delete payload.certificate_name
-      return route.continue({ postData: JSON.stringify(payload) })
+      return route.fallback({ postData: JSON.stringify(payload) })
     }, { times: 1 })
     const rejected = registrationResponse(400)
     await register()
@@ -263,7 +260,7 @@ test('registers source fields in snake_case in both JSON and multipart requests'
     assert.deepEqual(await page.evaluate(() => Promise.all(window.multipartSourceBodies)), [{
       source_type: 'CERTIFICATION', name: multipartName, certificate_name: '검증 자격증', issued_on: '2026-11-01',
     }])
-    const detail = (await (await page.request.get(sources + '/' + multipartId)).json()).response
+    const detail = (await (await testApi(page).get(sources + '/' + multipartId)).json()).response
     assert.equal(detail.sourceType, 'CERTIFICATION')
     assert.equal(detail.certificateName, '검증 자격증')
     assert.equal(detail.issuedOn, '2026-11-01')

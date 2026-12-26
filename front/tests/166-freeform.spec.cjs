@@ -1,19 +1,19 @@
+const { browserUrl, requireDisposableApp, launchMockBrowser, mockBrowserUrl } = require('./browserGuard.cjs')
 const { loginFixture, mockAccount, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { join } = require('node:path')
 const { randomUUID } = require('node:crypto')
 
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
-const configured = CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM && process.env.CATCHUP_LAYOUT_E2E === '1'
+const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
+const configured = browserUrl && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM && process.env.CATCHUP_LAYOUT_E2E === '1'
 
 test('creates, edits, groups and restores freeform and legacy templates on an isolated server', {
   skip: configured ? false : 'Set CATCHUP_LAYOUT_E2E=1 and configure a disposable server with Chromium.',
   timeout: 90000,
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1440, height: 1050 } })
+  const browser = await requireDisposableApp()
+  const page = await browser.newPage({ baseURL: browserUrl, viewport: { width: 1440, height: 1050 } })
   await loginFixture(page)
   page.setDefaultTimeout(8000)
   const ids = []
@@ -36,7 +36,7 @@ test('creates, edits, groups and restores freeform and legacy templates on an is
     if (!id) ids.push(json.response.template_id)
     return id || json.response.template_id
   }
-  const read = async id => (await (await page.request.get('/api/templates/' + id)).json()).response.structure.pages
+  const read = async id => (await (await testApi(page).get('/api/templates/' + id)).json()).response.structure.pages
   const surface = page.getByLabel('블록 배치 용지').first()
   const blocks = surface.locator('[data-block-id]')
   const field = name => page.getByLabel(name, { exact: true }).first()
@@ -131,7 +131,7 @@ test('creates, edits, groups and restores freeform and legacy templates on an is
   await button('← 템플릿').click()
   const card = { id: 'performance', type: 'METRIC_CARD', title: '성과',
     items: [{ label: '매출', value: '15%', areaId: 'sales' }, { label: '비용', value: '8%', areaId: 'cost' }] }
-  const template = (await (await page.request.get('/api/templates/' + id)).json()).response
+  const template = (await (await testApi(page).get('/api/templates/' + id)).json()).response
   const blockId = template.structure.pages[0].blocks[0].id
   template.structure.pages[0].design.blocks[blockId].content = [card]
   const seeded = await testApi(page).put('/api/templates/' + id, {
@@ -155,10 +155,9 @@ test('creates, edits, groups and restores freeform and legacy templates on an is
 })
 
 test('guide settings follow the paper height and stack on narrow screens', {
-  skip: !(CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM),
+  skip: !(mockBrowserUrl && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM),
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await launchMockBrowser()
   t.after(() => browser.close())
   const page = await browser.newPage({ viewport: { width: 1440, height: 720 } })
   page.setDefaultTimeout(4000)
@@ -176,7 +175,7 @@ test('guide settings follow the paper height and stack on narrow screens', {
     return route.fulfill({ json: { error: null, response } })
   })
   await mockAccount(page)
-  await page.goto(CATCHUP_BROWSER_URL)
+  await page.goto(mockBrowserUrl)
   const button = name => page.getByRole('button', { name, exact: true })
   await button('내 문서').click()
   await button(guide.title).click()
