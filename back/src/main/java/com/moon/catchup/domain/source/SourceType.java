@@ -30,6 +30,8 @@ public enum SourceType {
     /** 텍스트 또는 첨부와 참고 범위를 담는 레퍼런스다. */
     @JsonAlias("WRITING_STYLE")
     REFERENCE(List.of(), Set.of("content", "referenceScopes")),
+    /** 사용자가 직접 작성한 문서 지침이다. */
+    GUIDE(List.of("content"), Set.of()),
     /** 참고 자료의 본문을 담는 기타다. */
     OTHER_TEXT(List.of("content"), Set.of());
 

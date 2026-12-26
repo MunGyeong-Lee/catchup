@@ -22,6 +22,7 @@ import com.moon.catchup.domain.generation.PortfolioInputVo;
 import com.moon.catchup.domain.generation.RegenerationMode;
 import com.moon.catchup.domain.source.SourceDetailsVo;
 import com.moon.catchup.domain.source.SourceEntity;
+import com.moon.catchup.domain.source.SourceType;
 import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.service.guid.GuidService;
 import com.moon.catchup.service.source.SourceServiceImpl;
@@ -41,6 +42,7 @@ public class SourceClarificationService {
     /**
      * 접수 트랜잭션에서 소스를 잠그고 전체 답변과 저장 동의분을 각각 검증한다.
      * <p>과거 입력의 일회성 사실은 복사하지 않는다. 현재 원본에 이번 답변만 더한다.
+     * 사용자가 작성한 GUIDE는 사실 보완 대상에서 제외하고 변경을 거부한다.
      * @param previous 요청자가 소유한 이전 작업
      * @param input 가이드 잠금 후 시각을 확인한 선택 입력
      * @param request 보완하려는 소스와 필드별 동의
@@ -59,7 +61,7 @@ public class SourceClarificationService {
         GenerationSourceInputVo current = findSource(target, sourceId);
         SourceEntity source = this.sourceRepository.findForUpdate(sourceId)
                 .orElseThrow(() -> new ApiException(ErrorCode.SOURCE_NOT_FOUND));
-        if (!source.getUpdatedAt().equals(original.getSourceUpdatedAt())
+        if (source.getType() == SourceType.GUIDE || !source.getUpdatedAt().equals(original.getSourceUpdatedAt())
                 || !source.getUpdatedAt().equals(current.getSourceUpdatedAt())
                 || source.getType() != original.getSourceType() || !source.getName().equals(original.getName())
                 || !source.getDetails().equals(current.getDetails())) {

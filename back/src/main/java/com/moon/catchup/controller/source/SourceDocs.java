@@ -28,7 +28,9 @@ import org.springframework.web.multipart.MultipartFile;
 public interface SourceDocs {
     /** 등록과 수정에 사용하는 참고 자료 계약이다. */
     public static final String REFERENCE_INPUT =
-            "REFERENCE는 content 또는 저장 후 남는 PNG·JPEG·PDF 첨부가 필요합니다. 파일당 20MiB, 요청당 합계 100MiB입니다. "
+            "GUIDE는 사용자가 작성한 name과 content가 필수인 텍스트 전용 소스입니다. 복사하려면 새로 등록하세요. "
+                    + "공유 원본을 수정해도 문서 본문은 자동 변경되지 않습니다. "
+                    + "REFERENCE는 content 또는 저장 후 남는 PNG·JPEG·PDF 첨부가 필요합니다. 파일당 20MiB, 요청당 합계 100MiB입니다. "
                     + "reference_scopes는 생략하면 AUTO 단독이며 LAYOUT, STRUCTURE, WRITING_STYLE, VISUAL_STYLE을 "
                     + "중복 없이 하나 이상 지정할 수 있습니다. 이전 source_type WRITING_STYLE은 문체 범위로 저장합니다. "
                     + "등록이나 원본·범위 변경 커밋 후 ChatGPT 분석을 예약합니다. 분석 상태는 /api/sources/{sourceId}/analysis에서 "
@@ -47,11 +49,12 @@ public interface SourceDocs {
 
     /** JSON 본문과 multipart의 source 파트에 공통으로 적용하는 수정 계약이다. */
     public static final String SOURCE_UPDATE_INPUT =
-            "source_type, 공통 이름 name, 유형별 입력 전체를 JSON 최상위에 보냅니다. 유형을 변경할 수 있습니다. "
+            "source_type, 공통 이름 name, 유형별 입력 전체를 JSON 최상위에 보냅니다. "
+                    + "문서에 연결된 소스는 같은 유형으로 수정할 수 있으며 유형 변경은 모든 문서에서 연결을 해제한 뒤 가능합니다. "
                     + "자격증 이름은 certificate_name으로 보냅니다. 연월과 날짜는 등록 요청과 같은 형식을 사용합니다. "
                     + "지원회사(TARGET_COMPANY)는 company_name이 필수이며 job_title, content, "
                     + "ideal_candidate_profile, job_description은 선택 문자열입니다. "
-                    + REFERENCE_INPUT + "기타(OTHER_TEXT)는 content가 필수 문자열입니다. "
+                    + REFERENCE_INPUT + "가이드(GUIDE)와 기타(OTHER_TEXT)는 content가 필수 문자열입니다. "
                     + "attachment_ids는 저장 후 유지할 기존 첨부의 전체 목록입니다. 생략하거나 null을 보낼 수 없습니다. "
                     + "빈 배열은 기존 첨부를 모두 제거합니다. 중복되거나 이 소스에 없는 ID는 입력 오류입니다. "
                     + "저장 시점의 첨부를 기준으로 목록에 없는 항목을 제거합니다. "
@@ -232,6 +235,7 @@ public interface SourceDocs {
     @ApiResponse(responseCode = "400", description = "요청 형식, 입력 또는 유지 대상 첨부 오류. "
             + "정의되지 않은 키나 변환할 수 없는 값은 INVALID_REQUEST, 필수 입력과 첨부 목록 등 업무 규칙 위반은 VALIDATION_FAILED와 field_errors를 반환합니다.")
     @ApiResponse(responseCode = "404", description = "소스가 존재하지 않음")
+    @ApiResponse(responseCode = "409", description = "SOURCE_TYPE_IN_USE · 모든 문서에서 연결을 해제한 뒤 유형을 변경하세요.")
     public ResponseVo update(long sourceId,
                              @Parameter(schema = @Schema(implementation = SourceUpdateRequest.class)) SourceUpdateRequest req);
 
@@ -257,6 +261,7 @@ public interface SourceDocs {
     @ApiResponse(responseCode = "400", description = "요청 형식, 소스 입력 또는 첨부 파일 오류. "
             + "정의되지 않은 키나 변환할 수 없는 값은 INVALID_REQUEST, 필수 입력과 첨부 목록 등 업무 규칙 위반은 VALIDATION_FAILED와 field_errors를 반환합니다.")
     @ApiResponse(responseCode = "404", description = "현재 사용자의 소스 또는 업로드 요청을 찾을 수 없음")
+    @ApiResponse(responseCode = "409", description = "SOURCE_TYPE_IN_USE · 모든 문서에서 연결을 해제한 뒤 유형을 변경하세요.")
     @ApiResponse(responseCode = "413", description = "첨부 파일 크기 제한 초과")
     @ApiResponse(responseCode = "503", description = "첨부 원본 저장소 오류")
     public ResponseVo updateAttachments(long sourceId, SourceUpdateRequest req,

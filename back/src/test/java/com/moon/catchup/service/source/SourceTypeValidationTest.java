@@ -25,11 +25,19 @@ public class SourceTypeValidationTest {
     private final SourceServiceImpl sourceService = new SourceServiceImpl(
             mock(SourceRepository.class), mock(SourceAttachmentRepository.class), mock(ApplicationEventPublisher.class));
 
+    /** 가이드는 사용자가 입력한 본문만 허용한다. */
+    @Test
+    public void rejectsGuideAttachments() {
+        assertThatThrownBy(() -> this.sourceService.validate("GUIDE", "지침", Map.of("content", "내용"), true))
+                .isInstanceOf(ApiException.class);
+    }
+
     /** 유형별 필수값만으로 검증을 통과하고 공통 이름과 상세 문자열을 정규화한다. */
     @ParameterizedTest
     @CsvSource({
             "TARGET_COMPANY, companyName, 지원 회사",
             "REFERENCE, content, 간결한 문장으로 작성",
+            "GUIDE, content, 짧게 작성",
             "OTHER_TEXT, content, 참고 자료 본문"
     })
     public void acceptsRequiredString(SourceType sourceType, String field, String value) {
@@ -55,7 +63,7 @@ public class SourceTypeValidationTest {
 
     /** 상세 필수값 누락과 공백을 같은 필드 오류로 반환한다. */
     @ParameterizedTest
-    @CsvSource({"TARGET_COMPANY, companyName", "REFERENCE, content", "OTHER_TEXT, content"})
+    @CsvSource({"TARGET_COMPANY, companyName", "REFERENCE, content", "GUIDE, content", "OTHER_TEXT, content"})
     public void rejectsMissingRequiredDetail(SourceType sourceType, String field) {
         String message = sourceType == SourceType.REFERENCE ? "본문 또는 첨부 파일을 입력해 주세요." : "필수 입력 항목입니다.";
         assertValidationFailure(sourceType, "소스 이름", Map.of(), field, message);
@@ -64,14 +72,14 @@ public class SourceTypeValidationTest {
 
     /** 상세 입력을 제공해도 공통 이름은 필수다. */
     @ParameterizedTest
-    @CsvSource({"TARGET_COMPANY, companyName", "REFERENCE, content", "OTHER_TEXT, content"})
+    @CsvSource({"TARGET_COMPANY, companyName", "REFERENCE, content", "GUIDE, content", "OTHER_TEXT, content"})
     public void rejectsMissingName(SourceType sourceType, String field) {
         assertValidationFailure(sourceType, null, Map.of(field, "필수 상세"), "name", "필수 입력 항목입니다.");
     }
 
     /** 기존 날짜 입력에 사용하는 타입을 신규 문자열 필드에 넣으면 형식 오류를 반환한다. */
     @ParameterizedTest
-    @CsvSource({"TARGET_COMPANY, companyName", "REFERENCE, content", "OTHER_TEXT, content"})
+    @CsvSource({"TARGET_COMPANY, companyName", "REFERENCE, content", "GUIDE, content", "OTHER_TEXT, content"})
     public void rejectsDateInStringField(SourceType sourceType, String field) {
         assertValidationFailure(sourceType, "소스 이름", Map.of(field, LocalDate.of(2026, 1, 1)),
                 field, "입력 형식을 확인해 주세요.");

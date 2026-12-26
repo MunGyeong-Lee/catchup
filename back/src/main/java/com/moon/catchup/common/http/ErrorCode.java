@@ -33,6 +33,7 @@ public enum ErrorCode {
     INVALID_REQUEST(HttpStatus.BAD_REQUEST, "요청 형식을 확인해 주세요."),
     VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "입력한 내용을 확인해 주세요."),
     SOURCE_NOT_FOUND(HttpStatus.NOT_FOUND, "소스를 찾을 수 없어요."),
+    SOURCE_TYPE_IN_USE(HttpStatus.CONFLICT, "문서에 연결된 소스의 유형은 바꿀 수 없어요. 모든 문서에서 연결을 해제한 뒤 다시 시도해 주세요."),
     TEMPLATE_NOT_FOUND(HttpStatus.NOT_FOUND, "템플릿을 찾을 수 없어요."),
     GUID_VERSION_NOT_FOUND(HttpStatus.NOT_FOUND, "가이드 버전을 찾을 수 없어요."),
     GUID_GENERATION_ACTIVE(HttpStatus.CONFLICT, "대기 중이거나 생성 중인 작업이 있어요. 작업이 끝난 후 다시 삭제해 주세요."),

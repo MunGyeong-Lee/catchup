@@ -675,7 +675,8 @@ public class GuidServiceImpl implements GuidService {
         }
         for (Long sourceId : sourceIdList) {
             SourceEntity source = this.getSource(sourceId);
-            if ((companyId != null && source.getType() == SourceType.TARGET_COMPANY)
+            if (source.getType() == SourceType.GUIDE
+                    || (companyId != null && source.getType() == SourceType.TARGET_COMPANY)
                     || (recommendedIds.contains(sourceId) && !GenerationSourceInputVo.from(source).isFactSource())) {
                 throw new ApiException(ErrorCode.INVALID_REQUEST);
             }

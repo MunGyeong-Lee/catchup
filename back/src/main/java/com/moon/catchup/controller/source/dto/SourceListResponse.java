@@ -32,7 +32,7 @@ public sealed interface SourceListResponse {
                     source.getCreatedAt(), source.isHasAttachments());
             case CERTIFICATION -> new CertificationListResponse(source.getId(), sourceType, source.getName(),
                     source.getCreatedAt(), source.isHasAttachments(), source.getIssuedOn());
-            case TARGET_COMPANY, REFERENCE, OTHER_TEXT ->
+            case TARGET_COMPANY, REFERENCE, GUIDE, OTHER_TEXT ->
                     new TextSourceListResponse(source.getId(), sourceType, source.getName(),
                             source.getCreatedAt(), source.isHasAttachments(), source.getReferenceScopes());
         };
@@ -63,7 +63,7 @@ public sealed interface SourceListResponse {
     public final class TextSourceListResponse implements SourceListResponse {
         @Schema(description = "소스 식별자")
         private final long sourceId;
-        @Schema(description = "소스 유형", allowableValues = {"TARGET_COMPANY", "REFERENCE", "OTHER_TEXT"},
+        @Schema(description = "소스 유형", allowableValues = {"TARGET_COMPANY", "REFERENCE", "GUIDE", "OTHER_TEXT"},
                 requiredMode = Schema.RequiredMode.REQUIRED)
         private final String sourceType;
         @Schema(description = "저장된 소스 이름")

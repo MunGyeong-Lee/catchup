@@ -40,6 +40,25 @@ public class SourceExtendedUpdateTest {
             this.sourceRepository, this.sourceAttachmentRepository,
             mock(SourceAttachmentRegistrationServiceImpl.class), this.applicationEventPublisher);
 
+    /** 연결된 소스의 유형 변경은 행 잠금 후 첨부 조회나 변경 전에 거부한다. */
+    @Test
+    public void rejectsLinkedTypeChangeBeforeAttachmentWork() {
+        SourceEntity source = mock(SourceEntity.class);
+        when(source.getType()).thenReturn(SourceType.OTHER_TEXT);
+        when(this.sourceRepository.find(41L, true)).thenReturn(Optional.of(source));
+        when(this.sourceRepository.existsDocumentLink(41L)).thenReturn(true);
+
+        assertThatThrownBy(() -> this.sourceManagementService.update(41L, "GUIDE", "가이드",
+                Map.of("content", "지침"), List.of()))
+                .isInstanceOfSatisfying(ApiException.class, exception ->
+                        assertThat(exception.getCode()).isEqualTo(ErrorCode.SOURCE_TYPE_IN_USE));
+        InOrder reads = inOrder(this.sourceRepository);
+        reads.verify(this.sourceRepository).find(41L, true);
+        reads.verify(this.sourceRepository).existsDocumentLink(41L);
+        reads.verifyNoMoreInteractions();
+        verifyNoInteractions(this.sourceAttachmentRepository, this.applicationEventPublisher);
+    }
+
     /** 요청 유형의 정규화된 상세를 잠근 소스에 저장하고 같은 식별자를 반환한다. */
     @ParameterizedTest
     @CsvSource({"TARGET_COMPANY,companyName", "REFERENCE,content", "OTHER_TEXT,content"})
