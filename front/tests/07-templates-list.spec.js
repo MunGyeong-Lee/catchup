@@ -27,7 +27,9 @@ test('lists, creates, edits, and reopens templates against the real API', browse
     await page.goto(browserUrl)
     await tabs('자료보관').waitFor()
     const initialPage = page.waitForResponse(response => listUrl(1)(new URL(response.url())))
-    await page.route(listUrl(1), async route => {
+    // 마지막 일회성 page 라우트가 해제되면 프록시의 응답 전에 요청 처리가 끝난다.
+    // 로딩 확인 후 같은 컨텍스트의 browserGuard로 요청을 넘긴다.
+    await page.context().route(listUrl(1), async route => {
       await loading.waitFor()
       await route.fallback()
     }, { times: 1 })
@@ -61,7 +63,7 @@ test('lists, creates, edits, and reopens templates against the real API', browse
     const savedButton = savedCard.getByRole('button', { name: title, exact: true })
     const detailUrl = new URL(`/api/templates/${templateId}`, browserUrl)
     const detailLoading = page.getByRole('status').getByText('템플릿 상세를 불러오는 중이에요.')
-    await page.route(detailUrl.href, async route => {
+    await page.context().route(detailUrl.href, async route => {
       await detailLoading.waitFor()
       await route.fallback()
     }, { times: 1 })

@@ -18,6 +18,7 @@ import com.moon.catchup.service.template.ReferenceTemplateService;
 import com.moon.catchup.service.template.TemplateService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -32,6 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** 템플릿 등록, 수정, 삭제와 목록·상세 조회 HTTP 요청을 처리한다. */
 @RestController
+@ConditionalOnProperty(name = "catchup.documents.enabled", havingValue = "false", matchIfMissing = true)
 @RequiredArgsConstructor
 public class TemplateController implements TemplateDocs {
     private final TemplateService templateService;
