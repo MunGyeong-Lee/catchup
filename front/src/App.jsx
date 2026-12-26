@@ -17,6 +17,10 @@ import { PageState } from './UiFeedback.jsx'
 import { SessionContext } from './sessionContext.js'
 import ToastBar from './ToastBar.jsx'
 import { sourceTypeLabels } from './sourceTypeLabels.js'
+import DocumentWorkspace, { DocumentList } from './document/workspace/DocumentWorkspace.jsx'
+import DocumentTemplates from './document/templates/DocumentTemplates.jsx'
+
+const documentsEnabled = import.meta.env.VITE_CATCHUP_DOCUMENTS_ENABLED === 'true'
 
 const sourceTypes = {
   CAREER_HISTORY: {
@@ -203,7 +207,7 @@ function SourceField({ field, value, error, onChange, disabled, prefix }) {
   )
 }
 
-function SourceForm({ edit, onList, onSaved, notify }) {
+function SourceForm({ embedded, edit, onList, onSaved, notify }) {
   const [extracting, setExtracting] = useState(false)
   const [documentDirty, setDocumentDirty] = useState(false)
   const { navigate, location } = useContext(WorkspaceContext)
@@ -382,9 +386,9 @@ function SourceForm({ edit, onList, onSaved, notify }) {
   return (
     <main className="registration">
       <header className="editor-heading">
-        <button type="button" className="career-editor-back" disabled={submitting} onClick={onList}>← 소스 목록</button>
+        <button type="button" className="career-editor-back" disabled={submitting} onClick={onList}>{embedded ? '닫기' : '← 소스 목록'}</button>
         <h1>{edit ? '소스 수정' : '소스 등록'}</h1>
-        {!edit && !extracting && <button type="button" className="button-muted" disabled={submitting}
+        {!embedded && !edit && !extracting && <button type="button" className="button-muted" disabled={submitting}
           onClick={() => setExtracting(true)}>문서에서 등록</button>}
       </header>
       {extracting ? <SourceExtraction sourceTypes={sourceTypes} SourceField={SourceField} onDirty={setDocumentDirty}
@@ -493,7 +497,7 @@ function SourceForm({ edit, onList, onSaved, notify }) {
 }
 
 
-function SourceEditor({ sourceId, onList, onSaved, notify }) {
+function SourceEditor({ embedded, sourceId, onList, onSaved, notify }) {
   const [result, setResult] = useState(null)
   const [retry, setRetry] = useState(0)
 
@@ -520,12 +524,12 @@ function SourceEditor({ sourceId, onList, onSaved, notify }) {
     return () => controller.abort()
   }, [sourceId, retry, notify])
 
-  if (result?.edit) return <SourceForm edit={result.edit} onList={onList} onSaved={onSaved} notify={notify} />
+  if (result?.edit) return <SourceForm embedded={embedded} edit={result.edit} onList={onList} onSaved={onSaved} notify={notify} />
 
   return (
     <main className="registration">
       <header className="editor-heading">
-        <button className="career-editor-back" type="button" onClick={onList}>← 소스 목록</button>
+        <button className="career-editor-back" type="button" onClick={onList}>{embedded ? '닫기' : '← 소스 목록'}</button>
         <h1>소스 수정</h1>
       </header>
       {result?.failed && (
@@ -589,6 +593,35 @@ export default function App() {
   const workspace = useWorkspaceNavigation(session.user.user_id)
   const { location, navigate, back, leave } = workspace
   const { screen, tab, id } = location
+  const documentOpen = documentsEnabled && screen === 'document'
+  const [templateDraft, setTemplateDraft] = useState(null)
+  const [guideChange, setGuideChange] = useState(null)
+  const activeLocation = useRef(location)
+  useLayoutEffect(() => {
+    activeLocation.current = location
+    return () => { activeLocation.current = null }
+  }, [location])
+
+  useEffect(() => {
+    if (!documentsEnabled) return
+    function onGuideChange({ detail, type }) {
+      if (!Number.isSafeInteger(detail?.sourceId) || !Array.isArray(detail.referenceIds)) return
+      setGuideChange({ ...detail, review: type === 'catchup:guide-review' })
+    }
+    window.addEventListener('catchup:guide-saved', onGuideChange)
+    window.addEventListener('catchup:guide-review', onGuideChange)
+    return () => {
+      window.removeEventListener('catchup:guide-saved', onGuideChange)
+      window.removeEventListener('catchup:guide-review', onGuideChange)
+    }
+  }, [])
+
+  function applyDocumentTemplate(template) {
+    if (activeLocation.current !== location) return
+    const documentSessionId = crypto.randomUUID()
+    setTemplateDraft({ documentSessionId, template })
+    navigate({ screen: 'document', tab: 'guides', id: null, documentSessionId })
+  }
   const editingId = screen === 'source-edit' ? id : null
   const detailId = screen === 'source-detail' ? id : null
   const showTemplateEditor = screen === 'template-new'
@@ -623,7 +656,7 @@ export default function App() {
   const [generationFeed] = useState(() => createGenerationFeed(notify))
   const guideDetailOpen = guideEditor && id != null
   useLayoutEffect(() => {
-    if (!guideDetailOpen) return generationFeed.connect()
+    if (!guideDetailOpen && !documentsEnabled) return generationFeed.connect()
   }, [generationFeed, guideDetailOpen])
 
   const dismissToast = useCallback(id => {
@@ -754,7 +787,12 @@ export default function App() {
       <div className="toast-stack" aria-label="알림">
         {toasts.slice(0, 3).map(toast => <ToastBar key={toast.id} {...toast} onDismiss={dismissToast} />)}
       </div>
-      {screen === 'source-new' ? (
+      {documentOpen ? (
+        <DocumentWorkspace key={location.documentSessionId ?? id ?? 'new'} documentId={id} accountId={session.user.user_id}
+          guideChange={guideChange} dismissGuide={() => setGuideChange(null)}
+          template={templateDraft?.documentSessionId === location.documentSessionId ? templateDraft?.template : null}
+          SourceForm={SourceForm} SourceEditor={SourceEditor} notify={notify} />
+      ) : screen === 'source-new' ? (
         <div className="career-library career-editor">
           <CareerLibraryHeader />
           <SourceForm onSaved={showSavedSource} onList={back} notify={notify} />
@@ -769,10 +807,11 @@ export default function App() {
       ) : (
         <div hidden={detailId !== null || showTemplateEditor || templateId !== null || guideEditor}>
           <SourceList generationFeed={generationFeed} onOpenGuide={openGuide} guideDetailOpen={guideDetailOpen}
+            documentTemplates={documentsEnabled && tab === 'templates' && <DocumentTemplates onApply={applyDocumentTemplate} />}
             notify={notify} onDetail={openDetail} templateEditorOpen={showTemplateEditor}
             onEdit={sourceId => navigate({ screen: 'source-edit', id: sourceId })}
             onRegister={() => navigate({ screen: 'source-new' })} onCreateTemplate={() => navigate({ screen: 'template-new' })}
-            guideList={showGuideList && (
+            guideList={showGuideList && (documentsEnabled ? <DocumentList /> :
               <GuideList revision={guideListRevision} onRequestDelete={requestGuideDeletion}
                 active={!guideEditor} onOpenGuide={openGuide} />
             )}
