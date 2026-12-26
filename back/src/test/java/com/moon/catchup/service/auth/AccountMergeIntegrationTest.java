@@ -32,6 +32,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 public class AccountMergeIntegrationTest {
     @Autowired private AccountMergeService accountMergeService;
     @Autowired private WithdrawalService withdrawalService;
+    @Autowired private WithdrawalCleanup withdrawalCleanup;
     @Autowired private DocumentImageCleanup documentImageCleanup;
     @MockitoBean private SourceAttachmentStorage sourceAttachmentStorage;
     @Autowired private AuthService authService;
@@ -225,6 +226,50 @@ public class AccountMergeIntegrationTest {
             assertThat(this.pendingImageCount(key)).isZero();
             verify(this.sourceAttachmentStorage, never()).delete(key);
         }
+    }
+
+    /** 이미 탈퇴 정리에 예약된 키도 실행 시점에 문서가 사용하면 삭제하지 않는다. */
+    @Test
+    public void checksPreviouslyQueuedWithdrawalAgainstLiveDocument() {
+        UUID owner = this.target.getUserId();
+        String imageKey = this.createDocumentGraph(this.source.getUserId());
+        this.jdbcTemplate.update("INSERT INTO withdrawal_cleanup(user_id,target) VALUES (?,?)", owner, imageKey);
+        assertThat(this.withdrawalCleanup.clean(owner)).isTrue();
+        verify(this.sourceAttachmentStorage, never()).delete(imageKey);
+        assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM withdrawal_cleanup WHERE user_id = ?",
+                Integer.class, owner)).isZero();
+    }
+
+    /** 첨부 소유자가 먼저 탈퇴해도 타인 문서의 전용 키와 여러 줄 예약 속 UUID 원본을 보존한다. */
+    @Test
+    public void preservesOtherOwnersDocumentWhenAttachmentOwnerWithdrawsFirst() {
+        UUID owner = this.target.getUserId();
+        UUID otherOwner = this.source.getUserId();
+        String imageKey = this.createDocumentGraph(otherOwner);
+        String sharedKey = UUID.randomUUID().toString();
+        this.jdbcTemplate.update("""
+                INSERT INTO document_assets(asset_id,document_id,owner_id,object_key,file_name,content_type,size_bytes)
+                SELECT ?,document_id,owner_id,?,'shared.png','image/png',1 FROM document_assets WHERE object_key = ?
+                """, UUID.randomUUID(), sharedKey, imageKey);
+        Long sourceId = this.jdbcTemplate.queryForObject("""
+                INSERT INTO sources(owner_id,source_type,name,details)
+                VALUES (?, 'OTHER_TEXT', 'shared', '{}') RETURNING source_id
+                """, Long.class, owner);
+        this.jdbcTemplate.update("""
+                INSERT INTO attachments(attachment_id,source_id,original_name,content_type,size_bytes,object_key)
+                VALUES (?,?,'shared.png','image/png',1,?)
+                """, UUID.randomUUID(), sourceId, imageKey);
+        String orphan = UUID.randomUUID().toString();
+        this.jdbcTemplate.update("""
+                INSERT INTO upload_attempts(request_id,object_keys,owner_id,completed_at) VALUES (?,?,?,now())
+                """, UUID.randomUUID(), orphan + "\n" + sharedKey, owner);
+        UUID token = this.withdrawalService.verifyPassword(this.target, this.password);
+        assertThat(this.withdrawalService.withdraw(this.target, token, "DELETE")).isTrue();
+        verify(this.sourceAttachmentStorage).delete(orphan);
+        verify(this.sourceAttachmentStorage, never()).delete(sharedKey);
+        verify(this.sourceAttachmentStorage, never()).delete(imageKey);
+        assertThat(this.jdbcTemplate.queryForList("SELECT object_key FROM document_assets WHERE owner_id = ?",
+                String.class, otherOwner)).containsExactlyInAnyOrder(imageKey, sharedKey);
     }
 
     /** 첨부 없이 타인의 여러 줄 업로드 예약에만 포함된 문서 이미지 키는 탈퇴해도 삭제하지 않는다. */

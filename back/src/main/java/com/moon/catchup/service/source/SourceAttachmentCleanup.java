@@ -55,7 +55,7 @@ public class SourceAttachmentCleanup {
 
     /**
      * 기본값으로 매일 한국 시간 오전 4시에 S3의 Catchup 첨부 객체 키를 먼저 조회한다.
-     * 이후 DB의 첨부 및 미완료 업로드 기록에 없는 키만 S3에서 삭제한다.
+     * 이후 DB의 문서 자산, 첨부 및 미완료 업로드 기록에 없는 키만 S3에서 삭제한다.
      * S3 목록 또는 DB 조회가 실패하면 해당 실행의 삭제를 건너뛴다.
      */
     @Scheduled(cron = "${catchup.attachments.cleanup-cron:0 0 4 * * *}", zone = "Asia/Seoul")
@@ -73,14 +73,16 @@ public class SourceAttachmentCleanup {
     }
 
     /**
-     * 키마다 S3 객체를 삭제하고, 실패한 키는 경고를 남긴 뒤 나머지 키를 처리한다.
+     * 예약 이후 생긴 참조까지 키마다 재확인해 미참조 S3 객체만 삭제하고, 실패한 키는 경고를 남긴 뒤 나머지 키를 처리한다.
      *
      * @param keys 첨부 원본을 가리키는 S3 객체 키 목록
      */
     private void deleteKeys(List<String> keys) {
         for (String key : keys) {
             try {
-                this.sourceAttachmentStorage.delete(key);
+                if (!this.sourceAttachmentRepository.isProtected(key, null)) {
+                    this.sourceAttachmentStorage.delete(key);
+                }
             } catch (RuntimeException exception) {
                 log.warn("Attachment deletion failed: objectKey={}", key, exception);
             }

@@ -77,7 +77,8 @@ public interface WithdrawalRepository extends Repository<AccountEntity, UUID> {
 
     /** 다른 소유자 또는 이관 전 자료가 참조하는 키는 정리하지 않는다. */
     @NativeQuery("""
-            SELECT EXISTS (SELECT 1 FROM attachments WHERE object_key = :key)
+            SELECT EXISTS (SELECT 1 FROM document_assets WHERE object_key = :key)
+                OR EXISTS (SELECT 1 FROM attachments WHERE object_key = :key)
                 OR EXISTS (SELECT 1 FROM upload_attempts WHERE :key = ANY(string_to_array(object_keys, chr(10))))
             """)
     public boolean referenced(String key);

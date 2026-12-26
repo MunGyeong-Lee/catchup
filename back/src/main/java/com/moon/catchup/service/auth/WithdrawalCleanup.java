@@ -38,11 +38,11 @@ public class WithdrawalCleanup {
                 try {
                     if ("ai".equals(target)) {
                         this.credentialRepository.deleteCredentials(owner);
-                    } else if (target.matches("guid-images/[1-9][0-9]*/[0-9a-f-]{36}[.]png")) {
-                        this.attachmentStorage.delete(target);
-                    } else if (!UUID.fromString(target).toString().equals(target)) {
-                        throw new IllegalArgumentException();
                     } else if (!this.withdrawalRepository.referenced(target)) {
+                        if (!target.matches("guid-images/[1-9][0-9]*/[0-9a-f-]{36}[.]png")
+                                && !UUID.fromString(target).toString().equals(target)) {
+                            throw new IllegalArgumentException();
+                        }
                         this.attachmentStorage.delete(target);
                     }
                     this.withdrawalRepository.finish(owner, target);
