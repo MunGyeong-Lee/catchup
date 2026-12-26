@@ -1,17 +1,17 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { test } = require('node:test')
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_LAYOUT_E2E } = process.env
+const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_LAYOUT_E2E } = process.env
 
 // Only run against a disposable schema through the real Vite proxy.
 test('edits card fields on the guide canvas and preserves the source and neighboring page', {
-  skip: !(CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM && CATCHUP_LAYOUT_E2E === '1'),
+  skip: !(browserUrl && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM && CATCHUP_LAYOUT_E2E === '1'),
   timeout: 120000,
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1440, height: 960 } })
+  const browser = await requireDisposableApp()
+  const page = await browser.newPage({ baseURL: browserUrl, viewport: { width: 1440, height: 960 } })
   await loginFixture(page)
   page.setDefaultTimeout(15000)
   const title = '카드 편집 ' + randomUUID().slice(0, 8)

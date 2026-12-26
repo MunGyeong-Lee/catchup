@@ -1,17 +1,17 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { writeFile } = require('node:fs/promises')
 const { join } = require('node:path')
 const { loginFixture, testApi } = require('./account.cjs')
-const { CATCHUP_BROWSER_URL, CATCHUP_CHROMIUM, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_EXPORT_ARTIFACTS } = process.env
+const { CATCHUP_EXPORT_ARTIFACTS } = process.env
 
 // The isolated Spring provider echoes a forbidden rule on 반사, delays 지연 and simulates 한도 and 미연결.
 test('designs from scoped references, rejects echoes and reuses edited templates and drafts', {
   skip: process.env.CATCHUP_REFERENCE_TEMPLATE_FIXTURE !== '1',
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1440, height: 1440 } })
+  const browser = await requireDisposableApp()
+  const page = await browser.newPage({ baseURL: browserUrl, viewport: { width: 1440, height: 1440 } })
   page.setDefaultTimeout(7000)
   t.after(async () => {
     if (!t.passed) console.log((await page.locator('body').innerText()).slice(0, 1200))

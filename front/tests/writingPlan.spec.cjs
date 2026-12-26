@@ -1,14 +1,14 @@
+const { browserResponse } = require('./browserProxy.cjs')
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { loginFixture, testApi } = require('./account.cjs')
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
 
 // Isolated Spring backend with a deterministic plan provider.
 test('reviews a plan without editing bodies or design', {
   skip: process.env.CATCHUP_PLAN_FIXTURE !== '1',
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   t.after(() => browser.close())
   const page = await browser.newPage()
   page.setDefaultTimeout(10000)
@@ -58,7 +58,7 @@ test('reviews a plan without editing bodies or design', {
   } })
   const foreignId = (await foreign.json()).response.sourceId
   const initial = await detail()
-  await page.goto(CATCHUP_BROWSER_URL)
+  await page.goto(browserUrl)
   await button('내 문서').click()
   await button(title).click()
   const body = page.getByRole('textbox', { name: '본문', exact: true })
@@ -100,10 +100,10 @@ test('reviews a plan without editing bodies or design', {
   let release
   const gate = new Promise(resolve => { release = resolve })
   await page.route('**/writing-plan', async route => {
-    if (route.request().method() !== 'POST') return route.continue()
-    const response = await route.fetch()
+    if (route.request().method() !== 'POST') return route.fallback()
+    const response = await browserResponse(page.context(), route.request())
     await gate
-    await route.fulfill({ response }).catch(() => {})
+    await route.fulfill(response).catch(() => {})
   })
   const pending = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith(planPath))
   await button('AI 계획 제안').click()

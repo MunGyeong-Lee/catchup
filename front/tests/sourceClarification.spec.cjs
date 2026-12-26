@@ -1,19 +1,19 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { loginFixture, testApi } = require('./account.cjs')
 
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_CLARIFICATION_FIXTURE } = process.env
+const { CATCHUP_CLARIFICATION_FIXTURE } = process.env
 const skip = CATCHUP_CLARIFICATION_FIXTURE !== '1'
 
 // Disposable Spring, object store and provider. Width 502 returns a search project.
 // The provider selects the contribution, then the supplied outcome. 한도초과 triggers
 // a quota failure and disconnects just that account for its next explicit request.
 for (const extracted of [false, true]) test(`${extracted ? '추출' : '직접'} 소스의 선택 보완과 원본 보호`, { skip }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   t.after(() => browser.close())
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL })
+  const page = await browser.newPage({ baseURL: browserUrl })
   page.setDefaultTimeout(7000)
   await loginFixture(page)
   await page.goto('/')

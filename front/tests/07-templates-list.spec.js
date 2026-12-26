@@ -1,17 +1,15 @@
+import { browserUrl, requireDisposableApp } from './browserGuard.cjs'
 import { loginFixture, testApi } from './account.cjs'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
 import { test } from 'node:test'
 
-const browserUrl = process.env.CATCHUP_BROWSER_URL
 const playwrightModule = process.env.CATCHUP_PLAYWRIGHT_MODULE
 const chromiumPath = process.env.CATCHUP_CHROMIUM
 const browserOptions = { skip: !(browserUrl && playwrightModule && chromiumPath)
   && 'Configure the frontend and browser with an empty, disposable Catchup database' }
 
 test('lists, creates, edits, and reopens templates against the real API', browserOptions, async () => {
-  const { chromium } = createRequire(import.meta.url)(playwrightModule)
-  const browser = await chromium.launch({ executablePath: chromiumPath })
+  const browser = await requireDisposableApp()
   try {
     const page = await browser.newPage({ timezoneId: 'Asia/Seoul' })
     await loginFixture(page)
@@ -31,7 +29,7 @@ test('lists, creates, edits, and reopens templates against the real API', browse
     const initialPage = page.waitForResponse(response => listUrl(1)(new URL(response.url())))
     await page.route(listUrl(1), async route => {
       await loading.waitFor()
-      await route.continue()
+      await route.fallback()
     }, { times: 1 })
     await tabs('템플릿').click()
     assert.equal((await initialPage).status(), 200)
@@ -65,7 +63,7 @@ test('lists, creates, edits, and reopens templates against the real API', browse
     const detailLoading = page.getByRole('status').getByText('템플릿 상세를 불러오는 중이에요.')
     await page.route(detailUrl.href, async route => {
       await detailLoading.waitFor()
-      await route.continue()
+      await route.fallback()
     }, { times: 1 })
     const detail = page.waitForResponse(response => response.url() === detailUrl.href)
     await savedButton.click()
@@ -142,14 +140,14 @@ test('lists, creates, edits, and reopens templates against the real API', browse
     const backToTemplates = editor.getByRole('button', { name: '← 템플릿', exact: true })
     const holdParagraphSave = async route => {
       if (!isParagraphPut(route.request())) {
-        await route.continue()
+        await route.fallback()
         return
       }
       await isSaving.waitFor()
       assert.ok(await isSaving.isDisabled())
       assert.ok(await backToTemplates.isDisabled())
       assert.ok(await editor.getByLabel('템플릿 제목').isDisabled())
-      await route.continue()
+      await route.fallback()
     }
     await page.route(detailUrl.href, holdParagraphSave)
     const savedParagraph = page.waitForResponse(response => isParagraphPut(response.request()))
@@ -251,7 +249,7 @@ test('lists, creates, edits, and reopens templates against the real API', browse
         response: null,
         field_errors: { title: '테스트 제목 확인 오류' },
       },
-    }) : route.continue()
+    }) : route.fallback()
     await page.route(gridUrl.href, failGridSave)
     const failedGridSave = page.waitForResponse(response => isGridPut(response.request()) && response.status() === 400)
     await gridSubmit.click()
@@ -263,7 +261,7 @@ test('lists, creates, edits, and reopens templates against the real API', browse
     assert.equal(await firstGridPage.getByLabel('블록 제목').first().inputValue(), '수정된 경력')
     assert.equal(await secondGridPage.getByLabel('용지 방향').inputValue(), 'LANDSCAPE')
     assert.equal(await firstGridPage.getByLabel('블록 제목').count(), 3)
-    const unchanged = await page.request.get(gridUrl.href)
+    const unchanged = await testApi(page).get(gridUrl.href)
     assert.equal(unchanged.status(), 200)
     const unchangedGrid = (await unchanged.json()).response
     assert.equal(unchangedGrid.title, gridTitle)
@@ -300,7 +298,7 @@ test('lists, creates, edits, and reopens templates against the real API', browse
     const missingUrl = new URL('/api/templates/2147483647', browserUrl)
     const missingDetail = page.waitForResponse(response => [gridUrl.href, missingUrl.href].includes(response.url())
       && response.status() === 404)
-    const openMissingTemplate = route => route.continue({ url: missingUrl.href })
+    const openMissingTemplate = route => route.fallback({ url: missingUrl.href })
     await page.route(gridUrl.href, openMissingTemplate)
     await updatedGridButton.click()
     await missingDetail

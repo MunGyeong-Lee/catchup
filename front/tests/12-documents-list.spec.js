@@ -1,9 +1,8 @@
+import { browserUrl, requireDisposableApp, launchMockBrowser, mockBrowserUrl } from './browserGuard.cjs'
 import { loginFixture, mockAccount, testApi } from './account.cjs'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
 import { test } from 'node:test'
 
-const browserUrl = process.env.CATCHUP_BROWSER_URL
 const playwrightModule = process.env.CATCHUP_PLAYWRIGHT_MODULE
 const chromiumPath = process.env.CATCHUP_CHROMIUM
 const browserOptions = { skip: !(browserUrl && playwrightModule && chromiumPath)
@@ -15,8 +14,7 @@ async function assertNoGuideIdForm(page) {
 }
 
 test('lists saved guides, retries a failed request, and returns from page-two detail', browserOptions, async () => {
-  const { chromium } = createRequire(import.meta.url)(playwrightModule)
-  const browser = await chromium.launch({ executablePath: chromiumPath })
+  const browser = await requireDisposableApp()
   try {
     const page = await browser.newPage()
     await loginFixture(page)
@@ -32,7 +30,7 @@ test('lists saved guides, retries a failed request, and returns from page-two de
     await page.goto(browserUrl)
     await page.route(listUrl(1), async route => {
       await page.getByText('문서를 불러오는 중이에요.', { exact: true }).waitFor()
-      await route.continue()
+      await route.fallback()
     }, { times: 1 })
     const emptyResponse = page.waitForResponse(response => listUrl(1)(new URL(response.url())))
     await entry.click()
@@ -117,17 +115,19 @@ async function postFixture(page, path, data) {
   return (await response.json()).response
 }
 
-test('keeps library navigation available on the guide list', browserOptions, async () => {
-  const { chromium } = createRequire(import.meta.url)(playwrightModule)
-  const browser = await chromium.launch({ executablePath: chromiumPath })
+test('keeps library navigation available on the guide list', { skip: !(mockBrowserUrl && playwrightModule && chromiumPath) }, async () => {
+  const browser = await launchMockBrowser()
   try {
     const page = await browser.newPage()
     page.setDefaultTimeout(5000)
     await page.route('**/api/**', route => route.fulfill({
       json: { error: null, response: { items: [], pageNumber: 1, totalPages: 0 } },
     }))
+    await page.route('**/api/writing-preferences', route => route.fulfill({
+      json: { error: null, response: { revision: 0, personal: {}, templates: {} } },
+    }))
     await mockAccount(page)
-    await page.goto(browserUrl)
+    await page.goto(mockBrowserUrl)
     const navigation = page.getByRole('navigation', { name: '소스 카테고리' })
     const tab = name => navigation.getByRole('button', { name, exact: true })
     for (const destination of ['AI 설정', '템플릿', '자료보관']) {

@@ -1,0 +1,49 @@
+spring:
+  application:
+    name: catchup
+  jackson:
+    mapper:
+      use-getters-as-setters: true
+      allow-final-fields-as-mutators: true
+    deserialization:
+      fail-on-null-for-primitives: false
+      fail-on-unknown-properties: true
+    datatype:
+      datetime:
+        write-dates-as-timestamps: false
+  datasource:
+    type: com.moon.catchup.support.IsolatedDataSource
+    driver-class-name: com.moon.catchup.support.IsolatedPostgresDriver
+    url: jdbc:catchup:isolated
+  sql:
+    init:
+      mode: always
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate.connection.handling_mode: DELAYED_ACQUISITION_AND_HOLD
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 104MB
+server:
+  address: '127.0.0.1'
+  port: 0
+  tomcat:
+    max-part-count: -1
+catchup:
+  document-export:
+    timeout: 60s
+    max-concurrent: 2
+  ai:
+    management:
+      frontend-port: 5173
+    openai:
+      preferences-path: '${CATCHUP_OPENAI_PREFERENCES_PATH:com/moon/catchup/ai}'
+      callback-timeout: 5m
+  attachments:
+    bucket: ''
+    region: ap-southeast-2
+    prefix: 'attachments/'

@@ -1,18 +1,15 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { test } = require('node:test')
 const { setTimeout: delay } = require('node:timers/promises')
 const { loginFixture, testApi } = require('./account.cjs')
 
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
-
 // WRITING_STYLE 입력 별칭부터 검증한다. 기존 행의 ID 보존은 DB 이관 테스트가 담당한다.
 test('applies a legacy style to a fresh draft and persists an individual generated field', {
   skip: process.env.CATCHUP_RUN_LIVE_EDITABLE !== '1', timeout: 600000,
 }, async t => {
-  assert.ok(CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE, 'Set CATCHUP_BROWSER_URL and CATCHUP_PLAYWRIGHT_MODULE')
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   t.after(() => browser.close())
   const page = await browser.newPage({ viewport: { width: 1440, height: 1050 } })
   page.setDefaultTimeout(12000)
@@ -41,7 +38,7 @@ test('applies a legacy style to a fresh draft and persists an individual generat
     certificate_name: 'SQLD', issued_on: '2024-06-21' })
   const allowed = new Set([experience.sourceId, certificate.sourceId])
   const button = name => page.getByRole('button', { name, exact: true })
-  await page.goto(CATCHUP_BROWSER_URL)
+  await page.goto(browserUrl)
   await button('내 문서').click()
   await button('문서 만들기').click()
   await page.getByLabel('작성 요청 (선택)').fill('정산 설계 프로젝트와 자격증을 각각 작성해 주세요.')

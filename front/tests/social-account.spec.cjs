@@ -1,18 +1,18 @@
+const { launchMockBrowser, mockBrowserUrl } = require('./browserGuard.cjs')
 const assert = require('node:assert/strict')
 const { join } = require('node:path')
 const { test } = require('node:test')
 
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
-const configured = CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM
+const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM, CATCHUP_EXPORT_ARTIFACTS } = process.env
+const configured = mockBrowserUrl && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM
 const origins = { KAKAO: 'https://kauth.kakao.com', GOOGLE: 'https://accounts.google.com', NAVER: 'https://nid.naver.com' }
 
 test('social login, link, unlink and rejection preserve the right session, including StrictMode', {
   skip: !configured, timeout: 45000,
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await launchMockBrowser()
   t.after(() => browser.close())
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL })
+  const page = await browser.newPage({ baseURL: mockBrowserUrl })
   page.setDefaultTimeout(6000)
   const button = name => page.getByRole('button', { name, exact: true })
   const screenshot = async name => {
@@ -31,8 +31,8 @@ test('social login, link, unlink and rejection preserve the right session, inclu
   for (const [provider, origin] of Object.entries(origins)) {
     await page.route(origin + '/**', route => {
       const result = provider === 'NAVER' ? 'error=access_denied' : 'code=example'
-      const location = new URL('/oauth/' + provider.toLowerCase() + '/callback?state=mock&' + result, CATCHUP_BROWSER_URL)
-      return route.fulfill({ status: 302, headers: { location: location.href } })
+      const location = new URL('/oauth/' + provider.toLowerCase() + '/callback?state=mock&' + result, mockBrowserUrl)
+      return route.fulfill({ contentType: 'text/html', body: '<script>location.replace(' + JSON.stringify(location.href) + ')</script>' })
     })
   }
   await page.route('**/api/**', route => {

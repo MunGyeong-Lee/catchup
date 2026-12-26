@@ -1,16 +1,15 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { loginFixture, testApi } = require('./account.cjs')
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
 
 // Run against isolated Spring and a posting provider matching 정산/검색 and citing 검색 구현.
 test('독립 사본에서 회사와 추천을 바꾸고 잠금 해제한 위치만 다시 쓴다', {
   skip: process.env.CATCHUP_COPY_FIXTURE !== '1',
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   t.after(() => browser.close())
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL })
+  const page = await browser.newPage({ baseURL: browserUrl })
   page.setDefaultTimeout(7000)
   await loginFixture(page)
   const api = testApi(page)
@@ -189,10 +188,9 @@ test('독립 사본에서 회사와 추천을 바꾸고 잠금 해제한 위치�
 for (const preserve of [true, false]) test('사본의 선택 영역 재생성 · 디자인 보존 ' + preserve, {
   skip: process.env.CATCHUP_COPY_FIXTURE !== '1',
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   t.after(() => browser.close())
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL })
+  const page = await browser.newPage({ baseURL: browserUrl })
   page.setDefaultTimeout(8000)
   await loginFixture(page)
   const api = testApi(page)

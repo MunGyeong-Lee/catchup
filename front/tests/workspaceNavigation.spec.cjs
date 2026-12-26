@@ -1,13 +1,13 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { loginFixture, testApi } = require('./account.cjs')
 
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
+const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
 test('restores workspace history and protects unsaved changes on back, cancel and reload', {
-  skip: !(CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM),
+  skip: !(browserUrl && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM),
 }, async () => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   try {
     const page = await browser.newPage()
     page.setDefaultTimeout(6000)
@@ -16,7 +16,7 @@ test('restores workspace history and protects unsaved changes on back, cancel an
       source_type: 'CERTIFICATION', name: '자격증 복원 테스트', certificate_name: '검증 자격증', issued_on: '2026-11-01',
     } })
     assert.equal(fixture.status(), 201)
-    await page.goto(CATCHUP_BROWSER_URL)
+    await page.goto(browserUrl)
     const button = name => page.getByRole('button', { name, exact: true })
     const dialog = page.getByRole('dialog', { name: '작성한 내용을 아직 저장하지 않았어요.' })
     const title = page.getByLabel('템플릿 제목')

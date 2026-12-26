@@ -7,8 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.sql.Statement;
-import java.util.UUID;
 
 import javax.sql.DataSource;
 
@@ -26,13 +26,11 @@ public class SourceTypeSchemaTest {
     /** 신규 설치는 지원하는 일곱 유형을 저장하고 알 수 없는 유형을 거부한다. */
     @Test
     public void acceptsSupportedTypesInFreshSchema() throws Exception {
-        String schema = "source_type_schema_" + UUID.randomUUID().toString().replace("-", "");
         try (Connection connection = this.dataSource.getConnection();
                 Statement statement = connection.createStatement()) {
-            String originalSchema = connection.getSchema();
-            statement.execute("CREATE SCHEMA " + schema);
+            connection.setAutoCommit(false);
             try {
-                connection.setSchema(schema);
+                statement.execute("SET LOCAL search_path TO source_type_schema");
                 statement.execute(new ClassPathResource("schema.sql").getContentAsString(StandardCharsets.UTF_8));
                 assertEquals(7, statement.executeUpdate("""
                         INSERT INTO sources(source_type, name, details) VALUES
@@ -78,17 +76,18 @@ public class SourceTypeSchemaTest {
                     assertRejectedType(statement, "WRITING_STYLE");
                 }
             } finally {
-                connection.setSchema(originalSchema);
-                statement.execute("DROP SCHEMA " + schema + " CASCADE");
+                connection.rollback();
             }
         }
     }
 
     /** 유형이 CHECK 제약 때문에 거부되는지 확인한다. */
-    private static void assertRejectedType(Statement statement, String sourceType) {
+    private static void assertRejectedType(Statement statement, String sourceType) throws SQLException {
+        Savepoint beforeRejectedType = statement.getConnection().setSavepoint();
         SQLException exception = assertThrows(SQLException.class, () ->
                 statement.executeUpdate("INSERT INTO sources(source_type, name, details) VALUES ('%s', '소스', '{}')"
                         .formatted(sourceType)));
+        statement.getConnection().rollback(beforeRejectedType);
         assertEquals("23514", exception.getSQLState());
         assertTrue(exception.getMessage().contains("sources_source_type_check"));
     }

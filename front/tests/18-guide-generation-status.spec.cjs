@@ -1,16 +1,16 @@
+const { launchMockBrowser, mockBrowserUrl } = require('./browserGuard.cjs')
 const { mockAccount } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { test } = require('node:test')
 const examples = require('../../back/src/test/resources/contracts/generation-job-status-examples.json')
 
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
-const configured = CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM
+const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
+const configured = mockBrowserUrl && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM
 
 // Run against Vite. All API requests, including generation, stay inside the browser fixture.
 async function openGuide(t, handleRequest, handleConnection, onSubmit = () => ({ status: 'QUEUED' })) {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await launchMockBrowser()
   t.after(() => browser.close())
   const page = await browser.newPage()
   page.setDefaultTimeout(5000)
@@ -66,7 +66,7 @@ async function openGuide(t, handleRequest, handleConnection, onSubmit = () => ({
     return handleRequest({ request, respond, guide })
   })
   await mockAccount(page)
-  await page.goto(CATCHUP_BROWSER_URL)
+  await page.goto(mockBrowserUrl)
   await button('내 문서').click()
   await button(guide.title).click()
   await button('문단 1').click()

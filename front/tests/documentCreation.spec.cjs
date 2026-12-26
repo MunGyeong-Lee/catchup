@@ -1,14 +1,13 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { loginFixture, testApi } = require('./account.cjs')
-const { CATCHUP_BROWSER_URL, CATCHUP_CHROMIUM, CATCHUP_PLAYWRIGHT_MODULE } = process.env
 
 // An isolated Spring server supplies deterministic outline and plan providers.
 test('creates from type alone, reviews without generating and recovers without replay', {
   skip: process.env.CATCHUP_DRAFT_FIXTURE !== '1',
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   const page = await browser.newPage({ viewport: { width: 375, height: 820 } })
   page.setDefaultTimeout(7000)
   t.after(async () => {
@@ -28,7 +27,7 @@ test('creates from type alone, reviews without generating and recovers without r
       console.log(method, path, response.status())
     }
   })
-  await page.goto(CATCHUP_BROWSER_URL)
+  await page.goto(browserUrl)
   await button('내 문서').click()
   await button('문서 만들기').click()
   assert.equal(await page.getByLabel('문서 제목').inputValue(), '이력서')
@@ -113,8 +112,7 @@ test('creates from type alone, reviews without generating and recovers without r
 test('keeps explicit settings and chosen posting matches through a template change and generation', {
   skip: process.env.CATCHUP_DRAFT_FIXTURE !== '1',
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   t.after(() => browser.close())
   const page = await browser.newPage()
   page.setDefaultTimeout(8000)
@@ -137,7 +135,7 @@ test('keeps explicit settings and chosen posting matches through a template chan
     structure: { pages: [{ orientation: 'PORTRAIT', blocks: [{ id: 1, type: 'TEXT', title: '경력',
       placement: { row: 1, column: 1, column_span: 12, row_span: 2 } }] }] } })
   const button = name => page.getByRole('button', { name, exact: true })
-  await page.goto(CATCHUP_BROWSER_URL)
+  await page.goto(browserUrl)
   await button('내 문서').click()
   await button('문서 만들기').click()
   await page.getByLabel('작성 요청 (선택)').fill('자격 강조')
@@ -183,8 +181,7 @@ test('keeps explicit settings and chosen posting matches through a template chan
 test('applies an owned fact from type alone and allows changing or clearing recommendations before writing', {
   skip: process.env.CATCHUP_DRAFT_FIXTURE !== '1',
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   t.after(() => browser.close())
   const page = await browser.newPage({ viewport: { width: 375, height: 820 } })
   page.setDefaultTimeout(8000)
@@ -220,7 +217,7 @@ test('applies an owned fact from type alone and allows changing or clearing reco
     return (await created.json()).response.guid_id
   }
   const detail = id => request('GET', 'documents/' + id)
-  await page.goto(CATCHUP_BROWSER_URL)
+  await page.goto(browserUrl)
   await button('내 문서').click()
   await button('문서 만들기').click()
   assert.ok(await page.getByLabel('빈 위치에 내 사실 소재 자동 추천').isChecked())

@@ -1,17 +1,17 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { randomUUID } = require('node:crypto')
 
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
-const skip = !(CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM)
+const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
+const skip = !(browserUrl && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM)
 
 // Use a disposable database and object store. Each scenario creates its own test account.
 async function openWorkspace(t) {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   t.after(() => browser.close())
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL })
+  const page = await browser.newPage({ baseURL: browserUrl })
   page.setDefaultTimeout(10000)
   await loginFixture(page)
   return page
@@ -95,7 +95,7 @@ test('attachment-only references accept PNG, JPEG and PDF and reject WebP and mi
     assert.equal(result.status(), status, await result.text())
     if (status === 400) continue
     const path = '/api/sources/' + (await result.json()).response.sourceId
-    const stored = (await (await page.request.get(path)).json()).response
+    const stored = (await (await testApi(page).get(path)).json()).response
     assert.equal(stored.attachments[0].name, name)
     assert.deepEqual(stored.referenceScopes, ['AUTO'])
     assert.equal((await api.put(path, { data: { name, source_type: 'REFERENCE', attachment_ids: [] } })).status(), 400)

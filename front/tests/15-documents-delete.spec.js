@@ -1,6 +1,6 @@
+import { browserUrl, requireDisposableApp } from './browserGuard.cjs'
 import { loginFixture, testApi } from './account.cjs'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { deleteGuide } from '../src/careerRequests.js'
 
@@ -15,13 +15,12 @@ test('deletes the specified guide and requires the empty success envelope', asyn
   await assert.rejects(deleteGuide(12), /대상 없음/)
 })
 
-const { CATCHUP_BROWSER_URL: browserUrl, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
+const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
 
 test('cancels list deletion and retries editor deletion without losing input', {
   skip: !(browserUrl && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM) && 'Requires a disposable Catchup database and Chromium',
 }, async () => {
-  const { chromium } = createRequire(import.meta.url)(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   try {
     const page = await browser.newPage({ baseURL: browserUrl })
     await loginFixture(page)
@@ -62,7 +61,7 @@ test('cancels list deletion and retries editor deletion without losing input', {
     await dialog.getByRole('button', { name: '삭제', exact: true }).click()
     await dialog.getByRole('alert').waitFor()
     assert.equal(await input.inputValue(), '미저장 제목')
-    assert.equal((await page.request.get(path)).status(), 200)
+    assert.equal((await testApi(page).get(path)).status(), 200)
     const deleted = page.waitForResponse(response => new URL(response.url()).pathname === path
       && response.request().method() === 'DELETE')
     await dialog.getByRole('button', { name: '삭제', exact: true }).click()
@@ -70,9 +69,9 @@ test('cancels list deletion and retries editor deletion without losing input', {
     await dialog.waitFor({ state: 'hidden' })
     await button(keptTitle).waitFor()
     await button(title).waitFor({ state: 'hidden' })
-    assert.equal((await page.request.get(path)).status(), 404)
+    assert.equal((await testApi(page).get(path)).status(), 404)
     const keptPath = '/api/documents/' + keptGuide.guid_id
-    assert.equal((await page.request.get(keptPath)).status(), 200)
+    assert.equal((await testApi(page).get(keptPath)).status(), 200)
 
     await button(keptTitle + ' 삭제').click()
     assert.equal((await testApi(page).delete(keptPath)).status(), 200)

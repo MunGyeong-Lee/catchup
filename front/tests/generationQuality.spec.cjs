@@ -1,14 +1,13 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { loginFixture, testApi } = require('./account.cjs')
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
 
 // The isolated Spring provider returns an unselected certificate for every 품질 반복 request.
 test('shows the affected position after two failed corrections and preserves the original', {
   skip: process.env.CATCHUP_QUALITY_FIXTURE !== '1', timeout: 30000,
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   t.after(() => browser.close())
   const page = await browser.newPage()
   page.setDefaultTimeout(10000)
@@ -45,7 +44,7 @@ test('shows the affected position after two failed corrections and preserves the
   const receipt = await request('POST', path + '/generation-jobs', {
     scope: 'SELECTED', regeneration_mode: 'BODY', targets: [{ page_number: 1, block_id: 2 }],
   })
-  await page.goto(CATCHUP_BROWSER_URL)
+  await page.goto(browserUrl)
   await page.getByRole('button', { name: 'AI 생성 작업' }).click()
   await page.locator('[data-job-id="' + receipt.job_id + '"]').getByText('생성 근거 확인').click()
   const report = page.getByRole('region', { name: '생성 품질 검사' })

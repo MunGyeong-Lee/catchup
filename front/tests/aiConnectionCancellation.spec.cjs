@@ -1,17 +1,17 @@
+const { launchMockBrowser, mockBrowserUrl } = require('./browserGuard.cjs')
 const { mockAccount } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { test } = require('node:test')
 
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
-const configured = CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM
+const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
+const configured = mockBrowserUrl && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM
 
 test('AI settings resume the countdown and allow immediate retry after cancellation', {
   skip: configured ? false : 'Configure the frontend, Playwright and Chromium',
   timeout: 20000,
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await launchMockBrowser()
   t.after(() => browser.close())
   const page = await browser.newPage()
   page.setDefaultTimeout(5000)
@@ -38,7 +38,7 @@ test('AI settings resume the countdown and allow immediate retry after cancellat
     return route.abort()
   })
   await mockAccount(page)
-  await page.goto(CATCHUP_BROWSER_URL)
+  await page.goto(mockBrowserUrl)
   await button('AI 설정').click()
   await button('재인증').click()
   const timer = page.getByRole('timer')
@@ -63,8 +63,7 @@ test('manual refresh shows progress, confirms unchanged status and allows retry 
   skip: configured ? false : 'Configure the frontend, Playwright and Chromium',
   timeout: 20000,
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await launchMockBrowser()
   t.after(() => browser.close())
   const page = await browser.newPage()
   page.setDefaultTimeout(5000)
@@ -86,7 +85,7 @@ test('manual refresh shows progress, confirms unchanged status and allows retry 
     } } })
   })
   await mockAccount(page)
-  await page.goto(CATCHUP_BROWSER_URL)
+  await page.goto(mockBrowserUrl)
   await button('AI 설정').click()
   const refresh = button('상태 새로고침')
   await refresh.waitFor()
@@ -111,8 +110,7 @@ test('reset is separate from disconnect and requires confirmation even after rev
   skip: configured ? false : 'Configure the frontend, Playwright and Chromium',
   timeout: 20000,
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await launchMockBrowser()
   t.after(() => browser.close())
   const page = await browser.newPage()
   page.setDefaultTimeout(5000)
@@ -135,7 +133,7 @@ test('reset is separate from disconnect and requires confirmation even after rev
     return reply({ connectionStatus: state, operationStatus: 'IDLE', generationAvailable: state === 'READY' })
   })
   await mockAccount(page)
-  await page.goto(CATCHUP_BROWSER_URL)
+  await page.goto(mockBrowserUrl)
   await button('AI 설정').click()
   await button('연결 정보 초기화').click()
   const dialog = page.getByRole('dialog')

@@ -1036,6 +1036,7 @@ public class AiAccountConnectionServiceTest {
 
     private ApplicationContextRunner connectionContext(Map<String, Object> environmentVariables) {
         return new ApplicationContextRunner()
+                .withPropertyValues("spring.config.location=classpath:/isolated.yml")
                 .withInitializer(context -> {
                     String sourceName = StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME;
                     context.getEnvironment().getPropertySources()

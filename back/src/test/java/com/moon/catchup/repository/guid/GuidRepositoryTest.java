@@ -6,7 +6,6 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import com.moon.catchup.domain.guid.GuidEntity;
 import com.moon.catchup.domain.guid.GuidEntity.GuidStatus;
@@ -146,9 +145,7 @@ public class GuidRepositoryTest {
     /** 신규 스키마에서 원본 ID 컬럼 없이 가이드를 저장하고 재적용 시 행을 보존한다. */
     @Test
     public void createsFreshSchemaWithoutTemplateIdAndPreservesGuideOnReapplication() {
-        String schemaName = "guid_repository_" + UUID.randomUUID().toString().replace("-", "");
-        this.jdbcTemplate.execute("CREATE SCHEMA " + schemaName);
-        this.jdbcTemplate.execute("SET LOCAL search_path TO " + schemaName);
+        this.jdbcTemplate.execute("SET LOCAL search_path TO guid_repository");
         this.applySchema();
         assertThat(this.hasTemplateIdColumn()).isFalse();
 

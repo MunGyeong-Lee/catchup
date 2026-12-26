@@ -1,13 +1,10 @@
+const { browserUrl: baseURL, requireDisposableApp } = require('./browserGuard.cjs')
 const assert = require('node:assert/strict')
-const { chromium } = require(process.env.CATCHUP_PLAYWRIGHT_MODULE)
 const { testCredentials, testApi } = require('./account.cjs')
 
 // Run only against an isolated backend with the fake social provider and disposable storage.
 async function run() {
-  const baseURL = process.env.CATCHUP_BROWSER_URL
-  assert.equal(process.env.CATCHUP_WITHDRAWAL_FIXTURE, 'isolated')
-  assert.equal(new URL(baseURL).hostname, '127.0.0.1')
-  const browser = await chromium.launch({ executablePath: process.env.CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   try {
     const page = await browser.newPage({ baseURL })
     page.setDefaultTimeout(10000)
@@ -15,7 +12,7 @@ async function run() {
     const button = name => page.getByRole('button', { name, exact: true })
     const data = testCredentials()
     const subject = crypto.randomUUID()
-    await page.route('https://**/*', route => {
+    await page.route(/^https:\/\/(accounts\.google\.com|kauth\.kakao\.com|nid\.naver\.com)\//, route => {
       const url = new URL(route.request().url())
       if (!['accounts.google.com', 'kauth.kakao.com', 'nid.naver.com'].includes(url.host)) return route.abort()
       if (url.searchParams.get('state')?.startsWith('withdraw.')) {

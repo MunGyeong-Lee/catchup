@@ -1,14 +1,13 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { loginFixture, testApi } = require('./account.cjs')
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
 
 // Isolated backend only. The provider returns one selected key plus unsupported claims.
 test('reviews only verified sources after reloading a completed job', {
   skip: process.env.CATCHUP_EVIDENCE_FIXTURE !== '1',
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   t.after(() => browser.close())
   const page = await browser.newPage()
   page.setDefaultTimeout(10000)
@@ -42,7 +41,7 @@ test('reviews only verified sources after reloading a completed job', {
   })
   const path = '/api/documents/' + guide.guid_id
   const receipt = await request('POST', path + '/generation-jobs', { scope: 'ALL' })
-  await page.goto(CATCHUP_BROWSER_URL)
+  await page.goto(browserUrl)
   const button = name => page.getByRole('button', { name, exact: true })
   await button('AI 생성 작업').click()
   await button('생성 근거 확인').click()
@@ -89,8 +88,7 @@ test('reviews only verified sources after reloading a completed job', {
 test('preserves two linked paragraphs and their evidence after reopening the job', {
   skip: process.env.CATCHUP_EVIDENCE_FIXTURE !== '1',
 }, async t => {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
+  const browser = await requireDisposableApp()
   t.after(() => browser.close())
   const page = await browser.newPage()
   page.setDefaultTimeout(10000)
@@ -123,7 +121,7 @@ test('preserves two linked paragraphs and their evidence after reopening the job
   const path = '/api/documents/' + guide.guid_id
   const receipt = await request('POST', path + '/generation-jobs', { scope: 'ALL' })
   const expected = ['저는 주문 처리 과정에서 중복 조회를 없앴습니다.', '그 결과 응답 시간을 30% 줄였습니다.']
-  await page.goto(CATCHUP_BROWSER_URL)
+  await page.goto(browserUrl)
   const button = name => page.getByRole('button', { name, exact: true })
   await button('AI 생성 작업').click()
   await button('생성 근거 확인').click()

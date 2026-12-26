@@ -282,10 +282,8 @@ public class GenerationJobStorageIntegrationTest {
     public void initializesFreshAndExistingSchemasRepeatedly() throws Exception {
         String schemaSql = new ClassPathResource("schema.sql").getContentAsString(StandardCharsets.UTF_8);
         for (boolean existing : List.of(false, true)) {
-            String schema = "generation_job_" + UUID.randomUUID().toString().replace("-", "");
             new TransactionTemplate(this.transactionManager).executeWithoutResult(transaction -> {
-                this.jdbcTemplate.execute("CREATE SCHEMA " + schema);
-                this.jdbcTemplate.execute("SET LOCAL search_path TO " + schema);
+                this.jdbcTemplate.execute("SET LOCAL search_path TO generation_job");
                 if (existing) {
                     this.jdbcTemplate.execute("""
                             CREATE TABLE guids (
@@ -332,10 +330,8 @@ public class GenerationJobStorageIntegrationTest {
      */
     @Test
     public void migratesExistingJobsAndKeepsActiveTargetIndex() {
-        String schema = "legacy_jobs_" + UUID.randomUUID().toString().replace("-", "");
         new TransactionTemplate(this.transactionManager).executeWithoutResult(transaction -> {
-            this.jdbcTemplate.execute("CREATE SCHEMA " + schema);
-            this.jdbcTemplate.execute("SET LOCAL search_path TO " + schema);
+            this.jdbcTemplate.execute("SET LOCAL search_path TO legacy_jobs");
             this.jdbcTemplate.execute("""
                     CREATE TABLE guids (
                         guid_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, guid_type text NOT NULL,

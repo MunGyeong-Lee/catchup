@@ -2,11 +2,15 @@ package com.moon.catchup;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.moon.catchup.support.IsolatedDataSource;
+import com.moon.verification.BrowserGenerationEventController;
 import java.time.LocalDate;
+import javax.sql.DataSource;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.MapperFeature;
 import tools.jackson.databind.json.JsonMapper;
@@ -18,9 +22,11 @@ public class CatchupApplicationTests {
 	@Autowired
 	private JsonMapper jsonMapper;
 
-	/** 애플리케이션 컨텍스트가 초기화되는지 확인한다. */
+	/** 일반 JUnit 컨텍스트는 격리 풀을 사용하고 브라우저 전용 이벤트 경로는 노출하지 않는다. */
 	@Test
-	public void contextLoads() {
+	public void contextLoads(@Autowired ApplicationContext context) {
+		assertThat(context.getBean(DataSource.class)).isInstanceOf(IsolatedDataSource.class);
+		assertThat(context.getBeansOfType(BrowserGenerationEventController.class)).isEmpty();
 	}
 
 	/** Spring Boot가 구성한 JSON 매퍼에 전역 바인딩과 날짜 출력 설정을 적용한다. */

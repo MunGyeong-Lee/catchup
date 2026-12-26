@@ -1,10 +1,11 @@
+const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { randomUUID } = require('node:crypto')
 
-const { CATCHUP_BROWSER_URL, CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
-const configured = CATCHUP_BROWSER_URL && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM && process.env.CATCHUP_REFERENCE_E2E === '1'
+const { CATCHUP_PLAYWRIGHT_MODULE, CATCHUP_CHROMIUM } = process.env
+const configured = browserUrl && CATCHUP_PLAYWRIGHT_MODULE && CATCHUP_CHROMIUM && process.env.CATCHUP_REFERENCE_E2E === '1'
 
 for (const type of ['PORTFOLIO', 'RESUME', 'CAREER_DESCRIPTION']) {
   test(type + ' saves, replaces and removes design references', {
@@ -14,9 +15,8 @@ for (const type of ['PORTFOLIO', 'RESUME', 'CAREER_DESCRIPTION']) {
 }
 
 async function checkReferences(t, type) {
-  const { chromium } = require(CATCHUP_PLAYWRIGHT_MODULE)
-  const browser = await chromium.launch({ executablePath: CATCHUP_CHROMIUM })
-  const page = await browser.newPage({ baseURL: CATCHUP_BROWSER_URL, viewport: { width: 1440, height: 1050 } })
+  const browser = await requireDisposableApp()
+  const page = await browser.newPage({ baseURL: browserUrl, viewport: { width: 1440, height: 1050 } })
   await loginFixture(page)
   page.setDefaultTimeout(8000)
   const failures = []
@@ -80,7 +80,7 @@ async function checkReferences(t, type) {
   await link.waitFor()
   await missing.waitFor({ state: 'hidden' })
   const url = await link.getAttribute('href')
-  assert.deepEqual(await (await page.request.get(url)).body(), image)
+  assert.deepEqual(await (await testApi(page).get(url)).body(), image)
   await page.reload()
   await link.waitFor()
   await missing.waitFor({ state: 'hidden' })
@@ -88,8 +88,8 @@ async function checkReferences(t, type) {
   await choose('시안.webp 교체', { name: '시안.pdf', mimeType: 'application/pdf', buffer: pdf })
   const replaced = panel.getByRole('link', { name: '시안.pdf' })
   await replaced.waitFor()
-  assert.equal((await page.request.get(url)).status(), 404)
-  assert.deepEqual(await (await page.request.get(await replaced.getAttribute('href'))).body(), pdf)
+  assert.equal((await testApi(page).get(url)).status(), 404)
+  assert.deepEqual(await (await testApi(page).get(await replaced.getAttribute('href'))).body(), pdf)
   await button('시안.pdf 삭제').click()
   await replaced.waitFor({ state: 'hidden' })
   if (type === 'PORTFOLIO') await missing.waitFor()
