@@ -27,7 +27,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 같은 검증 JVM의 폐기용 DB를 유지하고 Spring 컨텍스트를 닫은 뒤 새 기동 스케줄러를 검증한다. */
-@SpringBootTest(properties = {"catchup.documents.enabled=true", "catchup.test.legacy=false"})
+@SpringBootTest(properties = "catchup.test.legacy=false")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class DocumentImageCleanupContextTest {
     @Autowired private ConfigurableApplicationContext context;

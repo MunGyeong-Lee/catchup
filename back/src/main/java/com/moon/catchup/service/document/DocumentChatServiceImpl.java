@@ -5,7 +5,7 @@ import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.domain.source.SourceEntity;
 import com.moon.catchup.domain.source.SourceType;
 import com.moon.catchup.repository.source.SourceRepository;
-import com.moon.catchup.service.ai.OpenAiParagraphGenerationProvider;
+import com.moon.catchup.service.ai.AiParagraphGenerationProvider;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -13,7 +13,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
@@ -22,7 +21,6 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** 완성된 JSON 행만 전달하고 최종 응답이 전송 도중 바뀌면 해당 턴을 실패시킨다. */
 @Service
-@ConditionalOnProperty(name = "catchup.documents.enabled", havingValue = "true")
 @RequiredArgsConstructor
 public class DocumentChatServiceImpl implements DocumentChatService {
     private static final JsonMapper JSON = JsonMapper.builder()
@@ -55,7 +53,7 @@ public class DocumentChatServiceImpl implements DocumentChatService {
             {"type":"question","question":"어떤 역할을 맡았나요?","options":["개발","기획"]}
             {"type":"document_operation","operation":{"type":"UPDATE_ANSWER","questionId":"기존 UUID","answer":"답변"}}
             """;
-    private final OpenAiParagraphGenerationProvider provider;
+    private final AiParagraphGenerationProvider provider;
     private final SourceRepository sourceRepository;
 
     /** {@inheritDoc} */

@@ -206,7 +206,7 @@ dialog::backdrop { background: var(--color-scrim); }
 .confirmation-actions { display: flex; gap: 8px; margin-top: 20px; }
 .confirmation-actions button { flex: 1; min-width: 0; padding-inline: 12px; }
 
-.error, .template-field-error { color: var(--color-danger); font-size: 13px; }
+.error { color: var(--color-danger); font-size: 13px; }
 .success { color: var(--color-success); }
 
 .page-state {
@@ -299,16 +299,6 @@ dialog::backdrop { background: var(--color-scrim); }
 .section-message-body { min-width: 0; }
 .section-message p { margin: 0; }
 .section-message p + button { margin-top: 8px; }
-
-.document-download {
-  display: flex;
-  align-items: end;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.document-download .field { flex: 0 1 10rem; }
-.document-download button { min-height: var(--field-height); }
-.document-download .section-message { flex-basis: 100%; }
 
 @media (width < 768px) {
   :root { --control-height: 44px; }

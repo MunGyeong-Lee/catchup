@@ -51,7 +51,7 @@ export default function Withdrawal({ settings, initialToken, onClose, onWithdraw
 
   return <form className="withdrawal" onSubmit={submit}>
     <strong>탈퇴하면 자료를 복구할 수 없어요.</strong>
-    <p>계정과 프로필, 소스와 첨부파일, 템플릿, 문서와 버전, 이미지와 참고자료, AI 생성 이력을 영구 삭제해요.</p>
+    <p>계정과 프로필, 소스와 첨부파일, 템플릿, 문서와 이미지를 영구 삭제해요.</p>
     <p>모든 기기에서 로그아웃하고 소셜 연동과 로컬 AI 인증을 삭제해요. 외부 서비스 계정은 유지돼요.</p>
     {token ? <>
       <p>본인 확인을 마쳤어요. 5분 안에 최종 확인해 주세요.</p>

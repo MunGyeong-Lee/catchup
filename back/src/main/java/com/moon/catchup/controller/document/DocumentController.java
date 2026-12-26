@@ -19,7 +19,6 @@ import com.moon.catchup.domain.document.DocumentImageVo;
 import com.moon.catchup.service.document.DocumentService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -41,7 +40,6 @@ import org.springframework.web.multipart.MultipartHttpServletRequest;
 /** 문서 요청과 이미지 파트를 내부 편집 정보로 변환한다. */
 @RestController
 @RequestMapping("/api/documents")
-@ConditionalOnProperty(name = "catchup.documents.enabled", havingValue = "true")
 @RequiredArgsConstructor
 public class DocumentController implements DocumentDocs {
     private final DocumentService documentService;

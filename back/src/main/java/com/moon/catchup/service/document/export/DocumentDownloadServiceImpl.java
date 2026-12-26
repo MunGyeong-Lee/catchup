@@ -22,7 +22,6 @@ import com.moon.catchup.repository.document.DocumentRepository;
 import com.moon.catchup.storage.source.SourceAttachmentStorage;
 import lombok.RequiredArgsConstructor;
 import org.apache.pdfbox.pdmodel.PDDocument;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
@@ -30,7 +29,6 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** 문서 행 잠금 안에서 소유권과 버전을 검사하고 이미지까지 PDF에 복사한다. */
 @Service
-@ConditionalOnProperty(name = "catchup.documents.enabled", havingValue = "true")
 @RequiredArgsConstructor
 public class DocumentDownloadServiceImpl implements DocumentDownloadService {
     private final DocumentRepository documentRepository;

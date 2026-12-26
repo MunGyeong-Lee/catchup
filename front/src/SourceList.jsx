@@ -2,14 +2,12 @@ import { WorkspaceContext, useListPage } from './workspaceNavigation.js'
 import { apiFetch } from './apiFetch.js'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { AiSettings } from './AiConnectionPanel.jsx'
-import GenerationJobList from './GenerationJobList.jsx'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import { PageState } from './UiFeedback.jsx'
 import ListPagination from './ListPagination.jsx'
-import TemplateList from './TemplateList.jsx'
 import { formatSourceCreatedAt, formatSourceDate, formatSourceMonth } from './sourceDates.js'
 import { sourceTypeLabels } from './sourceTypeLabels.js'
-import { fetchSourcePage } from './careerRequests.js'
+import { fetchSourcePage } from './sourceRequests.js'
 import './SourceList.css'
 
 const historyNames = { WORK: '근무', STUDY: '학업', TRAINING: '교육', OTHER: '기타' }
@@ -82,17 +80,14 @@ function DeleteConfirmation({ source, deleting, onCancel, onDelete }) {
 }
 
 export default function SourceList({
-  documentTemplates,
-  onRegister, onDetail, onEdit, onCreateTemplate, onOpenTemplate, onRequestTemplateDelete,
-  generationFeed, onOpenGuide, guideDetailOpen, guideList, templateEditorOpen, templateListRevision, templateListHeading, notify,
+  documentTemplates, documentList, onRegister, onDetail, onEdit, notify,
 }) {
   const timeZone = localStorage.getItem('catchup.timeZone')
   const [result, setResult] = useState(null)
-  const { location, navigate } = useContext(WorkspaceContext)
+  const { location, navigate, requestLeave } = useContext(WorkspaceContext)
   const { category, tab: activeTab } = location
   const showTemplates = activeTab === 'templates'
   const showAiSettings = activeTab === 'ai'
-  const showJobs = activeTab === 'jobs'
   const [pageNumber, setPageNumber] = useListPage('sources')
   const [retry, setRetry] = useState(0)
   const [confirming, setConfirming] = useState(null)
@@ -164,7 +159,7 @@ export default function SourceList({
   }
 
   function openLibraryTab(tab) {
-    if (tab !== activeTab) navigate({ tab })
+    if (tab !== activeTab) requestLeave(() => navigate({ tab }))
   }
 
   return (
@@ -189,63 +184,48 @@ export default function SourceList({
         <button type="button" aria-current={showTemplates ? 'page' : undefined} onClick={() => openLibraryTab('templates')}>
           템플릿
         </button>
-        <button type="button" aria-current={guideList ? 'page' : undefined} onClick={() => openLibraryTab('guides')}>
+        <button type="button" aria-current={documentList ? 'page' : undefined} onClick={() => openLibraryTab('documents')}>
           내 문서
-        </button>
-        <button type="button" aria-current={showJobs ? 'page' : undefined} onClick={() => openLibraryTab('jobs')}>
-          AI 생성 작업
         </button>
         <button type="button" aria-current={showAiSettings ? 'page' : undefined} onClick={() => openLibraryTab('ai')}>
           AI 설정
         </button>
       </CareerLibraryHeader>
       {showAiSettings && <AiSettings />}
-      {showJobs && !guideDetailOpen && <GenerationJobList feed={generationFeed} onOpenGuide={onOpenGuide} timeZone={timeZone} />}
-      {guideList}
+      {documentList}
       {documentTemplates && <main className="career-library-content">{documentTemplates}</main>}
-      <main hidden={Boolean(guideList || documentTemplates) || showAiSettings || showJobs} className="career-library-content">
+      <main hidden={activeTab !== 'sources'} className="career-library-content">
         <div className="career-library-heading">
-          <h1 ref={showTemplates ? templateListHeading : null} tabIndex={showTemplates ? -1 : undefined}>
-            {showTemplates ? '템플릿' : '자료보관'}
-          </h1>
-          <button className="button-primary" type="button" disabled={!showTemplates && pending}
-            onClick={showTemplates ? onCreateTemplate : onRegister}>
-            {showTemplates ? '템플릿 생성' : '소스 등록'}
-          </button>
+          <h1>자료보관</h1>
+          <button className="button-primary" type="button" disabled={pending} onClick={onRegister}>소스 등록</button>
         </div>
-        {showTemplates && !documentTemplates && !templateEditorOpen && (
-          <TemplateList timeZone={timeZone} onOpenTemplate={onOpenTemplate} revision={templateListRevision}
-            onRequestDelete={onRequestTemplateDelete} />
+        {confirming && <DeleteConfirmation source={confirming} deleting={deleting}
+          onCancel={() => setConfirming(null)} onDelete={deleteSource} />}
+        {!result && <PageState kind="loading" title="소스를 불러오는 중이에요." />}
+        {result?.failed && (
+          <PageState kind="error" title="소스를 불러오지 못했어요.">
+            <button type="button" onClick={() => { setResult(null); setRetry(value => value + 1) }}>목록 다시 불러오기</button>
+          </PageState>
         )}
-        {!showTemplates && <>
-          {confirming && <DeleteConfirmation source={confirming} deleting={deleting}
-            onCancel={() => setConfirming(null)} onDelete={deleteSource} />}
-          {!result && <PageState kind="loading" title="소스를 불러오는 중이에요." />}
-          {result?.failed && (
-            <PageState kind="error" title="소스를 불러오지 못했어요.">
-              <button type="button" onClick={() => { setResult(null); setRetry(value => value + 1) }}>목록 다시 불러오기</button>
-            </PageState>
-          )}
-          {result?.items?.length === 0 && (
-            <PageState title={category ? `등록된 ${sourceTypeLabels[category]} 소스가 없어요.` : '등록된 소스가 없어요.'}>
-              {!category && <p>이력, 경험, 자격증을 등록해 커리어 기록을 모아 보세요.</p>}
-            </PageState>
-          )}
-          {result?.items?.length > 0 && (
-            <ul className="career-card-grid" aria-label="소스 목록">
-              {result.items.map(source => (
-                <li key={source.sourceId}>
-                  <SourceCard source={source} timeZone={timeZone} pending={pending}
-                    onDetail={onDetail} onEdit={onEdit} onDelete={prepareDelete} />
-                </li>
-              ))}
-            </ul>
-          )}
-          {result?.totalPages > 1 && (
-            <ListPagination label="소스 목록 페이지" pageNumber={pageNumber} totalPages={result.totalPages}
-              pending={pending} onChange={changePage} />
-          )}
-        </>}
+        {result?.items?.length === 0 && (
+          <PageState title={category ? `등록된 ${sourceTypeLabels[category]} 소스가 없어요.` : '등록된 소스가 없어요.'}>
+            {!category && <p>이력, 경험, 자격증을 등록해 커리어 기록을 모아 보세요.</p>}
+          </PageState>
+        )}
+        {result?.items?.length > 0 && (
+          <ul className="career-card-grid" aria-label="소스 목록">
+            {result.items.map(source => (
+              <li key={source.sourceId}>
+                <SourceCard source={source} timeZone={timeZone} pending={pending}
+                  onDetail={onDetail} onEdit={onEdit} onDelete={prepareDelete} />
+              </li>
+            ))}
+          </ul>
+        )}
+        {result?.totalPages > 1 && (
+          <ListPagination label="소스 목록 페이지" pageNumber={pageNumber} totalPages={result.totalPages}
+            pending={pending} onChange={changePage} />
+        )}
       </main>
     </div>
   )

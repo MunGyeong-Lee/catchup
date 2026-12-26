@@ -102,7 +102,6 @@ public class WithdrawalServiceImpl implements WithdrawalService {
             }
             List<UUID> activeSessionList = this.withdrawalRepository.sessions(owner);
             this.withdrawalRepository.enqueue(owner);
-            this.withdrawalRepository.deleteJobs(owner);
             this.withdrawalRepository.deleteAttempts(owner);
             this.withdrawalRepository.deleteAttachments(owner);
             int imageCount = this.withdrawalRepository.enqueueDocumentImages(owner,
@@ -110,8 +109,6 @@ public class WithdrawalServiceImpl implements WithdrawalService {
             this.withdrawalRepository.deleteDocuments(owner);
             this.withdrawalRepository.deleteDocumentTemplates(owner);
             this.withdrawalRepository.deleteSources(owner);
-            this.withdrawalRepository.deleteTemplates(owner);
-            this.withdrawalRepository.deleteGuids(owner);
             this.withdrawalRepository.deleteAccount(owner);
             for (UUID id : activeSessionList) {
                 this.applicationEventPublisher.publishEvent(new SessionRevoked(id));

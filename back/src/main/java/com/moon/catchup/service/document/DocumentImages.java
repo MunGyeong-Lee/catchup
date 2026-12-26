@@ -16,7 +16,6 @@ import com.moon.catchup.domain.document.DocumentAssetEntity;
 import com.moon.catchup.storage.source.SourceAttachmentStorage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -25,7 +24,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @Service
 @Slf4j
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "catchup.documents.enabled", havingValue = "true")
 public class DocumentImages {
     private static final int MAX_BYTES = 20 * 1024 * 1024;
     private final SourceAttachmentStorage sourceAttachmentStorage;

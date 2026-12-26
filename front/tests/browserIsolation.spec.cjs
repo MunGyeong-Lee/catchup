@@ -1,11 +1,10 @@
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { test } = require('node:test')
-const { activeStreamCount } = require('./browserEvents.cjs')
 const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
 const { testApi, loginFixture } = require('./account.cjs')
 
-test('isolated UI and fixtures share only their own cookie and receive SSE and multipart responses', {
+test('isolated UI and fixtures share only their own cookie and check anonymous POST and multipart responses', {
   skip: !browserUrl, timeout: 150000,
 }, async t => {
   const browser = await requireDisposableApp()
@@ -21,23 +20,27 @@ test('isolated UI and fixtures share only their own cookie and receive SSE and m
   await page.getByRole('button', { name: '로그아웃', exact: true }).waitFor({ timeout: 8000 })
   assert.equal(await page.evaluate(() => document.cookie), '')
   const context = page.context()
-  const expectStreams = count => t.waitFor(() => assert.equal(activeStreamCount(context), count), { timeout: 5000 })
-  await expectStreams(1)
+  const questionId = randomUUID()
+  const chat = client => client.post('/api/documents/chat', { data: {
+    sessionId: randomUUID(), requestId: randomUUID(), documentType: 'COVER_LETTER',
+    content: { schemaVersion: 1, questions: [{ questionId, question: '경력', answer: '', maxLength: 500 }] },
+    context: {}, history: [], message: '답변 작성', selection: { questionId },
+  } })
+  assert.equal((await chat(testApi(sibling))).status(), 401)
   const tab = await context.newPage()
   await tab.goto('/')
-  await expectStreams(2)
+  await tab.getByRole('button', { name: '로그아웃', exact: true }).waitFor()
+  assert.equal((await testApi(tab).get('/api/auth/me')).status(), 200)
+  const assertChat = async client => {
+    const result = await chat(client)
+    assert.equal(result.status(), 200)
+    assert.match(result.headers()['content-type'], /^text\/event-stream/)
+    assert.match(await result.text(), /event:\s*started.*검증한 답변.*event:\s*completed/s)
+  }
+  await assertChat(testApi(tab))
   await tab.close()
-  await expectStreams(1)
   await page.reload()
   await page.getByRole('button', { name: '로그아웃', exact: true }).waitFor()
-  await expectStreams(1)
-  const ready = await page.evaluate(() => new Promise(resolve => {
-    const stream = new EventSource('/api/generation-jobs/events')
-    const timer = setTimeout(() => { stream.close(); resolve(false) }, 8000)
-    stream.addEventListener('ready', () => { clearTimeout(timer); stream.close(); resolve(true) })
-  }))
-  assert.equal(ready, true)
-  await expectStreams(1)
   // Reject an invalid source before any storage access. The source part must be parsed for validation.
   const multipart = new FormData()
   multipart.append('source', new Blob([JSON.stringify({
@@ -51,12 +54,11 @@ test('isolated UI and fixtures share only their own cookie and receive SSE and m
   await page.getByRole('button', { name: '로그아웃', exact: true }).click()
   await page.getByRole('button', { name: '로그인', exact: true }).waitFor({ timeout: 8000 })
   assert.equal((await api.get('/api/auth/me')).status(), 401)
-  await expectStreams(0)
+  assert.equal((await chat(api)).status(), 401)
   await loginFixture(page)
   await page.reload()
-  await page.getByRole('button', { name: 'AI 생성 작업', exact: true }).click()
-  await page.locator('.generation-live[data-connected=true]').waitFor({ timeout: 8000 })
-  await expectStreams(1)
-  await page.close()
-  await expectStreams(0)
+  await page.getByRole('button', { name: '로그아웃', exact: true }).waitFor()
+  assert.equal((await api.get('/api/auth/me')).status(), 200)
+  await assertChat(api)
+  assert.equal((await testApi(sibling).get('/api/auth/me')).status(), 401)
 })

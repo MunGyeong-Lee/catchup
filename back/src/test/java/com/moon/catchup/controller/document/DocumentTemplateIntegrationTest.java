@@ -19,7 +19,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** 운영 인증 체인과 PostgreSQL에서 템플릿 수명과 문서 본문의 독립성을 확인한다. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"catchup.documents.enabled=true", "catchup.test.legacy=false"})
+        properties = "catchup.test.legacy=false")
 public class DocumentTemplateIntegrationTest {
     private static final String PATH = "/api/templates";
     private static final String INPUT = """
@@ -40,7 +40,7 @@ public class DocumentTemplateIntegrationTest {
     @AfterEach
     public void cleanup() {
         this.jdbcTemplate.update("DELETE FROM documents WHERE owner_id IN (SELECT user_id FROM catchup_users WHERE email=?)", this.email);
-        this.jdbcTemplate.update("DELETE FROM templates_v2 WHERE owner_id IN (SELECT user_id FROM catchup_users WHERE email=?)", this.email);
+        this.jdbcTemplate.update("DELETE FROM templates WHERE owner_id IN (SELECT user_id FROM catchup_users WHERE email=?)", this.email);
         this.jdbcTemplate.update("DELETE FROM catchup_users WHERE email IN (?, ?)", this.email, this.otherEmail);
     }
 
@@ -77,7 +77,7 @@ public class DocumentTemplateIntegrationTest {
             assertThat(content.at("/pages/0/blocks/0/blockId")).isNotEqualTo(previous.at("/pages/0/blocks/0/blockId"));
             this.jdbcTemplate.update("""
                     INSERT INTO documents(owner_id, title, document_type, template_id, content)
-                    SELECT owner_id, title, document_type, template_id, ?::jsonb FROM templates_v2 WHERE template_id=?
+                    SELECT owner_id, title, document_type, template_id, ?::jsonb FROM templates WHERE template_id=?
                     """, content.toString(), templateId);
             previous = content;
         }

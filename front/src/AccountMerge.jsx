@@ -4,7 +4,7 @@ import { providerNames } from './socialRequests.js'
 import './AccountMerge.css'
 
 const resources = [
-  ['sources', '소스'], ['templates', '템플릿'], ['guides', '가이드'], ['jobs', '생성 이력'],
+  ['sources', '소스'], ['templates', '템플릿'], ['documents', '문서'],
 ]
 
 export default function AccountMerge({ preview, email, onClose, onMerged }) {

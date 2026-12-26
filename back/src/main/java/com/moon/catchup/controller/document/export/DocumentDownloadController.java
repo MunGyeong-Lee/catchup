@@ -8,7 +8,6 @@ import com.moon.catchup.domain.document.DownloadVo;
 import com.moon.catchup.service.document.export.DocumentDownloadService;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -18,7 +17,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** 저장된 문서의 출력 결과를 첨부 파일로 반환한다. */
 @RestController
-@ConditionalOnProperty(name = "catchup.documents.enabled", havingValue = "true")
 @RequiredArgsConstructor
 public class DocumentDownloadController implements DocumentDownloadDocs {
     private final DocumentDownloadService documentDownloadService;

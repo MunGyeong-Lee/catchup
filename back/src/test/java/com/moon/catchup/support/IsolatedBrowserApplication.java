@@ -1,7 +1,7 @@
 package com.moon.catchup.support;
 
 import com.moon.catchup.CatchupApplication;
-import com.moon.verification.BrowserGenerationEventController;
+import com.moon.verification.BrowserDocumentFixtures;
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -68,7 +68,7 @@ public final class IsolatedBrowserApplication implements Filter, Ordered, Applic
         application.addInitializers(context -> {
             GenericApplicationContext registry = (GenericApplicationContext) context;
             registry.registerBean("browserVerificationGate", IsolatedBrowserApplication.class, () -> gate);
-            registry.registerBean(BrowserGenerationEventController.class);
+            registry.registerBean(BrowserDocumentFixtures.class);
         });
         application.run();
     }

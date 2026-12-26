@@ -31,7 +31,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** 실제 세션과 PostgreSQL에서 문서 소유권, 버전과 출력 파일을 검사한다. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"catchup.documents.enabled=true", "catchup.test.legacy=false"})
+        properties = "catchup.test.legacy=false")
 public class DocumentDownloadIntegrationTest {
     @LocalServerPort private int port;
     @Autowired private JdbcTemplate jdbcTemplate;

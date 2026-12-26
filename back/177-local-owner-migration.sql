@@ -1,3 +1,4 @@
+-- #177 구 스키마 전용이다. #259 수동 이관을 시작한 뒤 또는 신규 설치에서는 실행하지 않는다.
 -- 관리자가 단일 사용자 설치의 소유자를 확인한 후 psql로만 실행한다.
 -- 자동 초기화 대상에 포함하지 않는다. 실행 방법은 177-local-owner-migration.md 참고.
 \set ON_ERROR_STOP on
@@ -8,6 +9,17 @@
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
+DO $$
+BEGIN
+    IF to_regclass('guids') IS NULL OR to_regclass('generation_jobs') IS NULL
+        OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('templates')
+                       AND attname = 'structure' AND NOT attisdropped)
+        OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('templates')
+                   AND attname IN ('content', 'revision') AND NOT attisdropped) THEN
+        RAISE EXCEPTION 'Owner transfer requires the legacy schema before #259 cutover';
+    END IF;
+END $$;
+
 CREATE TEMP TABLE local_owner_transfer ON COMMIT DROP AS
 SELECT :'owner_id'::uuid AS owner_id, :'owner_email'::text AS owner_email,
        NULLIF(:'legacy_requester_id', '')::uuid AS legacy_requester_id;

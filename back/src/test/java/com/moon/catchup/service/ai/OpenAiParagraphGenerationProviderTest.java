@@ -10,7 +10,6 @@ import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.domain.ai.AiAccountIdentityVo;
 import com.moon.catchup.domain.ai.AiConnectionCredentialsVo;
-import com.moon.catchup.domain.ai.AiGeneratedParagraphVo;
 import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository.LockedInstallation;
 import com.moon.catchup.repository.ai.LocalAiConnectionCredentialRepository;
@@ -49,7 +48,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 public class OpenAiParagraphGenerationProviderTest {
-    private static final UUID TARGET_ID = UUID.fromString("00000000-0000-4000-8000-000000000017");
     private static final String INPUT = "Write a paragraph about a fictional blue paper kite.";
     private static final String PARAGRAPH = "A blue paper kite rose above the meadow.";
     private static final String ACCESS_TOKEN = "synthetic-access-token";
@@ -137,29 +135,7 @@ public class OpenAiParagraphGenerationProviderTest {
         assertEquals("document instructions", request.path("instructions").asString());
     }
 
-    /** 공고 요청은 선택한 원문만 전달하고 네 가지 분류를 필수로 요구한다. */
-    @Test
-    public void sendsOnlyPostingTextWithStrictClassificationSchema() throws Exception {
-        this.connectReady();
-        JsonMapper mapper = JsonMapper.shared();
-        String posting = """
-                {"jobTitle":"백엔드","content":"정산 배치 재처리 필수"}
-                """;
-        String answer = """
-                {"required":["정산 배치 재처리"],"preferred":[],"roles":["백엔드"],"skills":[]}
-                """;
-        this.responseBody = event(COMPLETED.replace(mapper.writeValueAsString(PARAGRAPH),
-                mapper.writeValueAsString(answer)));
-        assertEquals(answer.strip(), this.provider.analyzePosting(posting).strip());
-        JsonNode request = mapper.readTree(this.requestBody.get());
-        assertEquals(1, request.path("input").size());
-        assertEquals(posting, request.at("/input/0/content").asString());
-        assertEquals(4, request.at("/text/format/schema/required").size());
-        assertEquals("posting", request.at("/text/format/name").asString());
-        assertEquals(true, request.at("/text/format/strict").asBoolean());
-    }
-
-    /** 본인 이미지와 지정한 스키마만 보내고 제공자 영구 저장을 끈다. */
+    /** 소스 추출 요청에 축소 이미지와 후보 응답 스키마를 전달한다. */
     @Test
     public void extractsDocumentFactsWithCurrentConnection() throws Exception {
         this.connectReady();
@@ -197,13 +173,12 @@ public class OpenAiParagraphGenerationProviderTest {
     }
 
     @Test
-    public void returnsTheCallerTargetAndCompletedParagraphUsingTheRefreshedToken() throws Exception {
+    public void streamsDocumentChatUsingTheRefreshedToken() throws Exception {
         this.connect(Set.of(DIRECT_SCOPE), Instant.now().minusSeconds(10));
 
-        AiGeneratedParagraphVo result = this.provider.generate(TARGET_ID, INPUT);
+        String result = this.requestDocumentChat();
 
-        assertEquals(TARGET_ID, result.getTargetId());
-        assertEquals(PARAGRAPH, result.getParagraph());
+        assertEquals(PARAGRAPH, result);
         assertEquals(1, this.refreshRequests.get());
         assertEquals(1, this.modelRequests.get());
         assertEquals(1, this.generationRequests.get());
@@ -223,86 +198,22 @@ public class OpenAiParagraphGenerationProviderTest {
         assertTrue(request.path("stream").asBoolean());
         assertTrue(request.path("store").isBoolean());
         assertFalse(request.path("store").asBoolean());
-        assertFalse(body.contains(TARGET_ID.toString()));
+        assertEquals("document instructions", request.path("instructions").asString());
         assertFalse(body.contains(REFRESHED_TOKEN));
         assertFalse(body.contains("rotated-refresh-token"));
     }
 
-    /**
-     * 공통 설계에는 축소 이미지를 포함하고 블록별 요청에는 원본 재전송을 거부한다.
-     * @throws Exception 대역 서버 또는 연결 준비 실패
-     */
+    /** 계정 전환 전 확보한 연결과 전환 후 대화가 서로 다른 자격을 사용한다. */
     @Test
-    public void includesVisualReferencesOnlyInPortfolioPlan() throws Exception {
-        AiInstallationConnectionVo account = this.connectReady();
-        String image = "data:image/jpeg;base64,dGVzdA==";
-        String answer = "{\"designAnalysis\":\"흰 배경\"}";
-        JsonMapper mapper = JsonMapper.shared();
-        this.responseBody = event(COMPLETED.replace(mapper.writeValueAsString(PARAGRAPH),
-                mapper.writeValueAsString(answer)));
-        assertEquals(answer, this.provider.generatePortfolio(account.getLocalUserId(), account.getConnectionId(),
-                "문서 공통 서식", List.of(image), true));
-        JsonNode input = mapper.readTree(this.requestBody.get()).at("/input/0/content");
-        assertEquals("input_text", input.get(0).path("type").asString());
-        assertEquals("input_image", input.get(1).path("type").asString());
-        assertEquals(image, input.get(1).path("image_url").asString());
-        assertThrows(ApiException.class, () -> this.provider.generatePortfolio(account.getLocalUserId(),
-                account.getConnectionId(), "블록", List.of(image), false));
-        this.provider.generatePortfolio(account.getLocalUserId(), account.getConnectionId(), "블록", List.of(), false);
-        assertFalse(this.requestBody.get().contains(image));
-        assertEquals(2, this.generationRequests.get());
-    }
-
-    @Test
-    public void sendsOneStructuredQuestionWithSeparateInstructionsAndReturnsTheCompletedJson() throws Exception {
-        AiInstallationConnectionVo account = this.connectReady();
-        String input = """
-                {"question":"지원 동기","paragraphs":[{"paragraphId":2,"guidelines":"행동을 설명하세요."}]}
-                """;
-        String answer = """
-                {"paragraphs":[{"paragraphId":2,"content":"직접 점검했습니다."}]}
-                """;
-        JsonMapper mapper = JsonMapper.shared();
-        this.responseBody = event(COMPLETED.replace(mapper.writeValueAsString(PARAGRAPH),
-                mapper.writeValueAsString(answer)));
-
-        assertEquals(answer, this.provider.generateCoverLetterAnswer(
-                account.getLocalUserId(), account.getConnectionId(), input));
-
-        assertEquals(1, this.generationRequests.get());
-        JsonNode request = mapper.readTree(this.requestBody.get());
-        assertEquals(input, request.path("input").get(0).path("content").asString());
-        String instructions = request.path("instructions").asString();
-        assertTrue(instructions.startsWith("당신은 지원자의 실제 경험을 바탕으로 자기소개서를 작성하는 전문 인사 담당자입니다."));
-        assertTrue(instructions.contains("직무별 교정 예시"));
-        assertTrue(instructions.contains("답변 전체를 한 번에 검토"));
-        assertFalse(instructions.contains("지원 동기"));
-        assertFalse(instructions.contains("single line"));
-        JsonNode format = request.path("text").path("format");
-        assertEquals("json_schema", format.path("type").asString());
-        assertTrue(format.path("strict").asBoolean());
-        JsonNode schema = format.path("schema");
-        assertFalse(schema.path("additionalProperties").asBoolean());
-        JsonNode item = schema.path("properties").path("paragraphs").path("items");
-        assertEquals(mapper.valueToTree(List.of("paragraphId", "content")), item.path("required"));
-        assertEquals("integer", item.path("properties").path("paragraphId").path("type").asString());
-        assertEquals("string", item.path("properties").path("content").path("type").asString());
-    }
-
-    /** UI 연결을 B로 바꿔도 고정한 A의 토큰으로만 제공자에 접근한다. */
-    @Test
-    public void usesPinnedConnectionAfterSwitchingCurrentAccount() throws Exception {
+    public void distinguishesPinnedAccessFromNewChatAfterSwitchingAccount() throws Exception {
         AiInstallationConnectionVo accountA = this.connectReady();
-        this.connect(Set.of(DIRECT_SCOPE), Instant.now().plusSeconds(3600), "synthetic-account-b-token");
-
-        AiGeneratedParagraphVo result = this.provider.generate(
-                accountA.getLocalUserId(), accountA.getConnectionId(), TARGET_ID, INPUT);
-
-        assertEquals(PARAGRAPH, result.getParagraph());
-        assertEquals(1, this.modelRequests.get());
-        assertEquals(1, this.generationRequests.get());
-        assertEquals("Bearer " + ACCESS_TOKEN, this.modelAuthorization.get());
-        assertEquals("Bearer " + ACCESS_TOKEN, this.generationAuthorization.get());
+        String nextToken = "synthetic-account-b-token";
+        this.connect(Set.of(DIRECT_SCOPE), Instant.now().plusSeconds(3600), nextToken);
+        assertTrue(this.accountService.withPlanAccess(accountA.getLocalUserId(), accountA.getConnectionId(),
+                ACCESS_TOKEN::equals).booleanValue());
+        assertEquals(PARAGRAPH, this.requestDocumentChat());
+        assertEquals("Bearer " + nextToken, this.modelAuthorization.get());
+        assertEquals("Bearer " + nextToken, this.generationAuthorization.get());
         assertEquals(0, this.refreshRequests.get());
     }
 
@@ -313,8 +224,8 @@ public class OpenAiParagraphGenerationProviderTest {
         this.connect(Set.of(DIRECT_SCOPE), Instant.now().plusSeconds(3600), "synthetic-account-b-token");
         this.accountService.disconnect(accountA.getLocalUserId(), accountA.getConnectionId());
 
-        ApiException failure = assertThrows(ApiException.class, () -> this.provider.generate(
-                accountA.getLocalUserId(), accountA.getConnectionId(), TARGET_ID, INPUT));
+        ApiException failure = assertThrows(ApiException.class, () -> this.accountService.withPlanAccess(
+                accountA.getLocalUserId(), accountA.getConnectionId(), token -> { throw new AssertionError("Unauthorized plan access"); }));
 
         assertEquals(ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED, failure.getCode());
         this.assertNoProviderCalls();
@@ -326,10 +237,10 @@ public class OpenAiParagraphGenerationProviderTest {
     public void checksPinnedOwnerAndGrantedPlanScopeBeforeRemoteCalls() throws Exception {
         AiInstallationConnectionVo account = this.connect(Set.of(), Instant.now().minusSeconds(60), ACCESS_TOKEN);
 
-        ApiException wrongOwner = assertThrows(ApiException.class, () -> this.provider.generate(
-                UUID.randomUUID(), account.getConnectionId(), TARGET_ID, INPUT));
-        ApiException missingScope = assertThrows(ApiException.class, () -> this.provider.generate(
-                account.getLocalUserId(), account.getConnectionId(), TARGET_ID, INPUT));
+        ApiException wrongOwner = assertThrows(ApiException.class, () -> this.accountService.withPlanAccess(
+                UUID.randomUUID(), account.getConnectionId(), token -> { throw new AssertionError("Unauthorized plan access"); }));
+        ApiException missingScope = assertThrows(ApiException.class, () -> this.accountService.withPlanAccess(
+                account.getLocalUserId(), account.getConnectionId(), token -> { throw new AssertionError("Unauthorized plan access"); }));
 
         assertEquals(ErrorCode.AI_CONNECTION_UNAVAILABLE, wrongOwner.getCode());
         assertEquals(ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED, missingScope.getCode());
@@ -340,14 +251,13 @@ public class OpenAiParagraphGenerationProviderTest {
     /** 플랜 응답에 미디어 유형이 없어도 정상 SSE의 완료 이벤트로 한 번만 생성한다. */
     @Test
     public void acceptsCompletedStreamWithoutContentType() throws Exception {
-        AiInstallationConnectionVo account = this.connectReady();
+        this.connectReady();
         this.responseType = null;
         this.responseBody = "event: response.output_text.delta\n" + event(TEXT_DELTA) + event(COMPLETED);
 
-        AiGeneratedParagraphVo result = this.provider.generate(
-                account.getLocalUserId(), account.getConnectionId(), TARGET_ID, INPUT);
+        String result = this.requestDocumentChat();
 
-        assertEquals(PARAGRAPH, result.getParagraph());
+        assertEquals(PARAGRAPH, result);
         assertEquals(1, this.generationRequests.get());
     }
 
@@ -399,12 +309,12 @@ public class OpenAiParagraphGenerationProviderTest {
         this.connectReady();
         this.responseBody = ": keepalive\r\n\r\nevent: response.completed\r\n"
                 + event(COMPLETED.replace("\"response\":", "\ndata: \"response\":")).replace("\n", "\r\n");
-        assertEquals(PARAGRAPH, this.provider.generate(TARGET_ID, INPUT).getParagraph());
+        assertEquals(PARAGRAPH, this.requestDocumentChat());
     }
 
     @Test
     public void skipsRemoteCallsWithoutAConnection() {
-        this.assertGenerationError(ErrorCode.AI_CONNECTION_NOT_REGISTERED);
+        this.assertGenerationError(ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED);
         this.assertNoProviderCalls();
     }
 
@@ -527,10 +437,10 @@ public class OpenAiParagraphGenerationProviderTest {
     }
 
     @Test
-    public void rejectsACompletedResponseWithMultipleParagraphs() throws Exception {
+    public void preservesMultipleLinesInCompletedChat() throws Exception {
         this.connectReady();
         this.responseBody = event(COMPLETED.replace(PARAGRAPH, "First paragraph.\\n\\nSecond paragraph."));
-        this.assertGenerationError(ErrorCode.AI_GENERATION_INVALID_RESPONSE);
+        assertEquals("First paragraph.\n\nSecond paragraph.", this.requestDocumentChat());
     }
 
     @Test
@@ -557,9 +467,8 @@ public class OpenAiParagraphGenerationProviderTest {
     @EnabledIfEnvironmentVariable(named = "CATCHUP_RUN_LIVE_SIWC", matches = "true")
     public void generatesUsingAuthorizedLocalAccount() {
         LiveAiAccount.run((installation, provider) -> {
-            AiGeneratedParagraphVo result = provider.generate(TARGET_ID, INPUT);
-            assertEquals(TARGET_ID, result.getTargetId());
-            assertFalse(result.getParagraph().isBlank());
+            String result = provider.streamDocumentChat(INPUT, "document instructions", delta -> {});
+            assertFalse(result.isBlank());
         });
     }
 
@@ -590,8 +499,13 @@ public class OpenAiParagraphGenerationProviderTest {
         }
     }
 
+    /** @return 현재 연결에서 받은 문서 대화의 완료 본문 */
+    private String requestDocumentChat() {
+        return this.provider.streamDocumentChat(INPUT, "document instructions", delta -> {});
+    }
+
     private void assertGenerationError(ErrorCode expected) {
-        ApiException failure = assertThrows(ApiException.class, () -> this.provider.generate(TARGET_ID, INPUT));
+        ApiException failure = assertThrows(ApiException.class, this::requestDocumentChat);
         assertEquals(expected, failure.getCode());
         assertEquals(expected.name(), failure.getMessage());
         assertNull(failure.getCause());

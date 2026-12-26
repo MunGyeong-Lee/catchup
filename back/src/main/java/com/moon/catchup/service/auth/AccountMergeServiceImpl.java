@@ -172,6 +172,6 @@ public class AccountMergeServiceImpl implements AccountMergeService {
      * @return 동일한 기준으로 비교할 자료 수
      */
     private MergeCountsVo toMergeCounts(AccountMergeRepository.Counts counts) {
-        return MergeCountsVo.of(counts.getSources(), counts.getTemplates(), counts.getGuides(), counts.getJobs());
+        return MergeCountsVo.of(counts.getSources(), counts.getTemplates(), counts.getDocuments());
     }
 }

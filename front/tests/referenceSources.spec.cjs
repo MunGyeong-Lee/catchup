@@ -1,4 +1,5 @@
 const { browserUrl, requireDisposableApp } = require('./browserGuard.cjs')
+const { applicationFor } = require('./browserProxy.cjs')
 const { loginFixture, testApi } = require('./account.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
@@ -17,7 +18,7 @@ async function openWorkspace(t) {
   return page
 }
 
-test('reference scopes survive registration, filtering, editing and guide selection', { skip }, async t => {
+test('reference scopes survive registration, filtering, editing and document selection', { skip }, async t => {
   const page = await openWorkspace(t)
   const api = testApi(page)
   const button = name => page.getByRole('button', { name, exact: true })
@@ -53,28 +54,18 @@ test('reference scopes survive registration, filtering, editing and guide select
   } })
   assert.equal(legacy.status(), 201)
   const legacyId = (await legacy.json()).response.sourceId
-  const template = await api.post('/api/templates', { data: {
-    title: '문체 검증', document_type: 'RESUME',
-    structure: { pages: [{ orientation: 'PORTRAIT', blocks: [
-      { id: 1, type: 'TEXT', placement: { row: 1, column: 1, row_span: 4, column_span: 4 } },
-    ] }] },
-  } })
   await button('← 소스 목록').click()
   await button('내 문서').click()
-  await button('문서 만들기').click()
-  await page.getByRole('combobox', { name: '템플릿', exact: true })
-    .selectOption(String((await template.json()).response.template_id))
-  await button('고급 설정').click()
-  await page.getByLabel('문서 제목').fill('문체 연결')
-  const styles = page.getByRole('group', { name: '문체 및 어투', exact: true })
-  await styles.getByRole('button', { name: '이전 문체 선택' }).click()
-  assert.equal(await styles.getByText('작성 샘플').count(), 0)
+  await button('새 문서 만들기').click()
+  await page.locator('summary').filter({ hasText: '레퍼런스' }).click()
+  await scope('작성 샘플').check()
+  await page.locator('summary').filter({ hasText: '소재' }).click()
+  await scope('이전 문체').check()
   const created = page.waitForResponse(item => item.request().method() === 'POST' && item.url().endsWith('/api/documents'))
-  await button('직접 작성').click()
+  await button('저장').click()
   const response = await created
   assert.equal(response.status(), 201)
-  assert.equal(response.request().postDataJSON().pages[0].blocks[0].writing_style.source_id, legacyId)
-  await page.getByRole('heading', { name: '저장된 가이드' }).waitFor()
+  assert.deepEqual(response.request().postDataJSON().sourceIds, [source.sourceId, legacyId])
 })
 
 test('attachment-only references accept PNG, JPEG and PDF and reject WebP and mixed scopes', { skip }, async t => {
@@ -184,9 +175,33 @@ test('manual edits survive quota errors and retry until the selected result is a
     await button('재분석').click()
     await button('재분석').waitFor()
     assert.notEqual((await read()).job, result.job)
-    const other = testApi(await openWorkspace(t))
-    assert.equal((await other.fetch(path, {})).status(), 404)
-    assert.equal((await other.put(path, { data: result.current })).status(), 404)
-    assert.equal((await other.post(path + '/retry')).status(), 404)
-    assert.equal((await other.post(path + '/apply?job=' + result.job)).status(), 404)
   })
+
+test('only the owner can read or change reference analysis in the same application', { skip }, async t => {
+  const browser = await requireDisposableApp()
+  t.after(() => browser.close())
+  const ownerPage = await browser.newPage()
+  const otherPage = await browser.newPage()
+  assert.notEqual(ownerPage.context(), otherPage.context())
+  assert.equal(applicationFor(ownerPage), applicationFor(otherPage))
+  await loginFixture(ownerPage)
+  await loginFixture(otherPage)
+  const owner = testApi(ownerPage)
+  const other = testApi(otherPage)
+  const created = await owner.post('/api/sources', { data: {
+    source_type: 'REFERENCE', name: '소유자 검증', content: '편집 전 내용',
+  } })
+  assert.equal(created.status(), 201)
+  const path = '/api/sources/' + (await created.json()).response.sourceId + '/analysis'
+  const edit = { layout: '', style: '소유자 편집본', sequence: '', size: '', color: '' }
+  assert.equal((await owner.put(path, { data: edit })).status(), 200)
+  const [allowed, denied] = await Promise.all([owner.get(path), other.get(path)])
+  assert.equal(allowed.status(), 200)
+  assert.equal(denied.status(), 404)
+  const analysis = (await allowed.json()).response
+  assert.deepEqual(analysis.current, edit)
+  assert.equal((await other.put(path, { data: { ...edit, style: '타인 수정' } })).status(), 404)
+  assert.equal((await other.post(path + '/retry')).status(), 404)
+  assert.equal((await other.post(path + '/apply?job=' + (analysis.job ?? randomUUID()))).status(), 404)
+  assert.deepEqual((await (await owner.get(path)).json()).response.current, edit)
+})

@@ -25,7 +25,7 @@ import org.hibernate.type.SqlTypes;
 
 /** 독립 복사할 자유배치 템플릿을 저장한다. */
 @Entity
-@Table(name = "templates_v2")
+@Table(name = "templates")
 @Getter
 @SuperBuilder
 @NoArgsConstructor(access = AccessLevel.PROTECTED)

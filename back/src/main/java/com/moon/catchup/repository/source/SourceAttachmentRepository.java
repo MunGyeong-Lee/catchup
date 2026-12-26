@@ -10,8 +10,6 @@ import com.moon.catchup.domain.source.SourceAttachmentSummaryVo;
 import com.moon.catchup.domain.source.StoredAttachmentVo;
 import com.moon.catchup.domain.source.UploadAttemptVo;
 import com.moon.catchup.repository.OwnedRepository;
-import jakarta.persistence.LockModeType;
-import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.NativeQuery;
 import org.springframework.data.jpa.repository.Query;
@@ -24,16 +22,6 @@ public interface SourceAttachmentRepository
     /** 첨부 식별자만 전달되는 경로에서도 소스의 소유자를 함께 검사한다. */
     public static final String OWN_SOURCE = " AND attachment.sourceId IN (SELECT item.id FROM SourceEntity item WHERE "
             + OwnedRepository.OWNER_CONDITION + ")";
-
-    /**
-     * 가이드 사본을 저장하는 동안 첨부 삭제와 교체를 막는다.
-     *
-     * @param id 복사할 첨부 식별자
-     * @return 잠근 첨부 또는 빈 값
-     */
-    @Lock(LockModeType.PESSIMISTIC_READ)
-    @Query("SELECT attachment FROM SourceAttachmentEntity attachment WHERE attachment.id = :id" + OWN_SOURCE)
-    public Optional<SourceAttachmentEntity> findForShareById(UUID id);
 
     /**
      * 목록 페이지의 소스 중 첨부 메타데이터가 존재하는 식별자만 한 번에 조회한다.

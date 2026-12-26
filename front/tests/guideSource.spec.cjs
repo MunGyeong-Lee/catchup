@@ -12,9 +12,6 @@ test('saving a guide copy leaves the shared original unchanged', {
     page.setDefaultTimeout(10000)
     await loginFixture(page)
     const api = testApi(page)
-    const preferences = '/api/writing-preferences'
-    const { revision } = (await (await api.fetch(preferences, {})).json()).response
-    assert.equal((await api.put(preferences, { data: { revision, tone: '간결하게' } })).status(), 200)
     const company = await api.post('/api/sources', { data: {
       source_type: 'TARGET_COMPANY', name: '지원처', company_name: '예시 회사',
     } })
@@ -37,8 +34,6 @@ test('saving a guide copy leaves the shared original unchanged', {
     await page.locator('#source-type').click()
     await page.getByRole('option', { name: '작성 가이드' }).click()
     await page.locator('#name').fill('공유 지침')
-    await click('개인 작성 설정 추가 및 즐겨찾기 선택')
-    assert.equal(await page.locator('#content').inputValue(), '문체 · 간결하게')
     await page.getByLabel('지원회사').selectOption(String(companyId))
     await page.locator('#content').fill('원래 내용')
     const originalId = await save('소스 등록')

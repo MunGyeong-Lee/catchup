@@ -63,7 +63,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** 실제 HTTP 인증과 PostgreSQL을 사용하고 외부 이미지 저장소만 대체한다. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"catchup.documents.enabled=true", "catchup.test.legacy=false"})
+        properties = "catchup.test.legacy=false")
 public class DocumentStorageIntegrationTest {
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private DocumentService documentService;
@@ -115,20 +115,20 @@ public class DocumentStorageIntegrationTest {
     public void cleanup() {
         this.jdbcTemplate.update("DELETE FROM documents WHERE owner_id = ?", this.ownerId);
         this.jdbcTemplate.update("DELETE FROM sources WHERE owner_id = ?", this.ownerId);
-        this.jdbcTemplate.update("DELETE FROM templates_v2 WHERE owner_id = ?", this.ownerId);
+        this.jdbcTemplate.update("DELETE FROM templates WHERE owner_id = ?", this.ownerId);
         this.jdbcTemplate.update("DELETE FROM catchup_users WHERE email = ?", this.email);
     }
 
     private Long createReference(boolean template) {
         String insert = template ? """
-                INSERT INTO templates_v2(owner_id, title, document_type, content)
+                INSERT INTO templates(owner_id, title, document_type, content)
                 VALUES (?, '기본', 'RESUME', '{"schemaVersion":1,"pages":[]}') RETURNING template_id
                 """ : "INSERT INTO sources(owner_id,source_type,name,details) VALUES (?, 'OTHER_TEXT', '자료', '{}') RETURNING source_id";
         return this.jdbcTemplate.queryForObject(insert, Long.class, this.ownerId);
     }
 
     private int deleteReference(boolean template, Long id) {
-        return this.jdbcTemplate.update(template ? "DELETE FROM templates_v2 WHERE template_id = ?"
+        return this.jdbcTemplate.update(template ? "DELETE FROM templates WHERE template_id = ?"
                 : "DELETE FROM sources WHERE source_id = ?", id);
     }
 
@@ -407,7 +407,7 @@ public class DocumentStorageIntegrationTest {
     @Test
     public void verifiesTemplateTypeAndKeepsIndependentContentAfterDeletion() throws Exception {
         Long templateId = this.jdbcTemplate.queryForObject("""
-                INSERT INTO templates_v2(owner_id, title, document_type, content)
+                INSERT INTO templates(owner_id, title, document_type, content)
                 VALUES (?, '기본', 'RESUME', '{"schemaVersion":1,"pages":[
                     {"pageId":"12345678-1234-1234-1234-123456789abc","blocks":[]}]}'::jsonb) RETURNING template_id
                 """, Long.class, this.ownerId);
@@ -419,7 +419,7 @@ public class DocumentStorageIntegrationTest {
         assertThat(created.at("/content/pages/0/pageId").asString())
                 .isNotEqualTo("12345678-1234-1234-1234-123456789abc")
                 .isNotEqualTo(another.at("/content/pages/0/pageId").asString());
-        this.jdbcTemplate.update("DELETE FROM templates_v2 WHERE template_id = ?", templateId);
+        this.jdbcTemplate.update("DELETE FROM templates WHERE template_id = ?", templateId);
         JsonNode loaded = this.json("GET", "/api/documents/" + created.path("documentId").asLong(), null, 200);
         assertThat(loaded.path("templateId").isNull()).isTrue();
         assertThat(loaded.path("content")).isEqualTo(created.path("content"));

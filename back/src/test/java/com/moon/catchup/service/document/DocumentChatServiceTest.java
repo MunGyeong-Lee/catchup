@@ -11,7 +11,7 @@ import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.domain.source.SourceEntity;
 import com.moon.catchup.domain.source.SourceType;
 import com.moon.catchup.repository.source.SourceRepository;
-import com.moon.catchup.service.ai.OpenAiParagraphGenerationProvider;
+import com.moon.catchup.service.ai.AiParagraphGenerationProvider;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -24,7 +24,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 public class DocumentChatServiceTest {
-    private final OpenAiParagraphGenerationProvider provider = mock(OpenAiParagraphGenerationProvider.class);
+    private final AiParagraphGenerationProvider provider = mock(AiParagraphGenerationProvider.class);
     private final SourceRepository sourceRepository = mock(SourceRepository.class);
     private final DocumentChatService service = new DocumentChatServiceImpl(this.provider, this.sourceRepository);
 

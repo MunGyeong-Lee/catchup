@@ -9,18 +9,15 @@ import org.springframework.data.repository.Repository;
 
 /**
  * 사용자 자료의 식별자를 유지하고 PostgreSQL에서 소유자만 변경한다.
- * <p>전체 본문과 첨부를 읽지 않고 한 스냅샷에서 신구 자료의 수를 집계한다.
- * 가이드 버전과 이미지, 소스 첨부는 기존 부모의 소유권을 따른다.
+ * <p>전체 본문과 첨부를 읽지 않고 한 스냅샷에서 자료의 수를 집계한다.
+ * 소스 첨부는 기존 부모의 소유권을 따른다.
  */
 public interface AccountMergeRepository extends Repository<AccountEntity, UUID> {
     /** @return 이전할 자료의 종류별 건수 */
     @NativeQuery("""
             SELECT (SELECT count(*) FROM sources WHERE owner_id = :owner) AS sources,
-                   (SELECT count(*) FROM templates WHERE owner_id = :owner)
-                       + (SELECT count(*) FROM templates_v2 WHERE owner_id = :owner) AS templates,
-                   (SELECT count(*) FROM guids WHERE owner_id = :owner)
-                       + (SELECT count(*) FROM documents WHERE owner_id = :owner) AS guides,
-                   (SELECT count(*) FROM generation_jobs WHERE requester_id = :owner) AS jobs
+                   (SELECT count(*) FROM templates WHERE owner_id = :owner) AS templates,
+                   (SELECT count(*) FROM documents WHERE owner_id = :owner) AS documents
             """)
     public Counts countResources(UUID owner);
 
@@ -28,8 +25,7 @@ public interface AccountMergeRepository extends Repository<AccountEntity, UUID> 
     public interface Counts {
         public long getSources();
         public long getTemplates();
-        public long getGuides();
-        public long getJobs();
+        public long getDocuments();
     }
 
     /**
@@ -44,25 +40,17 @@ public interface AccountMergeRepository extends Repository<AccountEntity, UUID> 
             WITH moved_sources AS (
                 UPDATE sources SET owner_id = :target WHERE owner_id = :source RETURNING 1
             ), moved_templates AS (
-                UPDATE templates_v2 SET owner_id = :target WHERE owner_id = :source RETURNING 1
+                UPDATE templates SET owner_id = :target WHERE owner_id = :source RETURNING 1
             ), moved_documents AS (
                 UPDATE documents SET owner_id = :target WHERE owner_id = :source RETURNING 1
             ), moved_links AS (
                 UPDATE document_sources SET owner_id = :target WHERE owner_id = :source
             ), moved_assets AS (
                 UPDATE document_assets SET owner_id = :target WHERE owner_id = :source
-            ), moved_legacy_templates AS (
-                UPDATE templates SET owner_id = :target WHERE owner_id = :source RETURNING 1
-            ), moved_guids AS (
-                UPDATE guids SET owner_id = :target WHERE owner_id = :source RETURNING 1
-            ), moved_jobs AS (
-                UPDATE generation_jobs SET requester_id = :target, event_id = 0
-                WHERE requester_id = :source AND status IN ('FAILED', 'SUCCEEDED') RETURNING 1
             )
             SELECT (SELECT count(*) FROM moved_sources) AS sources,
-                   (SELECT count(*) FROM moved_templates) + (SELECT count(*) FROM moved_legacy_templates) AS templates,
-                   (SELECT count(*) FROM moved_documents) + (SELECT count(*) FROM moved_guids) AS guides,
-                   (SELECT count(*) FROM moved_jobs) AS jobs
+                   (SELECT count(*) FROM moved_templates) AS templates,
+                   (SELECT count(*) FROM moved_documents) AS documents
             """)
     public Counts moveResources(UUID source, UUID target);
 

@@ -14,7 +14,6 @@ import com.moon.catchup.domain.source.SourceExtractionVo;
 import com.moon.catchup.domain.source.SourceType;
 import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.service.ai.AiParagraphGenerationProvider;
-import com.moon.catchup.service.guid.PortfolioReferenceImages;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -48,7 +47,7 @@ public class SourceExtractionServiceImpl implements SourceExtractionService {
         List<String> imageList;
         try {
             SourceAttachmentValidator.File checked = this.sourceAttachmentValidator.validate(List.of(file)).getFirst();
-            imageList = PortfolioReferenceImages.convert(checked.getType(), file.getBytes());
+            imageList = SourceReferenceImages.convert(checked.getType(), file.getBytes());
         } catch (SourceAttachmentValidator.SizeLimitExceededException exception) {
             throw new ApiException(ErrorCode.PAYLOAD_TOO_LARGE);
         } catch (IllegalArgumentException | IOException | UncheckedIOException exception) {

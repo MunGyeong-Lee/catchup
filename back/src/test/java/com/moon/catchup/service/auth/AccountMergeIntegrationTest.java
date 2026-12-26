@@ -11,6 +11,7 @@ import java.util.UUID;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
+import com.moon.catchup.controller.auth.dto.MergeCountsResponse;
 import com.moon.catchup.domain.auth.AccountMergeVo;
 import com.moon.catchup.domain.auth.MergeCountsVo;
 import com.moon.catchup.domain.auth.SocialProfileVo;
@@ -26,10 +27,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /** 실제 세션과 PostgreSQL에서 통합 전후의 소유권 및 원본 세션 폐기를 확인한다. */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {"catchup.test.legacy=false", "catchup.documents.enabled=true"})
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "catchup.test.legacy=false")
 public class AccountMergeIntegrationTest {
+    @Autowired private JsonMapper jsonMapper;
     @Autowired private AccountMergeService accountMergeService;
     @Autowired private WithdrawalService withdrawalService;
     @Autowired private WithdrawalCleanup withdrawalCleanup;
@@ -58,9 +62,6 @@ public class AccountMergeIntegrationTest {
     public void cleanup() {
         for (UUID owner : new UUID[]{this.target.getUserId(), this.source.getUserId()}) {
             this.jdbcTemplate.update("DELETE FROM documents WHERE owner_id = ?", owner);
-            this.jdbcTemplate.update("DELETE FROM templates_v2 WHERE owner_id = ?", owner);
-            this.jdbcTemplate.update("DELETE FROM generation_jobs WHERE requester_id = ?", owner);
-            this.jdbcTemplate.update("DELETE FROM guids WHERE owner_id = ?", owner);
             this.jdbcTemplate.update("DELETE FROM templates WHERE owner_id = ?", owner);
             this.jdbcTemplate.update("DELETE FROM upload_attempts WHERE owner_id = ?", owner);
             this.jdbcTemplate.update("DELETE FROM attachments WHERE source_id IN (SELECT source_id FROM sources WHERE owner_id = ?)", owner);
@@ -75,34 +76,12 @@ public class AccountMergeIntegrationTest {
     public void movesOwnedRowsAndInvalidatesSourceOnly() throws Exception {
         UUID owner = this.source.getUserId();
         UUID targetId = this.target.getUserId();
-        for (UUID userId : new UUID[]{owner, targetId}) {
-            this.jdbcTemplate.update("""
-                    INSERT INTO writing_preferences(user_id, revision, instructions, templates, favorites)
-                    VALUES (?, ?, '{}', '{}', '{}')
-                    """, userId, userId);
-        }
-        Long guide = this.jdbcTemplate.queryForObject("""
-                INSERT INTO guids(owner_id, guid_type, title, status, content)
-                VALUES (?, 'RESUME', 'sample', 'DRAFT', '{}') RETURNING guid_id
-                """, Long.class, owner);
-        this.jdbcTemplate.update("""
-                INSERT INTO guid_versions(guid_id, title, content, reason, document_updated_at)
-                VALUES (?, 'sample', '{}', 'INITIAL', now())
-                """, guide);
-        this.jdbcTemplate.update("""
-                INSERT INTO generation_jobs(job_id, guid_id, guid_title, requester_id, connection_id,
-                    requested_document_updated_at, input_snapshot, target_key, status, revision)
-                VALUES (?, ?, 'sample', ?, ?, now(), '{}', '[1]', 'RUNNING', 1)
-                """, UUID.randomUUID(), guide, owner, UUID.randomUUID());
+        this.jdbcTemplate.update("INSERT INTO upload_attempts(request_id, object_keys, owner_id) VALUES (?, ?, ?)",
+                UUID.randomUUID(), UUID.randomUUID().toString(), owner);
         AccountMergeVo stale = this.preview();
-        assertThat(stale.getIncoming()).isEqualTo(MergeCountsVo.of(0, 0, 1, 1));
+        assertThat(stale.getIncoming()).isEqualTo(MergeCountsVo.of(0, 0, 0));
         this.reject(stale, this.target, this.password, ErrorCode.MERGE_BUSY);
-        this.jdbcTemplate.update("""
-                UPDATE generation_jobs SET status = 'FAILED', failure_reason = 'GENERATION_FAILED' WHERE requester_id = ?
-                """, owner);
-        this.jdbcTemplate.update("""
-                INSERT INTO templates(owner_id, document_type, title, structure) VALUES (?, 'RESUME', 'sample', '{}')
-                """, owner);
+        this.jdbcTemplate.update("DELETE FROM upload_attempts WHERE owner_id = ? AND completed_at IS NULL", owner);
         Long sourceId = this.jdbcTemplate.queryForObject("""
                 INSERT INTO sources(owner_id, source_type, name, details)
                 VALUES (?, 'OTHER_TEXT', 'sample', '{}') RETURNING source_id
@@ -117,25 +96,18 @@ public class AccountMergeIntegrationTest {
                 """, UUID.randomUUID(), key, sourceId, owner);
         this.reject(stale, this.target, this.password, ErrorCode.MERGE_CHANGED);
         AccountMergeVo preview = this.preview();
-        assertThat(preview.getIncoming()).isEqualTo(MergeCountsVo.of(1, 1, 1, 1));
+        assertThat(preview.getIncoming()).isEqualTo(MergeCountsVo.of(1, 0, 0));
         this.accountMergeService.confirm(this.target, preview.getToken(), this.password);
-        assertThat(this.jdbcTemplate.queryForList("""
-                SELECT revision FROM writing_preferences WHERE user_id IN (?, ?)
-                """, UUID.class, owner, targetId)).containsExactly(targetId);
         this.reject(preview, this.target, this.password, ErrorCode.MERGE_INVALID);
         assertThat(this.authService.findSession(this.source.getSessionId(), owner)).isNull();
         assertThat(this.authService.findSession(this.target.getSessionId(), targetId)).isNotNull();
         assertThat(this.socialAccountService.login(SocialProvider.KAKAO, this.profile).getUserId()).isEqualTo(targetId);
         assertThat(this.jdbcTemplate.queryForObject("""
-                SELECT count(*) FROM guids g JOIN guid_versions v USING(guid_id) JOIN generation_jobs j USING(guid_id)
-                WHERE g.owner_id = ? AND j.requester_id = ? AND j.event_id = 0
-                """, Integer.class, targetId, targetId)).isOne();
-        assertThat(this.jdbcTemplate.queryForObject("""
                 SELECT count(*) FROM sources s JOIN attachments a USING(source_id) JOIN upload_attempts u USING(source_id)
                 WHERE s.owner_id = ? AND u.owner_id = ? AND a.object_key = ?
                 """, Integer.class, targetId, targetId, key)).isOne();
         assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM templates WHERE owner_id = ?",
-                Integer.class, targetId)).isOne();
+                Integer.class, targetId)).isZero();
         assertThat(this.jdbcTemplate.queryForObject(
                 "SELECT provider FROM account_merge_history WHERE user_id = ?", String.class, targetId)).isEqualTo("KAKAO");
         verify(this.credentialRepository).deleteCredentials(owner);
@@ -152,7 +124,10 @@ public class AccountMergeIntegrationTest {
         this.reject(stale, this.target, this.password, ErrorCode.MERGE_CHANGED);
         this.assertDocumentGraph(owner, incomingKey);
         AccountMergeVo preview = this.preview();
-        assertThat(preview.getIncoming()).isEqualTo(MergeCountsVo.of(1, 1, 1, 0));
+        assertThat(preview.getIncoming()).isEqualTo(MergeCountsVo.of(1, 1, 1));
+        JsonNode incoming = this.jsonMapper.valueToTree(MergeCountsResponse.from(preview.getIncoming()));
+        assertThat(incoming.propertyNames()).containsExactlyInAnyOrder("sources", "templates", "documents");
+        assertThat(incoming.path("documents").asLong()).isOne();
         this.accountMergeService.confirm(this.target, preview.getToken(), this.password);
         this.assertDocumentGraph(targetId, existingKey);
         this.assertDocumentGraph(targetId, incomingKey);
@@ -171,7 +146,7 @@ public class AccountMergeIntegrationTest {
         assertThat(this.withdrawalService.withdraw(this.target, token, "DELETE")).isFalse();
         assertThat(this.jdbcTemplate.queryForObject("""
                 SELECT (SELECT count(*) FROM documents WHERE owner_id = ?)
-                     + (SELECT count(*) FROM templates_v2 WHERE owner_id = ?)
+                     + (SELECT count(*) FROM templates WHERE owner_id = ?)
                      + (SELECT count(*) FROM document_assets WHERE owner_id = ?)
                      + (SELECT count(*) FROM document_sources WHERE owner_id = ?)
                      + (SELECT count(*) FROM catchup_users WHERE user_id = ?)
@@ -302,7 +277,7 @@ public class AccountMergeIntegrationTest {
      */
     private String createDocumentGraph(UUID owner) {
         Long templateId = this.jdbcTemplate.queryForObject("""
-                INSERT INTO templates_v2(owner_id,title,document_type,content)
+                INSERT INTO templates(owner_id,title,document_type,content)
                 VALUES (?, 'template', 'RESUME', '{"schemaVersion":1,"pages":[]}') RETURNING template_id
                 """, Long.class, owner);
         Long documentId = this.jdbcTemplate.queryForObject("""
@@ -337,7 +312,7 @@ public class AccountMergeIntegrationTest {
      */
     private void assertDocumentGraph(UUID owner, String key) {
         assertThat(this.jdbcTemplate.queryForObject("""
-                SELECT count(*) FROM documents JOIN templates_v2 USING(template_id,owner_id)
+                SELECT count(*) FROM documents JOIN templates USING(template_id,owner_id)
                 JOIN document_assets USING(document_id,owner_id)
                 JOIN document_sources USING(document_id,owner_id)
                 JOIN sources USING(source_id,owner_id,source_type)
