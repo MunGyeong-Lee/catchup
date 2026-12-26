@@ -121,6 +121,22 @@ public class OpenAiParagraphGenerationProviderTest {
         this.httpExecutor.shutdownNow();
     }
 
+    /** 기존 플랜 인증으로 저장을 끄고 중간 조각과 최종 본문을 구분한다. */
+    @Test
+    public void streamsDocumentChatWithPlanCredentials() throws Exception {
+        this.connectReady();
+        StringBuilder deltas = new StringBuilder();
+        String result = this.provider.streamDocumentChat(INPUT, "document instructions", deltas::append);
+        assertEquals("partial", deltas.toString());
+        assertEquals(PARAGRAPH, result);
+        assertEquals("Bearer " + ACCESS_TOKEN, this.generationAuthorization.get());
+        JsonNode request = JsonMapper.shared().readTree(this.requestBody.get());
+        assertTrue(request.path("stream").asBoolean());
+        assertTrue(request.path("store").isBoolean());
+        assertFalse(request.path("store").asBoolean());
+        assertEquals("document instructions", request.path("instructions").asString());
+    }
+
     /** 공고 요청은 선택한 원문만 전달하고 네 가지 분류를 필수로 요구한다. */
     @Test
     public void sendsOnlyPostingTextWithStrictClassificationSchema() throws Exception {
