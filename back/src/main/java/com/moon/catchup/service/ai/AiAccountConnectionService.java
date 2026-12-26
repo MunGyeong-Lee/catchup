@@ -24,8 +24,10 @@ import java.util.Base64;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -59,6 +61,31 @@ public class AiAccountConnectionService {
     private final OpenAiAccountConnector openAiAccountConnector;
     private final OpenAiConnectionSettings openAiConnectionSettings;
     private final AiConnectionCredentialRepository aiConnectionCredentialRepository;
+
+    /**
+     * 계정과 연결별 한도 안내를 이 프로세스에만 보관한다. 재기동하거나 다른 프로세스에서 조회하면
+     * 이전 안내를 복원하지 않는다. 연결 잠금 안에서 요청과 결과 반영을 직렬화하며 로그아웃으로
+     * 분리된 상태 객체는 늦게 완료된 요청이 변경해도 새 세션에 노출되지 않는다.
+     */
+    private final Map<UUID, Set<UUID>> limitedConnectionsByUser = new ConcurrentHashMap<>();
+
+    /**
+     * 인증이나 원격 요청 없이 현재 연결의 한도 안내를 읽는다.
+     * @param userId 연결 소유자
+     * @param connectionId 현재 연결
+     * @return 명시적인 한도 오류 이후 같은 연결의 AI 요청이 아직 성공하지 않았는지 여부
+     */
+    protected boolean isUsageLimitReached(UUID userId, UUID connectionId) {
+        return this.limitedConnectionsByUser.getOrDefault(userId, Set.of()).contains(connectionId);
+    }
+
+    /**
+     * 계정 전환 시 이전 사용자의 진행 중 요청과 한도 안내를 분리한다.
+     * @param userId 로그아웃하거나 다른 계정으로 전환하기 전의 사용자
+     */
+    protected void clearUsageLimits(UUID userId) {
+        this.limitedConnectionsByUser.remove(userId);
+    }
 
     /**
      * 보호된 설치 파일에서 현재 연결을 한 번 읽고 소유자와 저장된 플랜 권한을 확인한다.
@@ -255,6 +282,7 @@ public class AiAccountConnectionService {
      *
      * <p>연결 잠금 안에서 소유자와 자격을 확인하고 필요한 갱신을 수행한다.
      * 제공자 작업이 끝날 때까지 해제와 충돌하지 않도록 같은 잠금을 유지한다.
+     * 한도 안내 중에도 재시도할 수 있고 일반 오류와 인증 갱신은 안내를 변경하지 않는다.
      *
      * @param requesterId 서버에서 결정한 연결 소유자 UUID
      * @param connectionId 작업에 고정한 연결 UUID
@@ -266,6 +294,9 @@ public class AiAccountConnectionService {
      */
     protected <T> T withPlanAccess(UUID requesterId, UUID connectionId, Function<String, T> operation)
             throws InterruptedException {
+        // 잠금 대기 중 로그아웃해도 이전 요청은 분리된 집합에만 결과를 반영한다.
+        Set<UUID> limitedConnections = this.limitedConnectionsByUser.computeIfAbsent(requesterId,
+                ignored -> ConcurrentHashMap.newKeySet());
         try {
             return this.aiConnectionCredentialRepository.withLock(connectionId, connection -> {
                 AiConnectionCredentialsVo credentials = this.refreshCredentials(connection, requesterId, connectionId);
@@ -273,7 +304,16 @@ public class AiAccountConnectionService {
                     throw new ApiException(ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED);
                 }
                 validateRegistration(credentials, requesterId, connectionId);
-                return operation.apply(credentials.getAccessToken());
+                try {
+                    T result = operation.apply(credentials.getAccessToken());
+                    limitedConnections.remove(connectionId);
+                    return result;
+                } catch (ApiException exception) {
+                    if (exception.getCode() == ErrorCode.AI_GENERATION_USAGE_LIMIT) {
+                        limitedConnections.add(connectionId);
+                    }
+                    throw exception;
+                }
             });
         } catch (IllegalStateException e) {
             throw new ApiException(ErrorCode.AI_CONNECTION_UNAVAILABLE);
@@ -322,6 +362,10 @@ public class AiAccountConnectionService {
                 return getStatus(current);
             }
             connection.save(AiConnectionCredentialsVo.withoutTokens(current.getIdentity(), State.REVOCATION_UNCONFIRMED));
+            Set<UUID> limitedConnections = this.limitedConnectionsByUser.get(localUserId);
+            if (limitedConnections != null) {
+                limitedConnections.remove(connectionId);
+            }
             if (current.getRefreshToken() != null && this.openAiAccountConnector.revoke(current)) {
                 connection.save(AiConnectionCredentialsVo.withoutTokens(current.getIdentity(), State.REVOKED));
                 return AiAccountConnectionStatus.REVOKED;

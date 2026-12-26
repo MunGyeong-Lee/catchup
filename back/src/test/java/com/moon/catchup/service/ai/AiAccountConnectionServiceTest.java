@@ -2,10 +2,10 @@ package com.moon.catchup.service.ai;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
+import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ApiExceptionHandler;
+import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.controller.ai.AiConnectionController;
 import com.moon.catchup.controller.ai.AiConnectionRequestGuard;
 import com.moon.catchup.domain.ai.AiAccountConnectionStatus;
@@ -14,7 +14,6 @@ import com.moon.catchup.domain.ai.AiConnectionCredentialsVo;
 import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository;
 import com.moon.catchup.repository.ai.LocalAiConnectionCredentialRepository;
-import com.moon.catchup.repository.generation.GenerationJobRepository;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -49,7 +48,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
@@ -592,6 +590,38 @@ public class AiAccountConnectionServiceTest {
         }
     }
 
+    /** 공용 AI 호출의 일반 오류와 조회는 한도 안내를 유지하고 같은 연결의 재시도 성공만 해제한다. */
+    @Test
+    public void clearsLimitAfterSuccessfulPlanRequest() throws InterruptedException {
+        UUID userId = UUID.randomUUID();
+        UUID connectionId = this.signIn(userId).getConnectionId();
+        AiAccountConnectionService service = this.service();
+        for (ErrorCode code : List.of(ErrorCode.AI_GENERATION_USAGE_LIMIT, ErrorCode.AI_GENERATION_UNAVAILABLE)) {
+            assertThatThrownBy(() -> service.withPlanAccess(userId, connectionId, token -> {
+                throw new ApiException(code);
+            })).hasMessage(code.name());
+            assertThat(service.getStatus(userId, connectionId)).isEqualTo(AiAccountConnectionStatus.READY);
+            assertThat(service.refresh(userId, connectionId)).isEqualTo(AiAccountConnectionStatus.READY);
+            assertThat(service.isUsageLimitReached(userId, connectionId)).isTrue();
+        }
+        String result = service.withPlanAccess(userId, connectionId, token -> "completed");
+        assertThat(result).isEqualTo("completed");
+        assertThat(service.isUsageLimitReached(userId, connectionId)).isFalse();
+    }
+
+    /** 계정 전환 시 분리된 이전 요청의 늦은 한도 오류는 새 상태를 덮어쓰지 않는다. */
+    @Test
+    public void ignoresLateLimitAfterLogout() throws InterruptedException {
+        UUID userId = UUID.randomUUID();
+        UUID connectionId = this.signIn(userId).getConnectionId();
+        AiAccountConnectionService service = this.service();
+        assertThatThrownBy(() -> service.withPlanAccess(userId, connectionId, token -> {
+            service.clearUsageLimits(userId);
+            throw new ApiException(ErrorCode.AI_GENERATION_USAGE_LIMIT);
+        })).hasMessage(ErrorCode.AI_GENERATION_USAGE_LIMIT.name());
+        assertThat(service.isUsageLimitReached(userId, connectionId)).isFalse();
+    }
+
     /** 재인증이 성공해도 같은 연결에서 확인된 생성 한도는 유지된다. */
     @Test
     public void preservesUsageLimitAcrossReauthentication() throws Exception {
@@ -603,12 +633,24 @@ public class AiAccountConnectionServiceTest {
             this.approveManagementLogin(this.takeAuthorization(browserRequests), SUBJECT, signingKey);
             this.awaitManagementStatus(origin, "READY", "SUCCEEDED", true);
             AiInstallationConnectionVo installation = this.repository().loadInstallation().orElseThrow();
-            when(server.getBean(GenerationJobRepository.class).findLatestUsageLimitReached(
-                    installation.getLocalUserId(), installation.getConnectionId())).thenReturn(Optional.of(true));
+            AiAccountConnectionService service = server.getBean(AiAccountConnectionService.class);
+            UUID userId = installation.getLocalUserId();
+            UUID connectionId = installation.getConnectionId();
+            assertThatThrownBy(() -> service.withPlanAccess(userId, connectionId, token -> {
+                throw new ApiException(ErrorCode.AI_GENERATION_USAGE_LIMIT);
+            })).hasMessage(ErrorCode.AI_GENERATION_USAGE_LIMIT.name());
+            assertThat(service.isUsageLimitReached(UUID.randomUUID(), connectionId)).isFalse();
+            assertThat(service.isUsageLimitReached(userId, UUID.randomUUID())).isFalse();
+            // 같은 자격 파일을 다시 읽는 새 서비스는 재기동 또는 다른 프로세스처럼 한도 안내를 공유하지 않는다.
+            AiAccountConnectionService restartedService = this.service();
+            assertThat(restartedService.getStatus(userId, connectionId)).isEqualTo(AiAccountConnectionStatus.READY);
+            assertThat(restartedService.isUsageLimitReached(userId, connectionId)).isFalse();
             HttpResponse<String> pending = this.managementRequest(origin, "POST", "/reauthentication", origin, true);
             this.assertStatus(pending, 202, "READY", "SIGNING_IN", false);
             this.approveManagementLogin(this.takeAuthorization(browserRequests), SUBJECT, signingKey);
             this.awaitManagementStatus(origin, "READY", "SUCCEEDED", false);
+            service.disconnect(userId, connectionId);
+            assertThat(service.isUsageLimitReached(userId, connectionId)).isFalse();
         }
     }
 
@@ -896,7 +938,6 @@ public class AiAccountConnectionServiceTest {
         return (ServletWebServerApplicationContext) new SpringApplicationBuilder(ManagementHttpConfiguration.class)
                 .initializers(context -> {
                     ServletWebServerApplicationContext webContext = (ServletWebServerApplicationContext) context;
-                    webContext.registerBean(GenerationJobRepository.class, () -> mock(GenerationJobRepository.class));
                     webContext.registerBean(AiConnectionCredentialRepository.class, this::repository);
                     webContext.registerBean(OpenAiAccountConnector.class, () -> this.provider);
                     webContext.registerBean(AiConnectionBrowser.class, () -> new AiConnectionBrowser() {
