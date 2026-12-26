@@ -340,3 +340,12 @@ CREATE TABLE IF NOT EXISTS document_assets (
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (document_id, owner_id) REFERENCES documents(document_id, owner_id) ON DELETE CASCADE
 );
+
+-- 문서 저장 롤백과 원본 삭제 뒤에도 남아야 하므로 문서 FK를 두지 않는다.
+-- 다른 스키마나 버킷의 예약을 가져온 경우 현재 환경의 객체를 삭제하지 않는다.
+CREATE TABLE IF NOT EXISTS document_image_cleanup (
+    object_key text PRIMARY KEY CHECK (object_key ~ '^document-images/[1-9][0-9]*/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'),
+    schema_name text NOT NULL,
+    bucket text NOT NULL,
+    key_prefix text NOT NULL
+);
