@@ -573,7 +573,6 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
                     ErrorCode.AI_GENERATION_UNAVAILABLE;
             default -> switch (status) {
                 case 401, 403 -> ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED;
-                case 429 -> ErrorCode.AI_GENERATION_USAGE_LIMIT;
                 default -> ErrorCode.AI_GENERATION_UNAVAILABLE;
             };
         };
