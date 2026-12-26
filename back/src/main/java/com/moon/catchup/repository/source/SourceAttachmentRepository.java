@@ -187,17 +187,36 @@ public interface SourceAttachmentRepository
     public void detachCompletedAttempts(@Param("sourceId") long sourceId);
 
     /**
-     * 정리 작업에서 보호할 첨부와 미완료 예약의 키를 한 스냅샷으로 읽는다.
+     * 정리 작업에서 보호할 모든 소유자의 문서 자산, 첨부와 미완료 예약의 키를 한 스냅샷으로 읽는다.
      *
      * @return 정리에서 보호할 저장 및 미완료 예약 객체 키
      */
     @NativeQuery("""
+            SELECT object_key FROM document_assets
+            UNION
             SELECT object_key FROM attachments
             UNION
             SELECT unnest(string_to_array(object_keys, chr(10))) FROM upload_attempts
             WHERE completed_at IS NULL AND source_id IS NULL
             """)
     public Set<String> protectedKeys();
+
+    /**
+     * 삭제 직전에 모든 소유자의 참조를 확인한다. PostgreSQL 배열로 여러 줄 예약을 키 단위로 비교한다.
+     *
+     * @param key 삭제 후보 객체 키
+     * @param cleanupRequestId 복구 중인 잠긴 예약만 제외하며 일반 삭제에서는 null
+     * @return 문서 자산, 첨부 또는 다른 미완료 예약에서 사용 중이면 true
+     */
+    @NativeQuery("""
+            SELECT EXISTS (SELECT 1 FROM document_assets WHERE object_key = :key)
+                OR EXISTS (SELECT 1 FROM attachments WHERE object_key = :key)
+                OR EXISTS (SELECT 1 FROM upload_attempts
+                           WHERE completed_at IS NULL AND source_id IS NULL
+                             AND request_id IS DISTINCT FROM :cleanupRequestId
+                             AND :key = ANY(string_to_array(object_keys, chr(10))))
+            """)
+    public boolean isProtected(String key, UUID cleanupRequestId);
 
     /**
      * 등록 순서대로 읽은 첨부 엔티티를 목록 조회용 값으로 변환한다.

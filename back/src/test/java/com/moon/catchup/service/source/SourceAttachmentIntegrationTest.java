@@ -10,6 +10,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
@@ -36,6 +38,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import com.moon.catchup.repository.source.SourceAttachmentRepository;
 import com.moon.catchup.storage.source.SourceAttachmentStorage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -62,6 +65,8 @@ public class SourceAttachmentIntegrationTest {
     @Autowired private ObjectMapper mapper;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private SourceAttachmentCleanup cleanup;
+    @Autowired private SourceAttachmentRepository sourceAttachmentRepository;
+    @Autowired private ExecutorService attachmentCleanupExecutor;
     @MockitoBean private SourceAttachmentStorage storage;
     @MockitoBean private TaskScheduler taskScheduler;
     @MockitoSpyBean private SourceServiceImpl sources;
@@ -426,6 +431,62 @@ public class SourceAttachmentIntegrationTest {
             assertEquals(1, objects.size());
         } finally {
             this.jdbc.execute("DROP TABLE edit_delete_guard");
+        }
+    }
+
+    /** 타인의 문서가 참조하는 UUID 원본은 수정, 삭제, 예약 복구와 일일 대조 이후에도 남는다. */
+    @Test
+    public void protectsDocumentAssetsUntilLastReferenceIsRemoved() throws Exception {
+        UUID owner = UUID.randomUUID();
+        this.jdbc.update("INSERT INTO catchup_users(user_id) VALUES (?)", owner);
+        try {
+            Long documentId = this.jdbc.queryForObject("""
+                    INSERT INTO documents(owner_id,title,document_type,content)
+                    VALUES (?, 'shared', 'RESUME', '{"schemaVersion":1,"pages":[]}') RETURNING document_id
+                    """, Long.class, owner);
+            for (boolean edit : List.of(true, false)) {
+                String path = this.createdWithAttachment("Shared original");
+                String key = this.objects.keySet().iterator().next();
+                this.jdbc.update("""
+                        INSERT INTO document_assets(asset_id,document_id,owner_id,object_key,file_name,content_type,size_bytes)
+                        VALUES (?,?,?,?,'shared.png','image/png',1)
+                        """, UUID.randomUUID(), documentId, owner, key);
+                String body = """
+                        {"source_type":"EXPERIENCE","name":"Edited","title":"Edited","contribution":"Sample","attachment_ids":[]}
+                        """;
+                HttpRequest.Builder change = edit ? this.request(path).header("Content-Type", "application/json")
+                        .PUT(HttpRequest.BodyPublishers.ofString(body)) : this.request(path).DELETE();
+                assertEquals(200, this.send(change).statusCode());
+                // 단일 실행기에 앞서 제출된 커밋 후 정리 작업이 끝날 때까지 기다린다.
+                this.attachmentCleanupExecutor.submit(() -> {}).get(5, TimeUnit.SECONDS);
+                UUID requestId = UUID.randomUUID();
+                String orphan = UUID.randomUUID().toString();
+                String guideImage = "guid-images/17/" + UUID.randomUUID() + ".png";
+                String documentImage = "document-images/" + documentId + "/" + UUID.randomUUID();
+                String reservedKeys = String.join("\n", guideImage, key, documentImage, orphan);
+                this.jdbc.update("""
+                        INSERT INTO upload_attempts(request_id,object_keys,created_at)
+                        VALUES (?,?,now() - interval '10 minutes')
+                        """, requestId, reservedKeys);
+                this.recovery.recoverAbandonedAttempts();
+                assertEquals(0, this.jdbc.queryForObject("SELECT count(*) FROM upload_attempts WHERE request_id = ?",
+                        Integer.class, requestId));
+                verify(this.storage, never()).delete(guideImage);
+                verify(this.storage, never()).delete(documentImage);
+                verify(this.storage, never()).delete(key);
+                verify(this.storage).delete(orphan);
+                when(this.storage.listKeys()).thenReturn(List.of(key));
+                assertTrue(this.sourceAttachmentRepository.protectedKeys().contains(key));
+                this.cleanup.reconcile();
+                verify(this.storage, never()).delete(key);
+                assertTrue(this.objects.containsKey(key));
+                this.jdbc.update("DELETE FROM document_assets WHERE object_key = ?", key);
+                this.cleanup.reconcile();
+                assertFalse(this.objects.containsKey(key));
+            }
+        } finally {
+            this.jdbc.update("DELETE FROM documents WHERE owner_id = ?", owner);
+            this.jdbc.update("DELETE FROM catchup_users WHERE user_id = ?", owner);
         }
     }
 

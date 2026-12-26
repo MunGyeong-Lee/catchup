@@ -61,7 +61,7 @@ public interface SourceDocs {
                     + "소스 식별자와 최초 등록 시각은 유지됩니다. "
                     + "새 첨부를 추가하려면 multipart/form-data의 source 파트에 같은 JSON을 보내고 "
                     + "requestId와 files를 함께 보냅니다. 같은 요청을 재시도할 때는 같은 requestId를 사용합니다. "
-                    + "새 첨부 메타데이터와 소스 변경은 함께 확정됩니다. 제거한 원본은 커밋 후 비동기로 정리합니다.";
+                    + "새 첨부 메타데이터와 소스 변경은 함께 확정됩니다. 문서 등에서 참조하지 않는 원본만 커밋 후 비동기로 정리합니다.";
 
     /**
      * 소스 요약 목록을 반환하는 작업을 문서화한다.
@@ -274,7 +274,7 @@ public interface SourceDocs {
      * @return 요청 결과를 담은 공통 응답
      */
     @Operation(summary = "소스 삭제",
-            description = "소스와 연결된 첨부 메타데이터를 삭제합니다.")
+            description = "소스와 연결된 첨부 메타데이터를 삭제하고 문서에서 참조하는 원본은 보존합니다.")
     @ApiResponse(responseCode = "200", description = "소스를 삭제함")
     @ApiResponse(responseCode = "404", description = "소스가 존재하지 않음")
     public ResponseVo delete(long sourceId);

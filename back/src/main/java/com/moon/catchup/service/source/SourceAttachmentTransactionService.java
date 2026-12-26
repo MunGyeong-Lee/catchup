@@ -183,7 +183,8 @@ public class SourceAttachmentTransactionService {
     }
 
     /**
-     * 요청 소유권을 확인한 뒤 트랜잭션에서 업로드 예약을 정리한다.
+     * 잠근 미완료 예약에서 다른 참조가 없는 원본만 삭제한다.
+     * 만료 복구 시 전용 경로는 각 이미지 정리기에 맡긴다. 업로드 실패 직후에는 가이드 사본도 보상 삭제한다.
      *
      * @param requestId 재시도 시 재사용하는 업로드 요청 식별자
      * @param skipActive 다른 트랜잭션이 잠근 행을 건너뛸지 여부
@@ -198,7 +199,12 @@ public class SourceAttachmentTransactionService {
         if (!skipActive) requireTarget(attempt, target);
         if (attempt.isCompleted()) return requireCompletedItem(attempt);
 
-        for (String key : attempt.getObjectKeys()) this.sourceAttachmentStorage.delete(key);
+        for (String key : attempt.getObjectKeys()) {
+            if ((!skipActive || !key.contains("/"))
+                    && !this.sourceAttachmentRepository.isProtected(key, requestId)) {
+                this.sourceAttachmentStorage.delete(key);
+            }
+        }
         this.sourceAttachmentRepository.deleteAttempt(requestId);
         return null;
     }

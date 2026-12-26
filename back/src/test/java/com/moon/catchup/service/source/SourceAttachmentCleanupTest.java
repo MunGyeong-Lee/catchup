@@ -43,6 +43,20 @@ public class SourceAttachmentCleanupTest {
         verifyNoInteractions(repository);
     }
 
+    /** 목록 대조 뒤 생긴 문서 참조와 삭제 직전 조회에 실패한 키는 모두 보존한다. */
+    @Test
+    public void rechecksReferencesBeforeEachDeletion() {
+        when(this.storage.listKeys()).thenReturn(List.of("shared", "unknown", "orphan"));
+        when(this.repository.protectedKeys()).thenReturn(Set.of());
+        when(this.repository.isProtected("shared", null)).thenReturn(true);
+        when(this.repository.isProtected("unknown", null))
+                .thenThrow(new DataAccessResourceFailureException("Injected failure"));
+        this.cleanup.reconcile();
+        verify(this.storage).listKeys();
+        verify(this.storage).delete("orphan");
+        verifyNoMoreInteractions(this.storage);
+    }
+
     /** 등록된 첨부와 업로드 예약 키를 보존하며 반복 실행할 수 있다. */
     @Test
     public void removesOnlyOrphanedKeys() {
