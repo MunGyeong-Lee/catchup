@@ -43,7 +43,7 @@ public interface WithdrawalService {
      * @param session 현재 로그인 세션
      * @param token 같은 세션에서 발급한 확인값
      * @param confirmation 명시적인 영구 삭제 동의
-     * @return 외부 파일 정리까지 완료했으면 true
+     * @return 문서 이미지 정리 예약이 없고 다른 외부 파일 정리까지 완료했으면 true
      * @throws ApiException 확인 실패 또는 진행 중인 작업이 있는 경우. DB 변경을 롤백한다.
      */
     public boolean withdraw(UserSessionVo session, UUID token, String confirmation);

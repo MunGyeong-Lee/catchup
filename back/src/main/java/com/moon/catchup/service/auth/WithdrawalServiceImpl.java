@@ -15,6 +15,7 @@ import com.moon.catchup.repository.ai.AiConnectionCredentialRepository;
 import com.moon.catchup.repository.auth.AccountRepository;
 import com.moon.catchup.repository.auth.SocialAccountRepository;
 import com.moon.catchup.repository.auth.WithdrawalRepository;
+import com.moon.catchup.storage.source.S3AttachmentSettings;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -34,6 +35,7 @@ public class WithdrawalServiceImpl implements WithdrawalService {
     private final TransactionTemplate transactionTemplate;
     private final ApplicationEventPublisher applicationEventPublisher;
     private final WithdrawalCleanup withdrawalCleanup;
+    private final S3AttachmentSettings s3AttachmentSettings;
 
     /** {@inheritDoc} */
     @Override
@@ -90,7 +92,7 @@ public class WithdrawalServiceImpl implements WithdrawalService {
     public boolean withdraw(UserSessionVo session, UUID token, String confirmation) {
         if (!"DELETE".equals(confirmation)) throw new ApiException(ErrorCode.INVALID_REQUEST);
         UUID owner = session.getUserId();
-        this.transactionTemplate.executeWithoutResult(status -> {
+        Integer pendingImages = this.transactionTemplate.execute(status -> {
             this.lockAccount(session);
             if (this.withdrawalRepository.consume(owner, session.getSessionId(), token) != 1) {
                 throw new ApiException(ErrorCode.WITHDRAWAL_INVALID);
@@ -103,6 +105,10 @@ public class WithdrawalServiceImpl implements WithdrawalService {
             this.withdrawalRepository.deleteJobs(owner);
             this.withdrawalRepository.deleteAttempts(owner);
             this.withdrawalRepository.deleteAttachments(owner);
+            int imageCount = this.withdrawalRepository.enqueueDocumentImages(owner,
+                    this.s3AttachmentSettings.getBucket(), this.s3AttachmentSettings.getPrefix());
+            this.withdrawalRepository.deleteDocuments(owner);
+            this.withdrawalRepository.deleteDocumentTemplates(owner);
             this.withdrawalRepository.deleteSources(owner);
             this.withdrawalRepository.deleteTemplates(owner);
             this.withdrawalRepository.deleteGuids(owner);
@@ -110,7 +116,8 @@ public class WithdrawalServiceImpl implements WithdrawalService {
             for (UUID id : activeSessionList) {
                 this.applicationEventPublisher.publishEvent(new SessionRevoked(id));
             }
+            return imageCount;
         });
-        return this.withdrawalCleanup.clean(owner);
+        return this.withdrawalCleanup.clean(owner) && Integer.valueOf(0).equals(pendingImages);
     }
 }

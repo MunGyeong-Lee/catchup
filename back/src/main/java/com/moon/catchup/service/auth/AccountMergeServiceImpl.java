@@ -122,10 +122,7 @@ public class AccountMergeServiceImpl implements AccountMergeService {
                 throw new ApiException(ErrorCode.MERGE_INVALID);
             }
         }
-        MergeCountsVo moved = MergeCountsVo.of(this.accountMergeRepository.moveSources(source, target),
-                this.accountMergeRepository.moveTemplates(source, target),
-                this.accountMergeRepository.moveGuides(source, target),
-                this.accountMergeRepository.moveJobs(source, target));
+        MergeCountsVo moved = this.toMergeCounts(this.accountMergeRepository.moveResources(source, target));
         if (!preview.getIncoming().equals(moved)
                 || this.accountMergeRepository.moveLink(source, target, preview.getLink()) != 1) {
             throw new ApiException(ErrorCode.MERGE_CHANGED);
@@ -168,7 +165,13 @@ public class AccountMergeServiceImpl implements AccountMergeService {
 
     /** @return 한 계정의 자료 수 */
     private MergeCountsVo count(UUID owner) {
-        AccountMergeRepository.Counts counts = this.accountMergeRepository.countResources(owner);
+        return this.toMergeCounts(this.accountMergeRepository.countResources(owner));
+    }
+
+    /** @param counts 실제 이전 또는 미리보기 집계
+     * @return 동일한 기준으로 비교할 자료 수
+     */
+    private MergeCountsVo toMergeCounts(AccountMergeRepository.Counts counts) {
         return MergeCountsVo.of(counts.getSources(), counts.getTemplates(), counts.getGuides(), counts.getJobs());
     }
 }

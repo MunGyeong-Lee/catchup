@@ -9,15 +9,17 @@ import org.springframework.data.repository.Repository;
 
 /**
  * 사용자 자료의 식별자를 유지하고 PostgreSQL에서 소유자만 변경한다.
- * <p>전체 본문과 첨부를 읽지 않고 한 스냅샷에서 네 테이블의 수를 집계한다.
+ * <p>전체 본문과 첨부를 읽지 않고 한 스냅샷에서 신구 자료의 수를 집계한다.
  * 가이드 버전과 이미지, 소스 첨부는 기존 부모의 소유권을 따른다.
  */
 public interface AccountMergeRepository extends Repository<AccountEntity, UUID> {
     /** @return 이전할 자료의 종류별 건수 */
     @NativeQuery("""
             SELECT (SELECT count(*) FROM sources WHERE owner_id = :owner) AS sources,
-                   (SELECT count(*) FROM templates WHERE owner_id = :owner) AS templates,
-                   (SELECT count(*) FROM guids WHERE owner_id = :owner) AS guides,
+                   (SELECT count(*) FROM templates WHERE owner_id = :owner)
+                       + (SELECT count(*) FROM templates_v2 WHERE owner_id = :owner) AS templates,
+                   (SELECT count(*) FROM guids WHERE owner_id = :owner)
+                       + (SELECT count(*) FROM documents WHERE owner_id = :owner) AS guides,
                    (SELECT count(*) FROM generation_jobs WHERE requester_id = :owner) AS jobs
             """)
     public Counts countResources(UUID owner);
@@ -30,33 +32,44 @@ public interface AccountMergeRepository extends Repository<AccountEntity, UUID> 
         public long getJobs();
     }
 
-    /** 소스의 식별자와 첨부 경로를 유지한다. */
-    @Modifying
-    @NativeQuery("UPDATE sources SET owner_id = :target WHERE owner_id = :source")
-    public int moveSources(UUID source, UUID target);
+    /**
+     * 문서와 소스, 템플릿 및 이미지의 식별자와 저장 경로를 유지하고 소유자만 이전한다.
+     * <p>PostgreSQL의 데이터 변경 CTE를 사용해 복합 외래 키의 양쪽을 한 문장에서 갱신한다.
+     * 연결 행과 자산은 건수에서 제외하고 실제 변경한 상위 자료만 집계한다.
+     * @param source 통합할 계정
+     * @param target 유지할 계정
+     * @return 미리보기와 대조할 이전 건수
+     */
+    @NativeQuery("""
+            WITH moved_sources AS (
+                UPDATE sources SET owner_id = :target WHERE owner_id = :source RETURNING 1
+            ), moved_templates AS (
+                UPDATE templates_v2 SET owner_id = :target WHERE owner_id = :source RETURNING 1
+            ), moved_documents AS (
+                UPDATE documents SET owner_id = :target WHERE owner_id = :source RETURNING 1
+            ), moved_links AS (
+                UPDATE document_sources SET owner_id = :target WHERE owner_id = :source
+            ), moved_assets AS (
+                UPDATE document_assets SET owner_id = :target WHERE owner_id = :source
+            ), moved_legacy_templates AS (
+                UPDATE templates SET owner_id = :target WHERE owner_id = :source RETURNING 1
+            ), moved_guids AS (
+                UPDATE guids SET owner_id = :target WHERE owner_id = :source RETURNING 1
+            ), moved_jobs AS (
+                UPDATE generation_jobs SET requester_id = :target, event_id = 0
+                WHERE requester_id = :source AND status IN ('FAILED', 'SUCCEEDED') RETURNING 1
+            )
+            SELECT (SELECT count(*) FROM moved_sources) AS sources,
+                   (SELECT count(*) FROM moved_templates) + (SELECT count(*) FROM moved_legacy_templates) AS templates,
+                   (SELECT count(*) FROM moved_documents) + (SELECT count(*) FROM moved_guids) AS guides,
+                   (SELECT count(*) FROM moved_jobs) AS jobs
+            """)
+    public Counts moveResources(UUID source, UUID target);
 
     /** 완료된 업로드 재시도 기록을 함께 이전한다. */
     @Modifying
     @NativeQuery("UPDATE upload_attempts SET owner_id = :target WHERE owner_id = :source")
     public void moveUploads(UUID source, UUID target);
-
-    /** 템플릿을 이전한다. */
-    @Modifying
-    @NativeQuery("UPDATE templates SET owner_id = :target WHERE owner_id = :source")
-    public int moveTemplates(UUID source, UUID target);
-
-    /** 가이드와 그 하위 자료의 소유자를 바꾼다. */
-    @Modifying
-    @NativeQuery("UPDATE guids SET owner_id = :target WHERE owner_id = :source")
-    public int moveGuides(UUID source, UUID target);
-
-    /** 완료된 생성 이력은 과거 알림을 재전송하지 않도록 이전한다. */
-    @Modifying
-    @NativeQuery("""
-            UPDATE generation_jobs SET requester_id = :target, event_id = 0
-            WHERE requester_id = :source AND status IN ('FAILED', 'SUCCEEDED')
-            """)
-    public int moveJobs(UUID source, UUID target);
 
     /** 인증했던 단일 연동만 이전한다. */
     @Modifying

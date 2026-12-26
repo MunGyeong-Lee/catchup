@@ -23,7 +23,7 @@ public interface WithdrawalDocs {
     /** @return 세션 쿠키 삭제와 데이터 없는 성공 응답 */
     @Operation(summary = "회원 탈퇴 최종 확인", description = """
             token과 DELETE 동의로 계정·전체 세션·연동·소스·첨부·템플릿·가이드·버전·참고자료·생성 이력을 영구 삭제합니다.
-            S3 파일과 로컬 AI 인증도 정리하며 외부 제공자 계정은 유지합니다.""")
+            문서와 소스 연결도 삭제하며 문서 이미지는 삭제 예약 후 문서 정리기가 처리합니다. S3 파일과 로컬 AI 인증도 정리하며 외부 제공자 계정은 유지합니다.""")
     @ApiResponse(responseCode = "200", description = "삭제 완료")
     @ApiResponse(responseCode = "202", description = "계정 삭제 완료, 외부 파일 정리 재시도 예정")
     @ApiResponse(responseCode = "409", description = "요청, 업로드, AI 연결 또는 생성 진행 중. 종료 후 재시도")

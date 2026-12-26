@@ -2,8 +2,11 @@ package com.moon.catchup.service.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+import java.util.List;
 import java.util.UUID;
 
 import com.moon.catchup.common.http.ApiException;
@@ -14,6 +17,8 @@ import com.moon.catchup.domain.auth.SocialProfileVo;
 import com.moon.catchup.domain.auth.SocialProvider;
 import com.moon.catchup.domain.auth.UserSessionVo;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository;
+import com.moon.catchup.service.document.DocumentImageCleanup;
+import com.moon.catchup.storage.source.SourceAttachmentStorage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,9 +28,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /** 실제 세션과 PostgreSQL에서 통합 전후의 소유권 및 원본 세션 폐기를 확인한다. */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "catchup.test.legacy=false")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {"catchup.test.legacy=false", "catchup.documents.enabled=true"})
 public class AccountMergeIntegrationTest {
     @Autowired private AccountMergeService accountMergeService;
+    @Autowired private WithdrawalService withdrawalService;
+    @Autowired private DocumentImageCleanup documentImageCleanup;
+    @MockitoBean private SourceAttachmentStorage sourceAttachmentStorage;
     @Autowired private AuthService authService;
     @Autowired private SocialAccountService socialAccountService;
     @Autowired private JdbcTemplate jdbcTemplate;
@@ -48,6 +56,8 @@ public class AccountMergeIntegrationTest {
     @AfterEach
     public void cleanup() {
         for (UUID owner : new UUID[]{this.target.getUserId(), this.source.getUserId()}) {
+            this.jdbcTemplate.update("DELETE FROM documents WHERE owner_id = ?", owner);
+            this.jdbcTemplate.update("DELETE FROM templates_v2 WHERE owner_id = ?", owner);
             this.jdbcTemplate.update("DELETE FROM generation_jobs WHERE requester_id = ?", owner);
             this.jdbcTemplate.update("DELETE FROM guids WHERE owner_id = ?", owner);
             this.jdbcTemplate.update("DELETE FROM templates WHERE owner_id = ?", owner);
@@ -128,6 +138,166 @@ public class AccountMergeIntegrationTest {
         assertThat(this.jdbcTemplate.queryForObject(
                 "SELECT provider FROM account_merge_history WHERE user_id = ?", String.class, targetId)).isEqualTo("KAKAO");
         verify(this.credentialRepository).deleteCredentials(owner);
+    }
+
+    /** 연결된 자료가 추가되면 재확인을 요구하고 병합 후에도 두 계정의 이미지와 연결을 유지한다. */
+    @Test
+    public void movesDocumentGraphAndKeepsTargetAssets() {
+        UUID owner = this.source.getUserId();
+        UUID targetId = this.target.getUserId();
+        String existingKey = this.createDocumentGraph(targetId);
+        AccountMergeVo stale = this.preview();
+        String incomingKey = this.createDocumentGraph(owner);
+        this.reject(stale, this.target, this.password, ErrorCode.MERGE_CHANGED);
+        this.assertDocumentGraph(owner, incomingKey);
+        AccountMergeVo preview = this.preview();
+        assertThat(preview.getIncoming()).isEqualTo(MergeCountsVo.of(1, 1, 1, 0));
+        this.accountMergeService.confirm(this.target, preview.getToken(), this.password);
+        this.assertDocumentGraph(targetId, existingKey);
+        this.assertDocumentGraph(targetId, incomingKey);
+        assertThat(this.pendingImageCount(incomingKey)).isZero();
+        verify(this.sourceAttachmentStorage, never()).delete(incomingKey);
+    }
+
+    /** 타인 자료를 유지하고 탈퇴한 계정의 이미지 삭제 실패만 재시도한다. */
+    @Test
+    public void withdrawsOnlyOwnedDocumentsAndRetriesImageDeletion() {
+        UUID owner = this.target.getUserId();
+        String key = this.createDocumentGraph(owner);
+        String otherKey = this.createDocumentGraph(this.source.getUserId());
+        UUID token = this.withdrawalService.verifyPassword(this.target, this.password);
+        doThrow(new IllegalStateException("storage unavailable")).doNothing().when(this.sourceAttachmentStorage).delete(key);
+        assertThat(this.withdrawalService.withdraw(this.target, token, "DELETE")).isFalse();
+        assertThat(this.jdbcTemplate.queryForObject("""
+                SELECT (SELECT count(*) FROM documents WHERE owner_id = ?)
+                     + (SELECT count(*) FROM templates_v2 WHERE owner_id = ?)
+                     + (SELECT count(*) FROM document_assets WHERE owner_id = ?)
+                     + (SELECT count(*) FROM document_sources WHERE owner_id = ?)
+                     + (SELECT count(*) FROM catchup_users WHERE user_id = ?)
+                """, Integer.class, owner, owner, owner, owner, owner)).isZero();
+        this.documentImageCleanup.retry(key);
+        assertThat(this.pendingImageCount(key)).isOne();
+        this.documentImageCleanup.retry(key);
+        assertThat(this.pendingImageCount(key)).isZero();
+        this.assertDocumentGraph(this.source.getUserId(), otherKey);
+        assertThat(this.pendingImageCount(otherKey)).isZero();
+        verify(this.sourceAttachmentStorage, never()).delete(otherKey);
+    }
+
+    /** 공유 첨부, 문서·자산 불일치 및 알 수 없는 키는 메타데이터만 삭제한다. */
+    @Test
+    public void preservesSharedAndUnverifiedImageKeysOnWithdrawal() {
+        UUID owner = this.target.getUserId();
+        String originalKey = this.createDocumentGraph(owner);
+        Long documentId = this.jdbcTemplate.queryForObject(
+                "SELECT document_id FROM document_assets WHERE object_key = ?", Long.class, originalKey);
+        Long otherSourceId = this.jdbcTemplate.queryForObject("""
+                INSERT INTO sources(owner_id,source_type,name,details)
+                VALUES (?, 'OTHER_TEXT', 'shared', '{}') RETURNING source_id
+                """, Long.class, this.source.getUserId());
+        String sharedKey = UUID.randomUUID().toString();
+        for (String key : List.of(sharedKey, originalKey)) {
+            this.jdbcTemplate.update("""
+                    INSERT INTO attachments(attachment_id,source_id,original_name,content_type,size_bytes,object_key)
+                    VALUES (?,?,'shared.png','image/png',1,?)
+                    """, UUID.randomUUID(), otherSourceId, key);
+        }
+        UUID wrongDocumentAsset = UUID.randomUUID();
+        String wrongDocumentKey = "document-images/" + (documentId + 1) + "/" + wrongDocumentAsset;
+        String wrongAssetKey = "document-images/" + documentId + "/" + UUID.randomUUID();
+        List<String> unverifiedKeyList = List.of(sharedKey, wrongDocumentKey, wrongAssetKey, "unknown/" + UUID.randomUUID());
+        for (String key : unverifiedKeyList) {
+            UUID assetId = key.equals(wrongDocumentKey) ? wrongDocumentAsset : UUID.randomUUID();
+            this.jdbcTemplate.update("""
+                    INSERT INTO document_assets(asset_id,document_id,owner_id,object_key,file_name,content_type,size_bytes)
+                    VALUES (?,?,?,?,'legacy.png','image/png',1)
+                    """, assetId, documentId, owner, key);
+        }
+        UUID token = this.withdrawalService.verifyPassword(this.target, this.password);
+        assertThat(this.withdrawalService.withdraw(this.target, token, "DELETE")).isTrue();
+        assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM document_assets WHERE document_id = ?",
+                Integer.class, documentId)).isZero();
+        assertThat(this.jdbcTemplate.queryForList("SELECT object_key FROM attachments WHERE source_id = ?",
+                String.class, otherSourceId)).containsExactlyInAnyOrder(sharedKey, originalKey);
+        assertThat(this.pendingImageCount(originalKey)).isZero();
+        verify(this.sourceAttachmentStorage, never()).delete(originalKey);
+        for (String key : unverifiedKeyList) {
+            assertThat(this.pendingImageCount(key)).isZero();
+            verify(this.sourceAttachmentStorage, never()).delete(key);
+        }
+    }
+
+    /** 첨부 없이 타인의 여러 줄 업로드 예약에만 포함된 문서 이미지 키는 탈퇴해도 삭제하지 않는다. */
+    @Test
+    public void preservesImageReferencedOnlyByAnotherAccountsMultilineReservationOnWithdrawal() {
+        String imageKey = this.createDocumentGraph(this.target.getUserId());
+        UUID requestId = UUID.randomUUID();
+        UUID otherOwner = this.source.getUserId();
+        String reservedKeys = UUID.randomUUID() + "\n" + imageKey + "\n" + UUID.randomUUID();
+        this.jdbcTemplate.update("INSERT INTO upload_attempts(request_id, object_keys, owner_id) VALUES (?, ?, ?)",
+                requestId, reservedKeys, otherOwner);
+        assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM attachments WHERE object_key = ?",
+                Integer.class, imageKey)).isZero();
+
+        UUID token = this.withdrawalService.verifyPassword(this.target, this.password);
+        assertThat(this.withdrawalService.withdraw(this.target, token, "DELETE")).isTrue();
+
+        assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM document_assets WHERE object_key = ?",
+                Integer.class, imageKey)).isZero();
+        assertThat(this.jdbcTemplate.queryForObject("""
+                SELECT object_keys FROM upload_attempts WHERE request_id = ? AND owner_id = ? AND completed_at IS NULL
+                """, String.class, requestId, otherOwner)).isEqualTo(reservedKeys);
+        assertThat(this.pendingImageCount(imageKey)).isZero();
+        verify(this.sourceAttachmentStorage, never()).delete(imageKey);
+    }
+
+    /** 템플릿과 GUIDE에 연결된 이미지 문서를 만든다.
+     * @param owner 계정 식별자
+     * @return 원본 이미지 키
+     */
+    private String createDocumentGraph(UUID owner) {
+        Long templateId = this.jdbcTemplate.queryForObject("""
+                INSERT INTO templates_v2(owner_id,title,document_type,content)
+                VALUES (?, 'template', 'RESUME', '{"schemaVersion":1,"pages":[]}') RETURNING template_id
+                """, Long.class, owner);
+        Long documentId = this.jdbcTemplate.queryForObject("""
+                INSERT INTO documents(owner_id,title,document_type,template_id,content)
+                VALUES (?, 'document', 'RESUME', ?, '{"schemaVersion":1,"pages":[]}') RETURNING document_id
+                """, Long.class, owner, templateId);
+        Long sourceId = this.jdbcTemplate.queryForObject("""
+                INSERT INTO sources(owner_id,source_type,name,details) VALUES (?, 'GUIDE', 'guide', '{}') RETURNING source_id
+                """, Long.class, owner);
+        this.jdbcTemplate.update("""
+                INSERT INTO document_sources(document_id,source_id,owner_id,source_type,sort_order) VALUES (?,?,?,'GUIDE',0)
+                """, documentId, sourceId, owner);
+        UUID assetId = UUID.randomUUID();
+        String key = "document-images/" + documentId + "/" + assetId;
+        this.jdbcTemplate.update("""
+                INSERT INTO document_assets(asset_id,document_id,owner_id,object_key,file_name,content_type,size_bytes)
+                VALUES (?,?,?,?,'test.png','image/png',1)
+                """, assetId, documentId, owner, key);
+        return key;
+    }
+
+    /** @param key 이미지 키
+     * @return 미완료 예약 수
+     */
+    private int pendingImageCount(String key) {
+        return this.jdbcTemplate.queryForObject("SELECT count(*) FROM document_image_cleanup WHERE object_key = ?",
+                Integer.class, key);
+    }
+
+    /** @param owner 예상 소유자
+     * @param key 저장 경로가 유지된 이미지 키
+     */
+    private void assertDocumentGraph(UUID owner, String key) {
+        assertThat(this.jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM documents JOIN templates_v2 USING(template_id,owner_id)
+                JOIN document_assets USING(document_id,owner_id)
+                JOIN document_sources USING(document_id,owner_id)
+                JOIN sources USING(source_id,owner_id,source_type)
+                WHERE owner_id = ? AND object_key = ? AND sort_order = 0
+                """, Integer.class, owner, key)).isOne();
     }
 
     /** 다른 세션, 틀린 비밀번호, 취소와 인증 후 로그인 수단 변경은 통합을 확정하지 않는다. */
