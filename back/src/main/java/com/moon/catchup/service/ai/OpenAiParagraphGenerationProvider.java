@@ -27,6 +27,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
@@ -343,7 +344,31 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
         throw new ApiException(ErrorCode.AI_GENERATION_MODEL_UNAVAILABLE);
     }
 
+    /**
+     * 현재 사용자의 플랜으로 저장 없이 문서 대화의 텍스트 조각과 최종 출력을 받는다.
+     * @param input 문서와 메모리 대화
+     * @param instructions 문서 편집 규칙
+     * @param onDelta 응답 수신 스레드에서 순서대로 실행되는 콜백
+     * @return 완료 이벤트로 검증된 전체 텍스트
+     * @throws ApiException 연결 또는 응답 검증 실패
+     */
+    public String streamDocumentChat(String input, String instructions, Consumer<String> onDelta) {
+        AiInstallationConnectionVo connection = this.aiAccountConnectionService.getGenerationConnection();
+        try {
+            return this.aiAccountConnectionService.withPlanAccess(connection.getLocalUserId(),
+                    connection.getConnectionId(), token -> this.requestOutput(token, input, instructions, null, onDelta));
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new ApiException(ErrorCode.AI_GENERATION_UNAVAILABLE);
+        }
+    }
+
     private String requestOutput(String accessToken, Object input, String instructions, Map<String, Object> format) {
+        return this.requestOutput(accessToken, input, instructions, format, null);
+    }
+
+    private String requestOutput(String accessToken, Object input, String instructions, Map<String, Object> format,
+                                 Consumer<String> onDelta) {
         this.requireModel(accessToken);
         Map<String, Object> requestBody = new LinkedHashMap<>();
         requestBody.put("model", MODEL);
@@ -358,7 +383,7 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
         HttpRequest request = this.request("responses", accessToken, "text/event-stream")
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build();
-        return this.exchange(request, this::readOutput);
+        return this.exchange(request, response -> this.readOutput(response, onDelta));
     }
 
     private HttpRequest.Builder request(String path, String accessToken, String accept) {
@@ -423,7 +448,7 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
         }
     }
 
-    private String readOutput(HttpResponse<InputStream> response) throws IOException {
+    private String readOutput(HttpResponse<InputStream> response, Consumer<String> onDelta) throws IOException {
         List<String> contentTypeList = response.headers().allValues("Content-Type");
         if (!contentTypeList.isEmpty()) {
             String mediaType = contentTypeList.getFirst().split(";", 2)[0].strip();
@@ -463,7 +488,7 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
             String field = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(line.toByteArray())).toString();
             line.reset();
             if (field.isEmpty() && !eventData.isEmpty()) {
-                String paragraph = this.readEvent(eventData.toString());
+                String paragraph = this.readEvent(eventData.toString(), onDelta);
                 if (paragraph != null) {
                     return paragraph;
                 }
@@ -482,14 +507,22 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
     /**
      * 완료 이벤트에서 최종 본문을 읽고 오류 이벤트는 제공자 코드로 분류한다.
      * error 이벤트는 중첩된 error.code를 우선하고 기존 최상위 code도 허용한다.
+     * @param onDelta 문서 대화 이외에는 null
      * @param eventData 한 SSE 이벤트의 JSON 데이터
      * @return 최종 본문 또는 아직 완료되지 않았으면 null
      * @throws ApiException 생성이 실패하거나 완료 응답이 잘못된 경우
      */
-    private String readEvent(String eventData) {
+    private String readEvent(String eventData, Consumer<String> onDelta) {
         JsonNode event = this.jsonMapper.readTree(eventData);
         JsonNode response = event.path("response");
         return switch (event.path("type").asString("")) {
+            case "response.output_text.delta" -> {
+                if (onDelta != null) {
+                    if (!event.path("delta").isString()) throw invalidResponse();
+                    onDelta.accept(event.path("delta").asString());
+                }
+                yield null;
+            }
             case "response.completed" -> readCompletedOutput(response);
             case "response.failed" -> throw providerError(200, response.path("error").path("code").asString(""));
             case "error" -> throw providerError(200,
