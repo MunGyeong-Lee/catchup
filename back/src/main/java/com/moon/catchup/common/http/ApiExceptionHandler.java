@@ -3,12 +3,18 @@ package com.moon.catchup.common.http;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import com.moon.catchup.domain.document.DocumentEntity;
+import com.moon.catchup.domain.document.DocumentTemplateEntity;
+import jakarta.persistence.OptimisticLockException;
 import lombok.extern.slf4j.Slf4j;
+import org.hibernate.StaleObjectStateException;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -20,6 +26,29 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 @RestControllerAdvice
 @Slf4j
 public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
+
+    /**
+     * JPA 직접 저장과 Spring 저장소의 낙관 잠금 실패를 409로 변환한다.
+     *
+     * @param exception 저장 시 발생한 버전 충돌
+     * @return 최신 버전 재조회를 요청하는 공통 오류 응답
+     */
+    @ExceptionHandler({OptimisticLockException.class, ObjectOptimisticLockingFailureException.class})
+    public ResponseEntity<ResponseVo> handleRevisionConflict(Exception exception) {
+        String entityName = null;
+        if (NestedExceptionUtils.getMostSpecificCause(exception) instanceof StaleObjectStateException stale) {
+            entityName = stale.getEntityName();
+        } else if (exception instanceof ObjectOptimisticLockingFailureException failure) {
+            entityName = failure.getPersistentClassName();
+        } else if (exception instanceof OptimisticLockException failure && failure.getEntity() != null) {
+            entityName = failure.getEntity().getClass().getName();
+        }
+        if (!DocumentEntity.class.getName().equals(entityName)
+                && !DocumentTemplateEntity.class.getName().equals(entityName)) {
+            return this.handleUnexpected(exception);
+        }
+        return this.handleApiException(new ApiException(ErrorCode.DOCUMENT_REVISION_CONFLICT));
+    }
 
     /** 업무 오류의 응답 상태와 항목 검증 정보를 반영한다. */
     @ExceptionHandler(ApiException.class)

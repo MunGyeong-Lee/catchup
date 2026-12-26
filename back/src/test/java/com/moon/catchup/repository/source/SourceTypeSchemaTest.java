@@ -23,7 +23,7 @@ public class SourceTypeSchemaTest {
     @Autowired
     private DataSource dataSource;
 
-    /** 신규 설치는 지원하는 여섯 유형을 저장하고 알 수 없는 유형을 거부한다. */
+    /** 신규 설치는 지원하는 일곱 유형을 저장하고 알 수 없는 유형을 거부한다. */
     @Test
     public void acceptsSupportedTypesInFreshSchema() throws Exception {
         String schema = "source_type_schema_" + UUID.randomUUID().toString().replace("-", "");
@@ -34,14 +34,26 @@ public class SourceTypeSchemaTest {
             try {
                 connection.setSchema(schema);
                 statement.execute(new ClassPathResource("schema.sql").getContentAsString(StandardCharsets.UTF_8));
-                assertEquals(6, statement.executeUpdate("""
+                assertEquals(7, statement.executeUpdate("""
                         INSERT INTO sources(source_type, name, details) VALUES
                             ('CAREER_HISTORY', '이력', '{}'), ('EXPERIENCE', '경험', '{}'),
                             ('CERTIFICATION', '자격증', '{}'), ('TARGET_COMPANY', '지원회사', '{}'),
-                            ('REFERENCE', '문체', '{}'), ('OTHER_TEXT', '기타', '{}')
+                            ('REFERENCE', '문체', '{}'), ('OTHER_TEXT', '기타', '{}'), ('GUIDE', '지침', '{}')
                         """));
                 assertRejectedType(statement, "UNKNOWN");
                 assertRejectedType(statement, "WRITING_STYLE");
+                statement.execute("DELETE FROM sources WHERE source_type = 'GUIDE'");
+                statement.execute("ALTER TABLE sources DROP CONSTRAINT sources_source_type_check");
+                statement.execute("""
+                        ALTER TABLE sources ADD CONSTRAINT sources_source_type_check CHECK (
+                            source_type IN ('CAREER_HISTORY', 'EXPERIENCE', 'CERTIFICATION',
+                                            'TARGET_COMPANY', 'REFERENCE', 'OTHER_TEXT'))
+                        """);
+                statement.execute(new ClassPathResource("schema.sql").getContentAsString(StandardCharsets.UTF_8));
+                assertTrue(statement.executeQuery("SELECT 1 FROM sources HAVING count(*) = 6").next());
+                statement.execute("INSERT INTO sources(source_type, name, details) VALUES ('GUIDE', '지침', '{}')");
+                assertRejectedType(statement, "UNKNOWN");
+                statement.execute("DELETE FROM sources WHERE source_type = 'GUIDE'");
                 for (String constraintName : new String[]{"sources_source_type_check", "legacy_source_types", ""}) {
                     statement.execute("ALTER TABLE sources DROP CONSTRAINT sources_source_type_check");
                     statement.execute("""

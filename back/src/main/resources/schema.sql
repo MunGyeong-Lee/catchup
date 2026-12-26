@@ -40,7 +40,7 @@ CREATE INDEX IF NOT EXISTS catchup_session_expiry_idx ON catchup_sessions(expire
 CREATE TABLE IF NOT EXISTS sources (
     source_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     source_type text NOT NULL CONSTRAINT sources_source_type_check CHECK (
-        source_type IN ('CAREER_HISTORY', 'EXPERIENCE', 'CERTIFICATION', 'TARGET_COMPANY', 'REFERENCE', 'OTHER_TEXT')
+        source_type IN ('CAREER_HISTORY', 'EXPERIENCE', 'CERTIFICATION', 'TARGET_COMPANY', 'REFERENCE', 'OTHER_TEXT', 'GUIDE')
     ),
     name text NOT NULL,
     details jsonb NOT NULL,
@@ -58,7 +58,9 @@ BEGIN
         WHERE conrelid = ''sources''::regclass AND contype = ''c''
             AND conkey = ARRAY[(SELECT attnum FROM pg_attribute
                 WHERE attrelid = ''sources''::regclass AND attname = ''source_type'')]
-            AND pg_get_constraintdef(oid) LIKE ''%WRITING_STYLE%''
+            AND (pg_get_constraintdef(oid) LIKE ''%WRITING_STYLE%''
+                OR (pg_get_constraintdef(oid) LIKE ''%REFERENCE%''
+                    AND pg_get_constraintdef(oid) NOT LIKE ''%GUIDE%''))
             AND pg_get_constraintdef(oid) LIKE ''%CAREER_HISTORY%''
     LOOP
         EXECUTE format(''ALTER TABLE sources DROP CONSTRAINT %I'', legacy_check);
@@ -71,7 +73,7 @@ BEGIN
             details = details || jsonb_build_object(''referenceScopes'', jsonb_build_array(''WRITING_STYLE''))
             WHERE source_type = ''WRITING_STYLE'';
         ALTER TABLE sources ADD CONSTRAINT sources_source_type_check CHECK (
-            source_type IN (''CAREER_HISTORY'', ''EXPERIENCE'', ''CERTIFICATION'', ''TARGET_COMPANY'', ''REFERENCE'', ''OTHER_TEXT'')
+            source_type IN (''CAREER_HISTORY'', ''EXPERIENCE'', ''CERTIFICATION'', ''TARGET_COMPANY'', ''REFERENCE'', ''OTHER_TEXT'', ''GUIDE'')
         );
     END IF;
 END';
@@ -276,4 +278,65 @@ CREATE TABLE IF NOT EXISTS writing_preferences (
     instructions jsonb NOT NULL,
     templates jsonb NOT NULL,
     favorites jsonb NOT NULL
+);
+
+-- JSONB는 두 편집 구조의 배열 순서를 보존하고 버전과 최상위 구조를 DB에서도 검사한다.
+CREATE TABLE IF NOT EXISTS templates_v2 (
+    template_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    owner_id uuid NOT NULL REFERENCES catchup_users(user_id),
+    title text NOT NULL CHECK (btrim(title) <> ''),
+    document_type text NOT NULL CHECK (document_type IN ('RESUME', 'CAREER_DESCRIPTION', 'PORTFOLIO')),
+    content jsonb NOT NULL CHECK ((content @> '{"schemaVersion":1}' AND
+        jsonb_typeof(content->'pages') = 'array' AND NOT jsonb_exists(content, 'questions')) IS TRUE),
+    revision bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (template_id, owner_id, document_type)
+);
+
+CREATE TABLE IF NOT EXISTS documents (
+    document_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    owner_id uuid NOT NULL REFERENCES catchup_users(user_id),
+    title text NOT NULL CHECK (btrim(title) <> ''),
+    document_type text NOT NULL CHECK (document_type IN ('RESUME', 'CAREER_DESCRIPTION', 'PORTFOLIO', 'COVER_LETTER')),
+    template_id bigint,
+    content jsonb NOT NULL CHECK ((content @> '{"schemaVersion":1}' AND
+        CASE WHEN document_type = 'COVER_LETTER' THEN
+            jsonb_typeof(content->'questions') = 'array' AND NOT jsonb_exists(content, 'pages')
+        ELSE jsonb_typeof(content->'pages') = 'array' AND NOT jsonb_exists(content, 'questions') END) IS TRUE),
+    revision bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (document_id, owner_id),
+    -- PostgreSQL의 열 지정 SET NULL로 복사한 문서의 소유자와 유형은 유지한다.
+    FOREIGN KEY (template_id, owner_id, document_type)
+        REFERENCES templates_v2(template_id, owner_id, document_type) ON DELETE SET NULL (template_id)
+);
+
+-- 연결에 기록한 유형과 소유자가 원본과 일치해야 GUIDE 부분 인덱스를 우회할 수 없다.
+CREATE UNIQUE INDEX IF NOT EXISTS sources_document_fk_idx ON sources(source_id, owner_id, source_type);
+CREATE TABLE IF NOT EXISTS document_sources (
+    document_id bigint NOT NULL,
+    source_id bigint NOT NULL,
+    owner_id uuid NOT NULL,
+    source_type text NOT NULL,
+    sort_order integer NOT NULL CHECK (sort_order >= 0),
+    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (document_id, source_id),
+    UNIQUE (document_id, sort_order),
+    FOREIGN KEY (document_id, owner_id) REFERENCES documents(document_id, owner_id) ON DELETE CASCADE,
+    FOREIGN KEY (source_id, owner_id, source_type) REFERENCES sources(source_id, owner_id, source_type) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS document_single_guide_idx ON document_sources(document_id) WHERE source_type = 'GUIDE';
+
+CREATE TABLE IF NOT EXISTS document_assets (
+    asset_id uuid PRIMARY KEY,
+    document_id bigint NOT NULL,
+    owner_id uuid NOT NULL,
+    object_key text NOT NULL UNIQUE,
+    file_name text NOT NULL,
+    content_type text NOT NULL,
+    size_bytes bigint NOT NULL CHECK (size_bytes > 0),
+    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (document_id, owner_id) REFERENCES documents(document_id, owner_id) ON DELETE CASCADE
 );
