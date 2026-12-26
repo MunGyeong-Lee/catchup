@@ -494,6 +494,18 @@ public class OpenAiParagraphGenerationProviderTest {
         assertEquals(1, this.generationRequests.get());
     }
 
+    /** 명시적인 한도 코드가 없는 HTTP 429는 일시적인 제공자 오류로 처리한다. */
+    @Test
+    public void treatsGenericRateLimitAsUnavailable() throws Exception {
+        this.connectReady();
+        this.responseStatus = 429;
+        this.responseType = "application/json";
+        this.responseBody = """
+                {"error":{"code":"rate_limit_exceeded"}}
+                """;
+        this.assertGenerationError(ErrorCode.AI_GENERATION_UNAVAILABLE);
+    }
+
     @Test
     public void mapsUsageLimitBeforeTheStreamOpens() throws Exception {
         this.connectReady();
