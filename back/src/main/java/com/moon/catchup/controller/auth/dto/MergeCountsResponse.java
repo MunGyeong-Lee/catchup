@@ -10,9 +10,9 @@ import lombok.Getter;
 public final class MergeCountsResponse {
     @Schema(description = "소스 수")
     private final long sources;
-    @Schema(description = "템플릿 수")
+    @Schema(description = "기존 및 새 템플릿의 합계")
     private final long templates;
-    @Schema(description = "가이드 수")
+    @Schema(description = "기존 가이드와 새 문서의 합계")
     private final long guides;
     @Schema(description = "생성 이력 수")
     private final long jobs;

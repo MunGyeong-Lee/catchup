@@ -121,6 +121,43 @@ public interface WithdrawalRepository extends Repository<AccountEntity, UUID> {
     public void deleteAttachments(UUID owner);
 
     /**
+     * 탈퇴 계정의 문서 이미지 메타데이터를 삭제하면서 문서 ID와 자산 UUID가 일치하는 전용 키만 예약한다.
+     * <p>PostgreSQL DELETE RETURNING으로 조회와 삭제 사이의 변경을 방지한다.
+     * 공유 첨부와 업로드 예약이 참조하는 키는 보존한다. 예약 실패 시 계정 삭제와 함께 롤백한다.
+     * @param owner 탈퇴 계정
+     * @param bucket 현재 S3 버킷
+     * @param prefix 현재 객체 키 접두어
+     * @return 커밋 뒤 정리할 이미지 수
+     */
+    @Modifying
+    @NativeQuery("""
+            WITH removed AS (
+                DELETE FROM document_assets WHERE owner_id = :owner RETURNING document_id, asset_id, object_key
+            )
+            INSERT INTO document_image_cleanup(object_key, schema_name, bucket, key_prefix)
+            SELECT r.object_key, current_schema(), :bucket, :prefix FROM removed r
+            WHERE r.object_key = 'document-images/' || r.document_id || '/' || r.asset_id
+              AND NOT EXISTS (SELECT 1 FROM attachments a WHERE a.object_key = r.object_key)
+              AND NOT EXISTS (SELECT 1 FROM upload_attempts u
+                              WHERE r.object_key = ANY(string_to_array(u.object_keys, chr(10))))
+            """)
+    public int enqueueDocumentImages(UUID owner, String bucket, String prefix);
+
+    /** 문서 및 종속 소스 연결을 삭제한다.
+     * @param owner 탈퇴 계정
+     */
+    @Modifying
+    @NativeQuery("DELETE FROM documents WHERE owner_id = :owner")
+    public void deleteDocuments(UUID owner);
+
+    /** 자유배치 템플릿을 삭제한다.
+     * @param owner 탈퇴 계정
+     */
+    @Modifying
+    @NativeQuery("DELETE FROM templates_v2 WHERE owner_id = :owner")
+    public void deleteDocumentTemplates(UUID owner);
+
+    /**
      * 본인의 sources 행을 삭제한다.
      * @param owner 탈퇴 계정
      */
