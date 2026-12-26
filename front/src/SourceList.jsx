@@ -82,6 +82,7 @@ function DeleteConfirmation({ source, deleting, onCancel, onDelete }) {
 }
 
 export default function SourceList({
+  documentTemplates,
   onRegister, onDetail, onEdit, onCreateTemplate, onOpenTemplate, onRequestTemplateDelete,
   generationFeed, onOpenGuide, guideDetailOpen, guideList, templateEditorOpen, templateListRevision, templateListHeading, notify,
 }) {
@@ -201,7 +202,8 @@ export default function SourceList({
       {showAiSettings && <AiSettings />}
       {showJobs && !guideDetailOpen && <GenerationJobList feed={generationFeed} onOpenGuide={onOpenGuide} timeZone={timeZone} />}
       {guideList}
-      <main hidden={Boolean(guideList) || showAiSettings || showJobs} className="career-library-content">
+      {documentTemplates && <main className="career-library-content">{documentTemplates}</main>}
+      <main hidden={Boolean(guideList || documentTemplates) || showAiSettings || showJobs} className="career-library-content">
         <div className="career-library-heading">
           <h1 ref={showTemplates ? templateListHeading : null} tabIndex={showTemplates ? -1 : undefined}>
             {showTemplates ? '템플릿' : '자료보관'}
@@ -211,7 +213,7 @@ export default function SourceList({
             {showTemplates ? '템플릿 생성' : '소스 등록'}
           </button>
         </div>
-        {showTemplates && !templateEditorOpen && (
+        {showTemplates && !documentTemplates && !templateEditorOpen && (
           <TemplateList timeZone={timeZone} onOpenTemplate={onOpenTemplate} revision={templateListRevision}
             onRequestDelete={onRequestTemplateDelete} />
         )}

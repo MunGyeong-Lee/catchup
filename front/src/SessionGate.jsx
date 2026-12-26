@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { observeSession, requestAccount, resetSessionRevision } from './apiFetch.js'
 import { SessionContext } from './sessionContext.js'
+import { clearAccountDrafts } from './document/drafts/draftStore.js'
 import { SocialAccounts, SocialLogin } from './SocialAccounts.jsx'
 import { fetchSocialProviders, finishSocial, providerNames, startSocial } from './socialRequests.js'
 import catchupBottle from './assets/catchup-bottle.png'
@@ -9,6 +10,7 @@ import AccountField from './AccountField.jsx'
 import './SessionGate.css'
 
 const rememberedEmailKey = 'catchup.rememberedEmail'
+const documentsEnabled = import.meta.env.VITE_CATCHUP_DOCUMENTS_ENABLED === 'true'
 
 function readRememberedEmail() {
   try {
@@ -130,10 +132,21 @@ export default function SessionGate({ children, takeSocialCallback }) {
   const [showSocial, setShowSocial] = useState(false)
   const check = useRef(null)
   const channel = useRef(null)
+  const previousAccount = useRef(null)
 
   const replaceSession = useCallback(next => {
     check.current?.abort()
     resetSessionRevision()
+    // A null state only starts verification. Wait for its result before clearing a live account.
+    if (next && documentsEnabled) {
+      const previous = previousAccount.current
+      previousAccount.current = next.user
+      if (previous && (previous.user_id !== next.user?.user_id || previous.expires_at !== next.user?.expires_at)) {
+        clearAccountDrafts(previous.user_id).catch(() => {
+          window.alert('이 브라우저의 임시 저장본을 삭제하지 못했어요. 공용 기기라면 사이트 데이터를 지워 주세요.')
+        })
+      }
+    }
     setSession(next)
     setShowSocial(false)
     setLogoutFailed(false)
@@ -239,7 +252,8 @@ export default function SessionGate({ children, takeSocialCallback }) {
   }
 
   if (user) {
-    return <SessionContext.Provider key={user.user_id + (session.merged ? '-merged' : '')} value={{
+    const sessionKey = documentsEnabled ? user.user_id + ':' + user.expires_at : user.user_id
+    return <SessionContext.Provider key={sessionKey + (session.merged ? '-merged' : '')} value={{
       user, logout, loggingOut, logoutFailed, initialToast: session.initialToast, openSocial: () => setShowSocial(true),
     }}>
       {children}

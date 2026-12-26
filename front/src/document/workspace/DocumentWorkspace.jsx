@@ -1,0 +1,316 @@
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { WorkspaceContext, useListPage, useUnsavedChanges } from '../../workspaceNavigation.js'
+import ListPagination from '../../ListPagination.jsx'
+import DocumentEditor from '../editor/DocumentEditor.jsx'
+import { copyTemplate } from '../templates/documentTemplates.js'
+import QuestionEditor from '../questions/QuestionEditor.jsx'
+import { validateQuestions } from '../questions/questions.js'
+import useDocumentDraft from '../drafts/useDocumentDraft.js'
+import { createDraftStore } from '../drafts/draftStore.js'
+import { downloadDocument, exportFormats } from '../export/documentExport.js'
+import DocumentSettings from './DocumentSettings.jsx'
+import useWorkspaceChat from './useWorkspaceChat.js'
+import { createDraft, deleteDocument, documentTypes, getPage, mergeSavedDocument, requestDocument, saveDocument } from './documents.js'
+import './DocumentWorkspace.css'
+
+export default function DocumentWorkspace(props) {
+  // First save updates the history entry without reloading over subsequent edits.
+  const [documentId] = useState(props.documentId)
+  const { back } = useContext(WorkspaceContext)
+  const [initial, setInitial] = useState(() => documentId ? null : { ...createDraft(props.template?.documentType), ...props.template })
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    if (!documentId) return
+    const controller = new AbortController()
+    requestDocument(documentId, { signal: controller.signal }).then(data => {
+      if (!controller.signal.aborted) setInitial(data)
+    }).catch(failure => {
+      if (!controller.signal.aborted) setError(failure.message)
+    })
+    return () => controller.abort()
+  }, [documentId, attempt])
+  if (!initial) return <main className="career-library-content">
+    <button onClick={back}>내 문서</button>
+    {error ? <p role="alert">{error}<button onClick={() => { setError(''); setAttempt(attempt + 1) }}>다시 시도</button></p>
+      : <p role="status">문서를 불러오고 있어요.</p>}
+  </main>
+  return <WorkspaceSession {...props} initial={initial} />
+}
+
+function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify, guideChange, dismissGuide }) {
+  const { navigate, back, leave } = useContext(WorkspaceContext)
+  const [draft, setDraft] = useState(initial)
+  const [baseline, setBaseline] = useState(initial.templateId && !initial.documentId ? null : initial)
+  const [sessionId] = useState(() => crypto.randomUUID())
+  const [editorKey, setEditorKey] = useState(sessionId)
+  const [popup, setPopup] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const [previews, setPreviews] = useState({})
+  const [titleEdited, setTitleEdited] = useState(Boolean(initial.documentId))
+  const alternateContent = useRef(null)
+  const [context, setContext] = useState({})
+  const local = useDocumentDraft({ accountId, documentId: draft.documentId, sessionId })
+  const chat = useWorkspaceChat(initial.content, sessionId, setDraft, content => {
+    if (draft !== baseline || content !== baseline?.content) return local.saveNow({ ...draft, content })
+  })
+  const latest = useRef(draft)
+  const mounted = useRef(false)
+  const persistMerged = useRef(false)
+  const oldSlot = useRef(null)
+  useLayoutEffect(() => {
+    latest.current = draft
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [draft])
+  const dirty = draft !== baseline
+  useUnsavedChanges(dirty || busy || chat.pending || Boolean(popup))
+
+  const { schedule, recovery, saveNow } = local
+  useEffect(() => {
+    if (!dirty || recovery || !schedule) return
+    const snapshot = { ...draft, content: chat.draftContent }
+    if (!persistMerged.current && !oldSlot.current) {
+      schedule(snapshot)
+      return
+    }
+    persistMerged.current = false
+    // Keep the new-document slot until its successor has actually been written.
+    const previous = oldSlot.current
+    Promise.resolve(saveNow(snapshot)).then(async written => {
+      if (!written || !previous || !mounted.current) return
+      await previous.remove(() => mounted.current && previous === oldSlot.current)
+      oldSlot.current = null
+    }).catch(() => notify('error', '이전 임시 저장본을 삭제하지 못했어요.'))
+  }, [dirty, recovery, schedule, draft, chat.draftContent, saveNow, notify])
+
+  useEffect(() => () => Object.values(previews).forEach(url => URL.revokeObjectURL(url)), [previews])
+
+  function previewImages(images = {}) {
+    setPreviews(Object.fromEntries(Object.entries(images).map(([id, file]) => [id, URL.createObjectURL(file)])))
+  }
+
+  function change(fields, suggestion) {
+    if ('title' in fields) setTitleEdited(true)
+    setDraft(previous => ({ ...previous, ...fields, ...(!titleEdited && suggestion && { title: suggestion }) }))
+  }
+
+  function changeType(documentType) {
+    const next = createDraft(documentType)
+    let content = draft.content
+    if (Boolean(next.content.pages) !== Boolean(draft.content.pages)) {
+      content = alternateContent.current ?? next.content
+      alternateContent.current = draft.content
+    }
+    const key = crypto.randomUUID()
+    chat.switchSession(key, content)
+    setEditorKey(key)
+    setDraft({ ...draft, documentType, content, templateId: null, title: titleEdited ? draft.title : next.title })
+  }
+
+  async function applyTemplate(template) {
+    if (!window.confirm('현재 본문을 선택한 템플릿의 새 배치로 교체할까요?')) return
+    setBusy('applying')
+    setError('')
+    try {
+      const applied = await copyTemplate(template)
+      if (!mounted.current || latest.current !== draft) return
+      const key = crypto.randomUUID()
+      chat.switchSession(key, applied.content)
+      setEditorKey(key)
+      previewImages()
+      setDraft({ ...draft, ...applied, images: undefined })
+    } catch (failure) {
+      setError(failure.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function save(copy = false) {
+    const validation = draft.content.questions && validateQuestions(draft.content)
+    if (validation) return setError(validation)
+    const title = copy ? window.prompt('새 문서 제목', draft.title + ' 사본') : draft.title
+    if (!title?.trim()) return
+    const finishSave = local.beginServerSave()
+    setBusy(copy ? 'copying' : 'saving')
+    setError('')
+    try {
+      const saved = await saveDocument({ ...draft, title }, copy)
+      if (!mounted.current) return
+      setBusy('finishing')
+      const settled = await finishSave().catch(() => {
+        notify('error', '서버에 저장했지만 임시 저장본을 삭제하지 못했어요.')
+        return false
+      })
+      if (!mounted.current) return
+      if (copy) {
+        if (settled) navigate({ id: saved.documentId, documentSessionId: crypto.randomUUID() }, true)
+        else notify('success', '사본을 저장했어요. 현재 편집 내용은 그대로 유지했어요.')
+        return
+      }
+      const next = mergeSavedDocument(draft, latest.current, saved)
+      if (!draft.documentId && !settled && next !== saved) {
+        const previous = createDraftStore(accountId, null)
+        await previous.read().then(() => { oldSlot.current = previous }).catch(() => {
+          notify('error', '이전 임시 저장본을 확인하지 못했어요.')
+        })
+        if (!mounted.current) return
+      }
+      persistMerged.current = next !== saved
+      chat.edit(next.content)
+      previewImages(next.images)
+      setDraft(next)
+      setBaseline(saved)
+      if (!draft.documentId) navigate({ id: saved.documentId }, true)
+      notify('success', next === saved ? '문서를 저장했어요.' : '저장 요청 후 편집한 내용은 남겨 두었어요.')
+    } catch (failure) {
+      if (!mounted.current) return
+      await local.saveNow(latest.current)
+      setError(failure.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function remove() {
+    if (!window.confirm('‘' + draft.title + '’ 문서와 미저장 변경을 삭제할까요?')) return
+    setBusy('deleting')
+    try {
+      await deleteDocument(draft)
+      await local.discard().catch(() => notify('error', '임시 저장본을 삭제하지 못했어요.'))
+      leave()
+    } catch (failure) {
+      setError(failure.message)
+      setBusy(false)
+    }
+  }
+
+  const assets = '/api/documents/' + draft.documentId + '/assets'
+  async function selectImage() {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = 'image/png,image/jpeg'
+    const file = await new Promise(resolve => {
+      input.onchange = () => resolve(input.files[0])
+      input.oncancel = () => resolve(null)
+      input.click()
+    })
+    if (!file || !mounted.current || latest.current.documentType !== draft.documentType) return
+    const assetId = crypto.randomUUID()
+    const images = { ...latest.current.images, [assetId]: file }
+    previewImages(images)
+    setDraft(previous => ({ ...previous, images }))
+    return assetId
+  }
+
+  function send(text) {
+    setMessage('')
+    chat.send(text, draft, context)
+  }
+
+  return <main className="document-workspace">
+    <header>
+      <button onClick={back} disabled={busy}>← 내 문서</button>
+      <h1>{draft.title || '제목 없음'}</h1>
+      {dirty && <small>저장하지 않은 변경</small>}
+      {draft.documentId && exportFormats(draft.documentType).map(format =>
+        <button key={format} disabled={busy || dirty || chat.pending}
+          onClick={() => downloadDocument(draft, format).catch(failure => setError(failure.message))}>{format}</button>)}
+      {draft.documentId && <>
+        <button disabled={busy || chat.pending || !local.ready || Boolean(recovery)} onClick={remove}>삭제</button>
+        <button disabled={busy || chat.pending || !local.ready || Boolean(recovery)} onClick={() => save(true)}>다른 이름으로 저장</button>
+      </>}
+      <button className="button-primary" disabled={busy || chat.pending || !draft.title.trim() || !local.ready || Boolean(recovery)}
+        onClick={() => save()}>저장</button>
+    </header>
+    {error && <p role="alert">{error}</p>}
+    {local.error && <p role="alert">브라우저 임시 저장을 사용할 수 없어요.</p>}
+    {recovery && <div role="alert">임시 저장한 ‘{recovery.title}’ 문서가 있어요.
+      <button onClick={() => {
+        chat.edit(recovery.content)
+        previewImages(recovery.images)
+        setDraft({ ...recovery, documentId: draft.documentId })
+        setTitleEdited(true)
+        local.dismissRecovery()
+      }}>복구</button>
+      <button onClick={() => local.discard().catch(failure => setError(failure.message))}>버리기</button>
+    </div>}
+    <div className="document-columns" inert={!local.ready || Boolean(recovery) || (busy && busy !== 'saving')}>
+      <div inert={chat.pending}>
+        <DocumentSettings draft={draft} saving={Boolean(busy)} change={change} changeType={changeType} onContext={setContext}
+          guideChange={guideChange} dismissGuide={dismissGuide} chatStarted={chat.messages.length > 0}
+          applyTemplate={applyTemplate}
+          suggest={title => { setDraft(previous => ({ ...previous, title })); setTitleEdited(false) }}
+          popup={popup} setPopup={setPopup} SourceForm={SourceForm} SourceEditor={SourceEditor} />
+      </div>
+      <section className="document-chat" inert={Boolean(busy)}>
+        <h2>AI 대화</h2>
+        <div aria-live="polite">
+          {!chat.messages.length && <p>편집할 영역을 선택하고 원하는 내용을 알려 주세요.</p>}
+          {chat.messages.map((item, index) => <div key={index} className={item.user ? 'user-message' : ''}>
+            <p>{item.text}</p>
+            {item.options?.map(option => <button key={option} disabled={chat.pending} onClick={() => send(option)}>{option}</button>)}
+          </div>)}
+        </div>
+        {chat.error && <p role="alert">{chat.error}</p>}
+        {chat.undo && <button onClick={chat.undo}>AI 수정 취소</button>}
+        <form onSubmit={event => { event.preventDefault(); send(message) }}>
+          <textarea aria-label="메시지" placeholder="메시지 입력" value={message} onChange={event => setMessage(event.target.value)} />
+          {chat.pending ? <button type="button" onClick={chat.stop}>중단</button>
+            : <button disabled={!message.trim()}>보내기</button>}
+        </form>
+      </section>
+      <section className="document-canvas" aria-label="직접 편집">
+        {draft.content.questions
+          ? <QuestionEditor key={editorKey} content={draft.content} onChange={chat.edit} lockedIds={chat.lockedIds} onSelectionChange={chat.select} />
+          : <DocumentEditor key={editorKey} content={draft.content} onChange={chat.edit} lockedIds={chat.lockedIds} onSelectionChange={chat.select}
+              onSelectImage={selectImage} resolveAssetUrl={id => previews[id] ?? (draft.documentId ? assets + '/' + id : null)} />}
+      </section>
+    </div>
+  </main>
+}
+
+export function DocumentList() {
+  const { navigate } = useContext(WorkspaceContext)
+  const [pageNumber, setPage] = useListPage('documents')
+  const [result, setResult] = useState(null)
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    getPage('/api/documents', pageNumber, controller.signal).then(page => {
+      if (controller.signal.aborted) return
+      if (pageNumber > Math.max(1, page.totalPages)) setPage(Math.max(1, page.totalPages))
+      else setResult(page)
+    }).catch(error => {
+      if (!controller.signal.aborted) setResult({ error: error.message })
+    })
+    return () => controller.abort()
+  }, [pageNumber, retry, setPage])
+
+  function openDocument(id) {
+    navigate({ screen: 'document', id, documentSessionId: crypto.randomUUID() })
+  }
+
+  return <main className="career-library-content">
+    <div className="career-library-heading">
+      <h1>내 문서</h1>
+      <button className="button-primary" onClick={() => openDocument(null)}>새 문서 만들기</button>
+    </div>
+    {!result && <p role="status">문서를 불러오고 있어요.</p>}
+    {result?.error && <p role="alert">{result.error}
+      <button onClick={() => { setResult(null); setRetry(retry + 1) }}>다시 시도</button>
+    </p>}
+    {result?.items?.length === 0 && <p>아직 저장한 문서가 없어요.</p>}
+    {result?.items?.map(item => <button key={item.documentId} className="document-row"
+      onClick={() => openDocument(item.documentId)}>
+      <span>{documentTypes[item.documentType]}</span>
+      <strong>{item.title}</strong>
+      <time dateTime={item.updatedAt}>{new Date(item.updatedAt).toLocaleDateString('ko-KR')}</time>
+    </button>)}
+    {result?.totalPages > 1 && <ListPagination label="내 문서 목록" pageNumber={pageNumber}
+      totalPages={result.totalPages} onChange={number => { setResult(null); setPage(number) }} />}
+  </main>
+}
