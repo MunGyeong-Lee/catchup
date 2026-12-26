@@ -59,7 +59,7 @@ public class SourceManagementServiceImpl implements SourceManagementService {
     @Transactional
     public long update(long id, String type, Object name, Map<String, Object> details, List<UUID> attachmentIdList) {
         SourceDetailsVo validated = this.sourceService.validate(type, name, details, !attachmentIdList.isEmpty());
-        this.sourceService.lock(id);
+        this.sourceService.lockForUpdate(id, validated.getType());
         this.sourceService.modify(id, validated, attachmentIdList, false);
         return id;
     }

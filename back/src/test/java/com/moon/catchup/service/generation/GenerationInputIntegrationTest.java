@@ -160,6 +160,16 @@ public class GenerationInputIntegrationTest {
         });
     }
 
+    /** 저장된 문서의 소재가 가이드로 바뀌면 기존 생성 경로에 지침을 노출하지 않는다. */
+    @Test
+    public void rejectsGuideAsLegacyMaterial() {
+        long sourceId = this.insertSource("GUIDE", "{\"content\":\"사용자 지침\"}");
+        long guidId = this.insertGrid(sourceId, sourceId);
+        assertThatExceptionOfType(ApiException.class)
+                .isThrownBy(() -> this.generationInputService.createForAll(guidId))
+                .satisfies(error -> assertThat(error.getFieldErrors()).containsKey("materials"));
+    }
+
     /** 연결된 레퍼런스의 문체 범위가 제거되면 생성 시점에 다시 거절한다. */
     @Test
     public void rejectsLayoutOnlyReferenceForWritingStyle() {

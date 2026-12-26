@@ -108,7 +108,8 @@ function SourcePicker({ mode, sourceTypes, selected, onSelect, omitCompanies = f
   const [preview, setPreview] = useState(null)
   const [result, retry] = useLoad(loadSources, `${category}:${pageNumber}`)
   const page = result?.data
-  const availableSources = page?.items.filter(source => (!omitCompanies || source.sourceType !== 'TARGET_COMPANY')
+  const availableSources = page?.items.filter(source => source.sourceType !== 'GUIDE'
+    && (!omitCompanies || source.sourceType !== 'TARGET_COMPANY')
     && (!styleMode || source.referenceScopes?.includes('WRITING_STYLE')))
   const selectedIds = selected.map(source => source.sourceId)
 
@@ -132,7 +133,7 @@ function SourcePicker({ mode, sourceTypes, selected, onSelect, omitCompanies = f
         <label className="guid-field">소스 유형
           <select value={category} onChange={event => { setCategory(event.target.value); setPageNumber(1) }}>
             <option value="">전체</option>
-            {Object.entries(sourceTypeLabels).filter(([type]) => !omitCompanies || type !== 'TARGET_COMPANY').map(([type, label]) => <option value={type} key={type}>{label}</option>)}
+            {Object.entries(sourceTypeLabels).filter(([type]) => type !== 'GUIDE' && (!omitCompanies || type !== 'TARGET_COMPANY')).map(([type, label]) => <option value={type} key={type}>{label}</option>)}
           </select>
         </label>
       )}

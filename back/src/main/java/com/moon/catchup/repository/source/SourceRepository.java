@@ -80,6 +80,19 @@ public interface SourceRepository extends OwnedRepository<SourceEntity> {
     public Optional<SourceEntity> findForUpdate(@Param("id") long id);
 
     /**
+     * 잠근 소스가 현재 사용자의 문서에 연결되어 있는지 확인한다.
+     * <p>문서 엔티티에 의존하지 않고 #248의 document_sources 복합 외래 키를 참조하는 행만 조회한다.
+     * PostgreSQL에서 원본의 FOR UPDATE 잠금은 새 연결의 외래 키 검사와 충돌하므로
+     * 유형 변경 트랜잭션이 끝날 때까지 새 연결이 확정되지 않는다.
+     *
+     * @param id 현재 트랜잭션에서 잠근 소스 식별자
+     * @return 연결이 하나라도 있으면 true
+     */
+    @NativeQuery("SELECT EXISTS (SELECT 1 FROM document_sources WHERE source_id = :id AND owner_id = "
+            + CURRENT_OWNER + ")")
+    public boolean existsDocumentLink(@Param("id") long id);
+
+    /**
      * 잠긴 소스의 필드가 실제로 달라졌을 때만 같은 트랜잭션에서 저장한다.
      *
      * @param id 현재 트랜잭션이 잠근 소스 식별자

@@ -2,6 +2,8 @@ import { WorkspaceContext, useUnsavedChanges, useWorkspaceNavigation } from './w
 import { apiFetch } from './apiFetch.js'
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import SourceExtraction from './SourceExtraction.jsx'
+import GuideSourceOptions from './GuideSourceOptions.jsx'
+import { guideSaved } from './guideSource.js'
 import { sourcePayload } from './sourceExtraction.js'
 import SourceDetail from './SourceDetail.jsx'
 import SourceList from './SourceList.jsx'
@@ -68,6 +70,9 @@ const sourceTypes = {
       } },
       { name: 'content', label: '참고 본문 (파일이 없으면 필수)', type: 'textarea' },
     ],
+  },
+  GUIDE: {
+    fields: [{ name: 'content', label: '작성 지침', type: 'textarea', required: true }],
   },
   OTHER_TEXT: {
     fields: [
@@ -204,6 +209,8 @@ function SourceForm({ edit, onList, onSaved, notify }) {
   const { navigate, location } = useContext(WorkspaceContext)
   const [sourceType, setSourceType] = useState(edit?.sourceType ?? 'CAREER_HISTORY')
   const [sourceName, setSourceName] = useState(edit?.name ?? '')
+  const [selection, setSelection] = useState({ referenceIds: [], companyId: null })
+  const isGuide = sourceType === 'GUIDE'
   const [drafts, setDrafts] = useState(() => {
     if (!edit) return {}
     const storedFields = sourceTypes[edit.sourceType].fields.flatMap(({ name }) => {
@@ -298,6 +305,12 @@ function SourceForm({ edit, onList, onSaved, notify }) {
   async function submitSource(event) {
     event.preventDefault()
     if (submissionInProgress.current) return
+    const copying = edit?.sourceType === 'GUIDE' && isGuide && event.nativeEvent.submitter?.value === 'copy'
+    const updating = edit && !copying
+    if (isGuide && (files.length || edit?.attachments.some(file => !removedIds.includes(file.attachmentId)))) {
+      notify('error', '가이드를 저장하려면 첨부 파일을 모두 해제해 주세요.')
+      return
+    }
 
     const oversizedFile = files.find(file => file.size === 0 || file.size > 20 * 1024 * 1024)
     if (oversizedFile || files.reduce((total, file) => total + file.size, 0) > 100 * 1024 * 1024) {
@@ -309,7 +322,7 @@ function SourceForm({ edit, onList, onSaved, notify }) {
       return
     }
     const payload = sourcePayload(sourceType, sourceName, details)
-    if (edit) {
+    if (updating) {
       payload.attachment_ids = edit.attachments
         .filter(attachment => !removedIds.includes(attachment.attachmentId))
         .map(attachment => attachment.attachmentId)
@@ -329,8 +342,8 @@ function SourceForm({ edit, onList, onSaved, notify }) {
     setSubmitting(true)
     setFieldErrors({})
     try {
-      const response = await apiFetch(edit ? `/api/sources/${edit.sourceId}` : '/api/sources', {
-        method: edit ? 'PUT' : 'POST',
+      const response = await apiFetch(updating ? `/api/sources/${edit.sourceId}` : '/api/sources', {
+        method: updating ? 'PUT' : 'POST',
         headers: files.length ? undefined : { 'Content-Type': 'application/json' },
         body,
       })
@@ -343,10 +356,14 @@ function SourceForm({ edit, onList, onSaved, notify }) {
         return
       }
       const registered = payload?.response
-      if (response.status !== (edit ? 200 : 201) || payload?.error !== null || !registered?.sourceId) {
+      if (response.status !== (updating ? 200 : 201) || payload?.error !== null || !registered?.sourceId) {
         throw new Error('Invalid registration response')
       }
       notify('success', '저장했어요.')
+      if (isGuide) {
+        const review = window.confirm('기존 문서에 이 지침을 적용할지 검토할까요? 문서별로 승인하기 전에는 본문이 바뀌지 않아요.')
+        guideSaved(registered.sourceId, selection.referenceIds, selection.companyId, review)
+      }
       if (!edit) {
         setFiles([])
         setRequestId(null)
@@ -392,6 +409,11 @@ function SourceForm({ edit, onList, onSaved, notify }) {
                 }} />
             </div>
             {sourceTypeFields.filter(field => !isDateSectionField(field)).map(renderDetailField)}
+            {isGuide && <>
+              {edit?.sourceType === 'GUIDE' && <p className="career-editor-wide">원본을 저장하면 공유 중인 모든 문서가 같은 지침을 참조해요. 따로 쓰려면 새 가이드로 복사하세요.</p>}
+              <GuideSourceOptions selection={selection} onChange={setSelection}
+                onImport={text => changeField('content', [details.content, text].filter(Boolean).join('\n\n'))} />
+            </>}
           </div>
           {dateFields.length > 0 && (
             <section className="career-editor-fields" aria-labelledby={`${prefix}source-dates-title`}>
@@ -400,7 +422,7 @@ function SourceForm({ edit, onList, onSaved, notify }) {
               {dateFields.filter(field => field.name === 'ongoing').map(renderDetailField)}
             </section>
           )}
-          <div className="career-editor-files">
+          {(!isGuide || files.length > 0 || edit?.attachments.length > 0) && <div className="career-editor-files">
             <h2>첨부 파일</h2>
             {edit?.attachments.length > 0 && (
               <div className="field">
@@ -458,11 +480,12 @@ function SourceForm({ edit, onList, onSaved, notify }) {
                 </ul>
               )}
             </div>
-          </div>
+          </div>}
         </fieldset>
         <div className="career-editor-actions">
           <button className="button-muted button-large" type="button" disabled={submitting} onClick={onList}>{edit ? '수정 취소' : '등록 취소'}</button>
-          <button className="button-large" type="submit" disabled={submitting}>{submitting ? '저장 중…' : edit ? '수정 저장' : '소스 등록'}</button>
+          <button className="button-large" type="submit" disabled={submitting}>{submitting ? '저장 중…' : edit ? isGuide ? '공유 원본 저장' : '수정 저장' : '소스 등록'}</button>
+          {edit?.sourceType === 'GUIDE' && isGuide && <button className="button-large" type="submit" value="copy" disabled={submitting}>새 가이드로 복사</button>}
         </div>
       </form>}
     </main>

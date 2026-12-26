@@ -57,6 +57,7 @@ public class SourceExtractionServiceTest {
     @ValueSource(strings = {"invalid", "{}", "{\"candidates\":[]} {}", "{\"candidates\":[],\"candidates\":[]}", "{\"candidates\":[{\"sourceType\":\"REFERENCE\"}]}",
             "{\"candidates\":[{\"sourceType\":\"OTHER_TEXT\",\"sourceName\":\"글\",\"evidence\":\" \",\"content\":\"글\"}]}",
             "{\"candidates\":[{\"sourceType\":\"OTHER_TEXT\",\"sourceName\":\"글\",\"evidence\":\"글\",\"content\":7}]}",
+            "{\"candidates\":[{\"sourceType\":\"GUIDE\",\"sourceName\":\"지침\",\"evidence\":\"글\",\"content\":\"글\"}]}",
             "{\"candidates\":[],\"extra\":true}"})
     public void rejectsInvalidResponse(String output) {
         when(this.provider.extractSources(anyList(), anyMap())).thenReturn(output);

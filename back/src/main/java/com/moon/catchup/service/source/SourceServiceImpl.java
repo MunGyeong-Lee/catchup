@@ -90,6 +90,7 @@ public class SourceServiceImpl implements SourceService {
 
     /**
      * 저장 후 유지하거나 추가할 첨부를 고려해 소스 입력을 검증한다.
+     * <p>사용자가 작성하는 GUIDE는 이름과 본문을 모두 요구하고 첨부를 허용하지 않는다.
      *
      * @param sourceType 요청 유형
      * @param name 공통 이름
@@ -111,6 +112,9 @@ public class SourceServiceImpl implements SourceService {
         if (!(name instanceof String sourceName)) {
             Map<String, String> fieldErrors = Map.of("name", "입력 형식을 확인해 주세요.");
             throw new ApiException(ErrorCode.VALIDATION_FAILED, fieldErrors, HttpHeaders.EMPTY, null);
+        }
+        if (type == SourceType.GUIDE && hasAttachments) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, Map.of("attachments", "가이드에는 파일을 첨부할 수 없습니다."));
         }
         if (details == null) {
             Map<String, String> fieldErrors = Map.of("details", "소스 내용을 입력해 주세요.");
@@ -200,10 +204,26 @@ public class SourceServiceImpl implements SourceService {
      * 수정·삭제 전 소스를 잠그며 이미 삭제된 소스의 변경을 차단한다.
      *
      * @param id 소스 식별자
+     * @return 잠근 소스
      * @throws ApiException 소스가 존재하지 않는 경우
      */
-    public void lock(long id) {
-        this.sourceRepository.find(id, true).orElseThrow(() -> new ApiException(ErrorCode.SOURCE_NOT_FOUND));
+    public SourceEntity lock(long id) {
+        return this.sourceRepository.find(id, true).orElseThrow(() -> new ApiException(ErrorCode.SOURCE_NOT_FOUND));
+    }
+
+    /**
+     * 첨부 업로드나 기존 데이터 변경 전에 소스를 잠그고 문서 연결을 확인한다.
+     * <p>같은 유형의 내용 수정은 허용한다. 유형 변경은 모든 문서에서 연결을 해제한 뒤에만 가능하다.
+     *
+     * @param id 소스 식별자
+     * @param requestedType 검증한 요청 유형
+     * @throws ApiException 소스가 없거나 문서에 연결된 소스의 유형을 변경하는 경우
+     */
+    public void lockForUpdate(long id, SourceType requestedType) {
+        SourceEntity source = this.lock(id);
+        if (source.getType() != requestedType && this.sourceRepository.existsDocumentLink(id)) {
+            throw new ApiException(ErrorCode.SOURCE_TYPE_IN_USE);
+        }
     }
 
     /**
@@ -356,7 +376,7 @@ public class SourceServiceImpl implements SourceService {
                 validatePeriod(details, "issuedOn", "expiresOn", LocalDate.class, SourceDateFormat::parseDate);
                 validateLink(details, "verificationLink");
             }
-            case TARGET_COMPANY, REFERENCE, OTHER_TEXT -> {
+            case TARGET_COMPANY, REFERENCE, GUIDE, OTHER_TEXT -> {
                 // 공통 입력 검증 이후 추가로 검사할 값 규칙이 없다.
             }
         }

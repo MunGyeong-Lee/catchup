@@ -250,7 +250,8 @@ public class SourceExtendedUpdateIntegrationTest {
         JsonNode updateSchema = schemas.path("SourceUpdateRequest");
         assertEquals("source_type", updateSchema.path("discriminator").path("propertyName").asText());
         JsonNode mappings = updateSchema.path("discriminator").path("mapping");
-        assertEquals(7, mappings.size());
+        assertEquals(8, mappings.size());
+        assertEquals("#/components/schemas/OtherTextUpdateRequest", mappings.path("GUIDE").asText());
         assertEquals("#/components/schemas/ReferenceUpdateRequest", mappings.path("REFERENCE").asText());
         assertEquals(mappings.path("REFERENCE"), mappings.path("WRITING_STYLE"));
         assertEquals("#/components/schemas/CertificationUpdateRequest", mappings.path("CERTIFICATION").asText());

@@ -57,7 +57,7 @@ public final class GenerationEvidence {
                         List.of("organization", "role", "startMonth", "endMonth", "description"));
                 case EXPERIENCE -> this.add(prefix + "experience", details,
                         List.of("title", "organization", "startMonth", "endMonth", "contribution", "technologies", "outcome"));
-                case REFERENCE, TARGET_COMPANY, OTHER_TEXT -> {
+                case REFERENCE, TARGET_COMPANY, GUIDE, OTHER_TEXT -> {
                     // 기존 작업 스냅샷에 남은 참고 자료도 제외한다.
                 }
             }

@@ -38,6 +38,31 @@ public class SourceFilteredListIntegrationTest {
 
     private final HttpClient httpClient = HttpClient.newHttpClient();
 
+    /** 가이드를 별도로 등록하고 복사본을 수정해도 공유 원본은 유지된다. */
+    @Test
+    public void updatesOnlyCopiedGuide() throws Exception {
+        long originalId = saveGuide("", "원본", 201);
+        long copyId = saveGuide("", "원본", 201);
+        assertTrue(originalId != copyId);
+        assertEquals(copyId, saveGuide("/" + copyId, "복사본", 200));
+        assertPage(readPage("?sourceType=GUIDE"), 1, 20, 1, 2, copyId, originalId);
+        assertEquals("원본", readPage("/" + originalId).path("content").asText());
+        assertEquals("복사본", readPage("/" + copyId).path("content").asText());
+    }
+
+    /** 등록과 수정의 실제 JSON 요청으로 저장된 식별자를 읽는다. */
+    private long saveGuide(String suffix, String content, int expectedStatus) throws Exception {
+        String body = """
+                {"source_type":"GUIDE","name":"%sguide","content":"%s"%s}
+                """.formatted(FIXTURE_NAME_PREFIX, content, suffix.isEmpty() ? "" : ",\"attachment_ids\":[]");
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + this.port + SOURCE_PATH + suffix))
+                .header("Content-Type", "application/json")
+                .method(suffix.isEmpty() ? "POST" : "PUT", HttpRequest.BodyPublishers.ofString(body)).build();
+        HttpResponse<String> response = this.httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(expectedStatus, response.statusCode(), response.body());
+        return this.objectMapper.readTree(response.body()).path("response").path("sourceId").asLong();
+    }
+
     /** HTTP 요청에서 읽을 수 있도록 커밋한 검증용 소스를 제거한다. */
     @AfterEach
     public void deleteFixtures() {

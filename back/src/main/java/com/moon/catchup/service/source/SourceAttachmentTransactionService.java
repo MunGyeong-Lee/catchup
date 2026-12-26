@@ -81,6 +81,7 @@ public class SourceAttachmentTransactionService {
 
     /**
      * 같은 요청의 재실행을 막고 원본을 먼저 저장한 뒤 첨부 정보를 확정한다.
+     * <p>수정 요청은 {@link SourceServiceImpl#lockForUpdate}로 문서 연결을 확인한 뒤에만 파일을 업로드한다.
      *
      * @param requestId 재시도 시 재사용하는 업로드 요청 식별자
      * @param target 수정 대상 소스 식별자. 등록이면 null
@@ -98,7 +99,7 @@ public class SourceAttachmentTransactionService {
 
         List<String> keys = attempt.getObjectKeys();
         if (keys.size() != files.size()) throw new ApiException(ErrorCode.INVALID_REQUEST);
-        if (target != null) this.sourceService.lock(target);
+        if (target != null) this.sourceService.lockForUpdate(target, details.getType());
         uploadFiles(keys, files);
 
         long sourceId;

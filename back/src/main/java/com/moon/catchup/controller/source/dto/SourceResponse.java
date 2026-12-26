@@ -20,6 +20,7 @@ import lombok.Getter;
                 @DiscriminatorMapping(value = "CERTIFICATION", schema = CertificationResponse.class),
                 @DiscriminatorMapping(value = "TARGET_COMPANY", schema = TargetCompanyResponse.class),
                 @DiscriminatorMapping(value = "REFERENCE", schema = ReferenceResponse.class),
+                @DiscriminatorMapping(value = "GUIDE", schema = OtherTextResponse.class),
                 @DiscriminatorMapping(value = "OTHER_TEXT", schema = OtherTextResponse.class)
         })
 public abstract sealed class SourceResponse
@@ -68,7 +69,7 @@ public abstract sealed class SourceResponse
             case CERTIFICATION -> new CertificationResponse(edit);
             case TARGET_COMPANY -> new TargetCompanyResponse(edit);
             case REFERENCE -> new ReferenceResponse(edit);
-            case OTHER_TEXT -> new OtherTextResponse(edit);
+            case GUIDE, OTHER_TEXT -> new OtherTextResponse(edit);
         };
     }
 }

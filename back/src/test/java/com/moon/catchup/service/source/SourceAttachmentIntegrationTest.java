@@ -350,9 +350,11 @@ public class SourceAttachmentIntegrationTest {
         String componentPath = "#/components/schemas/";
         assertEquals(registrationSchemas.values().stream().map(name -> componentPath + name).sorted().toList(),
                 registerSchema.path("oneOf").valueStream().map(schema -> schema.path("$ref").asText()).sorted().toList());
-        assertEquals(Stream.concat(registrationSchemas.keySet().stream(), Stream.of("WRITING_STYLE")).sorted().toList(),
+        assertEquals(Stream.concat(registrationSchemas.keySet().stream(), Stream.of("WRITING_STYLE", "GUIDE")).sorted().toList(),
                 registerSchema.path("properties").path("source_type").path("enum")
                         .valueStream().map(JsonNode::asText).sorted().toList());
+        assertEquals(componentPath + "OtherTextRegisterRequest",
+                registerSchema.path("discriminator").path("mapping").path("GUIDE").asText());
         registrationSchemas.forEach((type, schema) -> assertEquals(componentPath + schema,
                 registerSchema.path("discriminator").path("mapping").path(type).asText()));
         assertRegistrationFields(schemas.path("TargetCompanyRegisterRequest"), "company_name",
@@ -367,7 +369,7 @@ public class SourceAttachmentIntegrationTest {
                         .stream().map(name -> componentPath + name).toList(),
                 sourceResponse.path("oneOf").valueStream().map(schema -> schema.path("$ref").asText()).sorted().toList());
         Map.of("TARGET_COMPANY", "TargetCompanyResponse", "REFERENCE", "ReferenceResponse",
-                "OTHER_TEXT", "OtherTextResponse").forEach((type, name) -> assertEquals(componentPath + name,
+                "GUIDE", "OtherTextResponse", "OTHER_TEXT", "OtherTextResponse").forEach((type, name) -> assertEquals(componentPath + name,
                 sourceResponse.path("discriminator").path("mapping").path(type).asText()));
         JsonNode attachmentView = paths.path(SOURCE_PATH + "/{sourceId}/attachments/{attachmentId}/view")
                 .path("get").path("responses");

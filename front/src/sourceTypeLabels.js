@@ -4,5 +4,6 @@ export const sourceTypeLabels = {
   CERTIFICATION: '자격증',
   TARGET_COMPANY: '지원회사',
   REFERENCE: '레퍼런스',
+  GUIDE: '작성 가이드',
   OTHER_TEXT: '기타',
 }

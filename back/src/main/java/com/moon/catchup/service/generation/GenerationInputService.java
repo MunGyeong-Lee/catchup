@@ -409,6 +409,11 @@ public class GenerationInputService {
         List<GenerationSourceInputVo> selectedSourceList = materials == null ? List.of() : materials.getSourceIdList().stream()
                 .filter(id -> !materials.getExcludedIds().contains(id))
                 .map(this::getSource).map(GenerationSourceInputVo::from).toList();
+        // 기존 문서에 연결한 소재가 GUIDE로 바뀌어도 지침을 일반 자료로 전송하지 않는다.
+        if (selectedSourceList.stream().anyMatch(source -> source.getSourceType() == SourceType.GUIDE)) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED,
+                    Map.of("materials", "작성 가이드를 일반 소재로 사용할 수 없어요."));
+        }
         // 저장 후 유형이 바뀐 추천과 다른 회사의 공고가 생성 요청에 섞이지 않도록 다시 확인한다.
         if (materials != null && materials.getCompanyId() != null) {
             for (GenerationSourceInputVo source : selectedSourceList) {

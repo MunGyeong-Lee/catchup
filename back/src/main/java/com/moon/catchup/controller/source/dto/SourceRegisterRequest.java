@@ -27,6 +27,7 @@ import lombok.Getter;
         @JsonSubTypes.Type(value = TargetCompanyRegisterRequest.class, name = "TARGET_COMPANY"),
         @JsonSubTypes.Type(value = ReferenceRegisterRequest.class, name = "REFERENCE"),
         @JsonSubTypes.Type(value = ReferenceRegisterRequest.class, name = "WRITING_STYLE"),
+        @JsonSubTypes.Type(value = OtherTextRegisterRequest.class, name = "GUIDE"),
         @JsonSubTypes.Type(value = OtherTextRegisterRequest.class, name = "OTHER_TEXT")
 })
 @Schema(description = "소스 유형별 등록 요청", discriminatorProperty = "source_type",
@@ -39,6 +40,7 @@ import lombok.Getter;
                 @DiscriminatorMapping(value = "TARGET_COMPANY", schema = TargetCompanyRegisterRequest.class),
                 @DiscriminatorMapping(value = "WRITING_STYLE", schema = ReferenceRegisterRequest.class),
                 @DiscriminatorMapping(value = "REFERENCE", schema = ReferenceRegisterRequest.class),
+                @DiscriminatorMapping(value = "GUIDE", schema = OtherTextRegisterRequest.class),
                 @DiscriminatorMapping(value = "OTHER_TEXT", schema = OtherTextRegisterRequest.class)
         })
 public sealed class SourceRegisterRequest
@@ -48,7 +50,7 @@ public sealed class SourceRegisterRequest
     @JsonProperty("source_type")
     @Schema(description = "소스 유형", requiredMode = Schema.RequiredMode.REQUIRED,
             allowableValues = {"CAREER_HISTORY", "EXPERIENCE", "CERTIFICATION",
-                    "TARGET_COMPANY", "REFERENCE", "WRITING_STYLE", "OTHER_TEXT"})
+                    "TARGET_COMPANY", "REFERENCE", "WRITING_STYLE", "GUIDE", "OTHER_TEXT"})
     private String sourceType;
 
     /** 공통 소스 이름 */
