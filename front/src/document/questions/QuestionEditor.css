@@ -1,0 +1,31 @@
+.question-editor, .question-editor fieldset, .question-editor label {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.question-editor fieldset {
+  margin: 0;
+  padding: 16px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+}
+
+.question-editor legend { font-weight: 700; }
+.question-editor label { gap: 6px; }
+.question-editor div { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.question-editor [role="alert"] { margin: 0; color: var(--color-danger); }
+
+.question-editor :is(input, textarea, button) {
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--color-control-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  font: inherit;
+}
+
+.question-editor textarea { resize: vertical; }
+.question-editor input { width: 8em; }
+.question-editor button:enabled:hover { background: var(--color-hover); }
+.question-editor > button { color: var(--color-brand); }
