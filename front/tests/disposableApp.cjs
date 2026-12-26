@@ -59,18 +59,21 @@ async function exchange(session, method, path, headers, body, stream) {
       ...headers, connection: 'close', 'x-catchup-test-token': token,
     }, body)
     if (response.statusCode >= 300 && response.statusCode < 400) throw unavailable()
-    if (stream && response.statusCode === 200 && response.headers['content-type']?.startsWith('text/event-stream')) {
-      if (!stream.raw) response.setEncoding('utf8')
+    const documentChat = method === 'POST' && path === '/api/documents/chat'
+    const events = response.headers['content-type']?.startsWith('text/event-stream')
+    if (events && !documentChat) throw unavailable()
+    if (stream && response.statusCode === 200 && events) {
+      response.setEncoding('utf8')
       for await (const text of response) await stream.onChunk(text)
       return
     }
+    // Buffered chat needs its terminal event to commit or roll back the edit.
     const chunks = []
-    // Playwright fulfills buffered responses. End at a complete SSE event and let
-    // EventSource reconnect with Last-Event-ID on another verified connection.
-    const events = response.headers['content-type']?.startsWith('text/event-stream')
+    let bytes = 0
     for await (const chunk of response) {
+      bytes += chunk.length
+      if (documentChat && bytes > 1024 * 1024) throw unavailable()
       chunks.push(chunk)
-      if (events && /\r?\n\r?\n$/.test(Buffer.concat(chunks).toString())) break
     }
     return { status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) }
   } catch {

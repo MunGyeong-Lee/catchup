@@ -10,18 +10,15 @@ import lombok.Getter;
 public final class MergeCountsResponse {
     @Schema(description = "소스 수")
     private final long sources;
-    @Schema(description = "기존 및 새 템플릿의 합계")
+    @Schema(description = "템플릿 수")
     private final long templates;
-    @Schema(description = "기존 가이드와 새 문서의 합계")
-    private final long guides;
-    @Schema(description = "생성 이력 수")
-    private final long jobs;
+    @Schema(description = "문서 수")
+    private final long documents;
 
     private MergeCountsResponse(MergeCountsVo vo) {
         this.sources = vo.getSources();
         this.templates = vo.getTemplates();
-        this.guides = vo.getGuides();
-        this.jobs = vo.getJobs();
+        this.documents = vo.getDocuments();
     }
 
     /** @return 계정별 자료 집계 */

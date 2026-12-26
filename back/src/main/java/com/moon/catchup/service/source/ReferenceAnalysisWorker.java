@@ -26,7 +26,6 @@ import com.moon.catchup.domain.source.SourceEntity;
 import com.moon.catchup.repository.source.SourceAttachmentRepository;
 import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.service.ai.AiParagraphGenerationProvider;
-import com.moon.catchup.service.guid.PortfolioReferenceImages;
 import com.moon.catchup.storage.source.SourceAttachmentStorage;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
@@ -111,7 +110,7 @@ public class ReferenceAnalysisWorker {
                 try (InputStream stream = this.sourceAttachmentStorage.read(file.getObjectKey(), null)) {
                     byte[] bytes = stream.readAllBytes();
                     fingerprint.append(':').append(digest(bytes));
-                    imageList.addAll(PortfolioReferenceImages.convert(file.getContentType(), bytes));
+                    imageList.addAll(SourceReferenceImages.convert(file.getContentType(), bytes));
                     if (imageList.size() > 50) throw new IOException("Too many reference pages");
                 }
             }

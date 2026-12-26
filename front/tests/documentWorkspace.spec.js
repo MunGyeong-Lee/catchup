@@ -72,7 +72,6 @@ test('workspace preserves edits across source dialogs, save, reopen and conflict
         })
         return ok({ ...sources[0], content: '요약', attachments: [] })
       }
-      if (path === '/api/writing-preferences') return ok({ personal: {} })
       if (path === '/api/documents/42/exports') {
         assert.equal(new URL(request.url()).search, '?revision=0&format=PDF')
         return route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4' })
@@ -352,4 +351,213 @@ test('two tabs isolate new drafts, merge in-flight saves and clear the previous 
   } finally {
     await browser.close()
   }
+})
+
+test('GUIDE options load independently and never import personal preferences', mockBrowserOptions, async t => {
+  const browser = await launchMockBrowser()
+  t.after(() => browser.close())
+  for (const failed of [null, 'REFERENCE', 'TARGET_COMPANY']) {
+    const page = await browser.newPage()
+    page.setDefaultTimeout(5000)
+    const unexpected = []
+    const guide = { sourceId: 7, sourceType: 'GUIDE', name: '지침', content: '본문', attachments: [] }
+    await page.route(mockBrowserUrl + '/api/**', route => {
+      const request = route.request()
+      const { pathname, searchParams } = new URL(request.url())
+      const ok = (response, status = 200) => route.fulfill({ status, json: { error: null, response } })
+      if (pathname === '/api/sources/7') return ok(guide)
+      if (pathname !== '/api/sources') {
+        unexpected.push(pathname)
+        return route.abort()
+      }
+      if (request.method() === 'POST') {
+        assert.deepEqual(request.postDataJSON(), { source_type: 'GUIDE', name: '지침', content: '본문' })
+        return ok(guide, 201)
+      }
+      const type = searchParams.get('sourceType')
+      if (type && type === failed) return route.fulfill({ status: 500, json: {} })
+      const reference = type === 'REFERENCE'
+      const items = type ? [{ sourceId: reference ? 8 : 9, sourceType: type, name: reference ? '샘플' : '지원처' }] : []
+      return ok({ items, pageNumber: 1, totalPages: 1, totalElements: items.length, pageSize: 9 })
+    })
+    await mockAccount(page)
+    await page.addInitScript(() => {
+      window.addEventListener('catchup:guide-saved', event => { window.savedGuide = event.detail })
+    })
+    await page.goto(mockBrowserUrl)
+    const register = page.getByRole('button', { name: '소스 등록', exact: true })
+    await register.click()
+    await page.locator('#source-type').click()
+    await page.getByRole('option', { name: '작성 가이드' }).click()
+    await page.locator('#name').fill('지침')
+    await page.locator('#content').fill('본문')
+    if (failed) await page.getByText(/불러오지 못했어요/).waitFor()
+    if (failed !== 'REFERENCE') await page.getByLabel('샘플').check()
+    if (failed !== 'TARGET_COMPANY') await page.getByLabel('지원회사').selectOption('9')
+    assert.equal(await page.getByRole('button', { name: /개인 작성 설정/ }).count(), 0)
+    page.once('dialog', dialog => dialog.dismiss())
+    await register.click()
+    await page.waitForFunction(() => Boolean(window.savedGuide))
+    assert.deepEqual(await page.evaluate(() => window.savedGuide), {
+      sourceId: 7, referenceIds: failed === 'REFERENCE' ? [] : [8], companyId: failed === 'TARGET_COMPANY' ? null : 9,
+    })
+    assert.deepEqual(unexpected, [])
+    await page.close()
+  }
+})
+
+test('retired screens return to sources and AI limits remain visible after refresh', mockBrowserOptions, async t => {
+  const browser = await launchMockBrowser()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  const unexpected = []
+  let limited = true
+  await page.route(mockBrowserUrl + '/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    const ok = response => route.fulfill({ json: { error: null, response } })
+    if (path === '/api/sources') return ok({ items: [], pageNumber: 1, totalPages: 0 })
+    if (path === '/api/ai/connection') return ok({
+      connectionStatus: 'READY', operationStatus: 'IDLE', generationAvailable: !limited, usageLimitReached: limited,
+    })
+    unexpected.push(path)
+    return route.abort()
+  })
+  await mockAccount(page)
+  await page.addInitScript(() => {
+    history.replaceState({ catchup: { userId: 1, index: 2, tab: 'jobs', screen: 'list', pages: {} } }, '')
+  })
+  await page.goto(mockBrowserUrl)
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('소스 등록').waitFor()
+  assert.equal(await button('AI 생성 작업').count(), 0)
+  await button('AI 설정').click()
+  const warning = page.getByText(/최근 AI 요청에서 ChatGPT 사용 한도/)
+  await warning.waitFor()
+  await button('상태 새로고침').click()
+  await page.getByText('연결 상태를 새로고침했어요.').waitFor()
+  assert.ok(await warning.isVisible())
+  assert.ok(await button('연결 해제').isEnabled())
+  limited = false
+  await button('상태 새로고침').click()
+  await warning.waitFor({ state: 'hidden' })
+  assert.deepEqual(unexpected, [])
+})
+
+test('document list retries, restores page two and keeps the original after copy deletion', mockBrowserOptions, async t => {
+  const browser = await launchMockBrowser()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  const original = { ...createDraft(), documentId: 21, title: '원본', revision: 2, updatedAt: new Date().toISOString() }
+  let copy
+  let failList = true
+  let conflict = true
+  await page.route(mockBrowserUrl + '/api/**', route => {
+    const request = route.request()
+    const { pathname, searchParams } = new URL(request.url())
+    const ok = (response, status = 200) => route.fulfill({ status, json: { error: null, response } })
+    if (pathname === '/api/documents') {
+      if (failList) return route.fulfill({ status: 503, json: {} })
+      const pageNumber = Number(searchParams.get('page_number'))
+      return ok({ pageNumber, totalPages: 2, items: pageNumber === 2 ? [original] : [{ ...original, documentId: 1, title: '첫 문서' }] })
+    }
+    if (pathname === '/api/documents/21') return ok(original)
+    if (pathname === '/api/documents/21/copies') {
+      assert.equal(request.method(), 'POST')
+      assert.equal(request.postDataJSON().revision, 2)
+      copy = { ...original, ...request.postDataJSON(), documentId: 22, revision: 0 }
+      return ok(copy, 201)
+    }
+    if (pathname === '/api/documents/22') {
+      if (request.method() === 'GET') return ok(copy)
+      assert.equal(request.method(), 'DELETE')
+      assert.equal(searchParams.get('revision'), '0')
+      if (conflict) return route.fulfill({ status: 409, json: {} })
+      copy = null
+      return ok(null)
+    }
+    return ok({ items: [], pageNumber: 1, totalPages: 0 })
+  })
+  await mockAccount(page)
+  await page.goto(mockBrowserUrl)
+  const click = name => page.getByRole('button', { name, exact: true }).click()
+  await click('내 문서')
+  await page.getByRole('alert').getByText('다시 시도').waitFor()
+  failList = false
+  await click('다시 시도')
+  await click('2 페이지')
+  await page.getByText('원본', { exact: true }).click()
+  page.once('dialog', dialog => dialog.accept('복사본'))
+  await click('다른 이름으로 저장')
+  await page.getByRole('heading', { name: '복사본' }).waitFor()
+  page.on('dialog', dialog => dialog.accept())
+  await click('삭제')
+  await page.getByText('다른 곳에서 변경된 문서예요. 다시 열어 주세요.').waitFor()
+  conflict = false
+  await click('삭제')
+  await page.getByText('원본', { exact: true }).waitFor()
+  assert.equal(copy, null)
+  assert.equal(await page.getByRole('button', { name: '2 페이지' }).getAttribute('aria-current'), 'page')
+})
+
+test('chat distinguishes quota, connection and transient failures and retries only on request', mockBrowserOptions, async t => {
+  const browser = await launchMockBrowser()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  const attempts = []
+  await page.route(mockBrowserUrl + '/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    const ok = response => route.fulfill({ json: { error: null, response } })
+    if (path === '/api/ai/connection') return ok({
+      connectionStatus: 'NOT_REGISTERED', operationStatus: 'IDLE', generationAvailable: false,
+    })
+    if (path !== '/api/documents/chat') return ok({ items: [], pageNumber: 1, totalPages: 0 })
+    const request = route.request().postDataJSON()
+    attempts.push(request)
+    const { sessionId, requestId } = request
+    if (attempts.length === 2) return route.fulfill({ status: 403, json: { error: 'AI_GENERATION_PLAN_ACCESS_REQUIRED' } })
+    const frame = (type, data = {}) => 'event: ' + type + '\ndata: ' + JSON.stringify({ sessionId, requestId, ...data }) + '\n\n'
+    const code = ['AI_GENERATION_USAGE_LIMIT', null, 'AI_CONNECTION_NOT_REGISTERED', 'AI_GENERATION_UNAVAILABLE'][attempts.length - 1]
+    const body = frame('started') + (code ? frame('error', { code }) : frame('message_delta', { text: '재시도 성공' }) + frame('completed'))
+    return route.fulfill({ contentType: 'text/event-stream', body })
+  })
+  await mockAccount(page)
+  await page.goto(mockBrowserUrl)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const click = name => button(name).click()
+  await click('내 문서')
+  await click('새 문서 만들기')
+  await click('텍스트 추가')
+  const text = page.locator('.ProseMirror')
+  await text.fill('저장 전 내용')
+  const input = page.getByLabel('메시지')
+  await input.fill('문장 검토')
+  await click('보내기')
+  const alert = page.locator('.document-chat [role=alert]')
+  await alert.filter({ hasText: '사용 한도' }).waitFor()
+  await input.fill('다음 메시지')
+  await click('AI 설정으로 이동')
+  await page.getByRole('dialog', { name: 'AI 설정' }).getByText('연결된 ChatGPT 계정이 없어요.').waitFor()
+  await click('문서로 돌아가기')
+  assert.equal(attempts.length, 1)
+  assert.equal(await text.innerText(), '저장 전 내용')
+  await click('대화 다시 시도')
+  await alert.filter({ hasText: '플랜 사용 권한' }).waitFor()
+  await click('대화 다시 시도')
+  await alert.filter({ hasText: '계정을 연결' }).waitFor()
+  await click('대화 다시 시도')
+  await alert.filter({ hasText: '잠시 후' }).waitFor()
+  assert.equal(await button('AI 설정으로 이동').count(), 0)
+  assert.doesNotMatch(await alert.innerText(), /한도/)
+  await click('대화 다시 시도')
+  await page.getByText('재시도 성공').waitFor()
+  assert.equal(await alert.count(), 0)
+  assert.equal(await button('대화 다시 시도').count(), 0)
+  assert.equal(await input.inputValue(), '다음 메시지')
+  assert.equal(await page.locator('.document-chat .user-message').count(), 1)
+  assert.equal(new Set(attempts.map(item => item.requestId)).size, 5)
+  assert.equal(new Set(attempts.map(item => item.sessionId)).size, 1)
+  assert.ok(attempts.every(item => item.message === '문장 검토' && item.history.length === 0))
 })

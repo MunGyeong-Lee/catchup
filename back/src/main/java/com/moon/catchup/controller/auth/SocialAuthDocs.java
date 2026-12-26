@@ -53,7 +53,8 @@ public interface SocialAuthDocs {
      * @param response 로그인에 성공한 경우 새 JWT 쿠키를 포함하는 응답
      * @return 계정과 세션 만료 시각
      */
-    @Operation(summary = "소셜 인증 완료", description = "기존 소셜 전용 계정을 일반 회원에 연결하려면 merge_token, provider, current, incoming, expires_at을 반환하고 별도 동의 전에는 통합하지 않습니다. 탈퇴 재인증은 로그인·연동 없이 5분짜리 response.token만 반환합니다.")
+    @Operation(summary = "소셜 인증 완료", description = "기존 소셜 전용 계정을 일반 회원에 연결하려면 merge_token, provider, current, incoming, expires_at을 반환하고 별도 동의 전에는 통합하지 않습니다. "
+            + "current와 incoming은 각각 sources, templates, documents 건수만 포함합니다. 탈퇴 재인증은 로그인·연동 없이 5분짜리 response.token만 반환합니다.")
     @ApiResponse(responseCode = "409", description = "기존 계정에서 연동 필요 또는 이미 다른 계정과 연결됨")
     @ApiResponse(responseCode = "403", description = "탈퇴 재인증 계정 불일치")
     @ApiResponse(responseCode = "502", description = "제공자 토큰 교환 또는 사용자 조회 실패")

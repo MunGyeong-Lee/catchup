@@ -18,6 +18,14 @@ async function fixture(t, scenario) {
       const proof = createHmac('sha256', token).update(challenge).digest('hex')
       res.writeHead(204, { 'x-catchup-test-proof': scenario === 'wrong' ? '0'.repeat(64) : proof,
         connection: scenario === 'drop' ? 'close' : 'keep-alive' })
+    } else if (scenario === 'finite') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.write('event:started\n\n')
+      setTimeout(() => res.end('event:completed\n\n'), 100)
+      return
+    } else if (scenario === 'limit') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      return res.end(Buffer.alloc(1024 * 1024 + Number(req.headers['x-over'])))
     } else if (scenario === 'redirect') {
       res.writeHead(307, { location: '/api/redirected' })
     } else {
@@ -131,4 +139,26 @@ test('startup timeout closes the control socket and stops the launcher', async t
   await exited
   assert.equal(existsSync(socketPath), false)
   assert.equal(child.signalCode, 'SIGTERM')
+})
+
+test('document POST buffers the complete SSE response', async t => {
+  const { app } = await fixture(t, 'finite')
+  const result = await app.send('POST', '/api/documents/chat', {}, null)
+  assert.equal(result.body.toString(), 'event:started\n\nevent:completed\n\n')
+})
+
+for (const [method, path] of [['POST', '/api/documents/chat?extra=1'], ['GET', '/api/documents/chat']]) {
+  test('reject unexpected SSE on ' + method + ' ' + path, async t => {
+    const { app } = await fixture(t, 'finite')
+    await assert.rejects(app.send(method, path, {}, null), /unavailable/)
+    assert.ok(app.signal.aborted)
+  })
+}
+
+test('buffered document chat accepts exactly 1 MiB and closes on overflow', async t => {
+  const { app } = await fixture(t, 'limit')
+  const send = over => app.send('POST', '/api/documents/chat', { 'x-over': over }, null)
+  assert.equal((await send(0)).body.length, 1024 * 1024)
+  await assert.rejects(send(1), /unavailable/)
+  assert.ok(app.signal.aborted)
 })

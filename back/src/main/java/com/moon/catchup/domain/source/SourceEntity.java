@@ -1,7 +1,6 @@
 package com.moon.catchup.domain.source;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -143,15 +142,5 @@ public class SourceEntity extends OwnedEntity {
         this.name = details.getName();
         this.details = storedFields;
         return true;
-    }
-
-    /**
-     * 가이드에서 문체로 사용할 수 있는 자료인지 판정한다.
-     *
-     * @return 문체 범위를 명시한 레퍼런스이면 true
-     */
-    public boolean supportsWritingStyle() {
-        return this.type == SourceType.REFERENCE && this.details.get("referenceScopes") instanceof List<?> scopes
-                && scopes.contains("WRITING_STYLE");
     }
 }

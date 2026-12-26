@@ -1,3 +1,38 @@
+-- 구 자료나 불완전한 수동 이관이 남아 있으면 첫 DDL 전에 중단한다.
+DO 'BEGIN
+    IF to_regclass(''guids'') IS NOT NULL OR to_regclass(''guid_versions'') IS NOT NULL
+        OR to_regclass(''generation_jobs'') IS NOT NULL OR to_regclass(''generation_event_seq'') IS NOT NULL
+        OR to_regclass(''portfolio_references'') IS NOT NULL OR to_regclass(''writing_preferences'') IS NOT NULL
+        OR to_regclass(''templates_v2'') IS NOT NULL OR
+        (to_regclass(''templates'') IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(''templates'')
+                AND NOT attisdropped AND attnotnull
+                AND ((attname = ''revision'' AND atttypid = ''bigint''::regtype)
+                    OR (attname = ''content'' AND atttypid = ''jsonb''::regtype))
+            HAVING count(*) = 2
+        )) THEN
+        RAISE EXCEPTION ''Manual template migration required'';
+    END IF;
+    -- 테이블 이름 변경 후에도 FK 대상과 소유자·유형 매핑, 삭제 시 해제할 열이 일치해야 한다.
+    IF to_regclass(''documents'') IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM pg_constraint fk
+        WHERE fk.contype = ''f'' AND fk.convalidated
+            AND coalesce((to_jsonb(fk)->>''conenforced'')::boolean, true)
+            AND fk.conrelid = to_regclass(''documents'') AND fk.confrelid = to_regclass(''templates'')
+            AND fk.confdeltype = ''n'' AND fk.confdelsetcols = ARRAY[fk.conkey[1]]
+            AND ARRAY(
+                SELECT src.attname::text
+                FROM unnest(fk.conkey, fk.confkey) WITH ORDINALITY AS pair(src_num, dst_num, position)
+                JOIN pg_attribute src ON src.attrelid = fk.conrelid AND src.attnum = pair.src_num
+                JOIN pg_attribute dst ON dst.attrelid = fk.confrelid AND dst.attnum = pair.dst_num
+                WHERE src.attname = dst.attname
+                ORDER BY pair.position
+            ) = ARRAY[''template_id'', ''owner_id'', ''document_type'']
+    ) THEN
+        RAISE EXCEPTION ''Invalid documents template foreign key'';
+    END IF;
+END';
+
 CREATE TABLE IF NOT EXISTS catchup_users (
     user_id uuid PRIMARY KEY,
     email text UNIQUE CHECK (email = lower(email)),
@@ -103,139 +138,10 @@ CREATE INDEX IF NOT EXISTS attachments_source_index
 CREATE INDEX IF NOT EXISTS upload_attempts_source_index
     ON upload_attempts(source_id);
 
-CREATE TABLE IF NOT EXISTS templates (
-    template_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    document_type text NOT NULL,
-    title text NOT NULL,
-    structure jsonb NOT NULL CHECK (jsonb_typeof(structure) = 'object'),
-    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS guids (
-    guid_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    guid_type text NOT NULL CHECK (
-        guid_type IN ('RESUME', 'CAREER_DESCRIPTION', 'PORTFOLIO', 'COVER_LETTER')
-    ),
-    title text NOT NULL,
-    status text NOT NULL,
-    content jsonb NOT NULL CHECK (jsonb_typeof(content) = 'object'),
-    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
--- 문서별 변경 이력을 원본과 같은 트랜잭션에 저장한다. 등록 순서에는 DB 식별자를 사용한다.
-CREATE TABLE IF NOT EXISTS guid_versions (
-    version_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    guid_id bigint NOT NULL REFERENCES guids(guid_id) ON DELETE CASCADE,
-    title text NOT NULL,
-    content jsonb NOT NULL CHECK (jsonb_typeof(content) = 'object'),
-    reason text NOT NULL CHECK (reason IN ('INITIAL','MANUAL','GENERATION','REGENERATION','RESTORE')),
-    restored_from bigint,
-    document_updated_at timestamptz NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    CHECK ((reason = 'RESTORE') = (restored_from IS NOT NULL))
-);
-CREATE INDEX IF NOT EXISTS guid_versions_history_idx ON guid_versions(guid_id, version_id DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS guid_versions_initial_idx ON guid_versions(guid_id) WHERE reason = 'INITIAL';
-
--- 원본을 교체할 때 새 UUID를 발급해 생성 접수 시점의 첨부 목록과 비교한다.
-CREATE TABLE IF NOT EXISTS portfolio_references (
-    reference_id uuid PRIMARY KEY,
-    guid_id bigint NOT NULL REFERENCES guids(guid_id) ON DELETE CASCADE,
-    file_name text NOT NULL,
-    content_type text NOT NULL CHECK (content_type IN ('application/pdf','image/jpeg','image/png','image/webp')),
-    byte_size integer NOT NULL CHECK (byte_size BETWEEN 1 AND 20971520),
-    original bytea NOT NULL CHECK (octet_length(original) = byte_size),
-    analysis_images text[] NOT NULL CHECK (cardinality(analysis_images) BETWEEN 1 AND 10),
-    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX IF NOT EXISTS portfolio_references_guid_idx ON portfolio_references(guid_id, created_at, reference_id);
-
--- 기존 가이드의 JSONB와 공통 정보를 보존하면서 사용하지 않는 구조 버전 컬럼을 제거한다.
-ALTER TABLE guids DROP COLUMN IF EXISTS structure_version;
-
--- guids.template_id를 매핑하는 기존 앱 인스턴스를 모두 교체한 뒤 적용한다.
-ALTER TABLE guids DROP COLUMN IF EXISTS template_id;
-
--- 가이드와 연결 정보가 삭제된 뒤에도 접수 시점의 생성 작업과 입력을 복원한다.
-CREATE TABLE IF NOT EXISTS generation_jobs (
-    job_id uuid PRIMARY KEY,
-    guid_id bigint CONSTRAINT generation_jobs_guid_fk REFERENCES guids(guid_id) ON DELETE SET NULL,
-    guid_title text NOT NULL,
-    event_id bigint NOT NULL DEFAULT 0,
-    requester_id uuid NOT NULL,
-    connection_id uuid NOT NULL,
-    requested_document_updated_at timestamptz NOT NULL,
-    input_snapshot jsonb NOT NULL CHECK (jsonb_typeof(input_snapshot) = 'object'),
-    target_key jsonb NOT NULL CHECK (jsonb_typeof(target_key) = 'array' AND target_key <> '[]'::jsonb),
-    status text NOT NULL,
-    application_status text,
-    draft_contents jsonb CHECK (jsonb_typeof(draft_contents) = 'array'),
-    failure_reason text CHECK (failure_reason IN ('CONNECTION_UNAVAILABLE', 'USAGE_LIMIT_REACHED', 'GENERATION_FAILED')),
-    revision bigint NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT generation_jobs_state_check CHECK (
-        (status IN ('QUEUED', 'RUNNING') AND application_status IS NULL AND draft_contents IS NULL AND failure_reason IS NULL)
-        OR (status = 'FAILED' AND application_status IS NULL AND draft_contents IS NULL AND failure_reason IS NOT NULL)
-        OR (status = 'SUCCEEDED' AND application_status IS NOT NULL AND draft_contents IS NOT NULL
-            AND jsonb_array_length(draft_contents) = jsonb_array_length(target_key) AND failure_reason IS NULL)
-    )
-);
-
--- 기존 document_id를 이름 변경하면 부분 유일 인덱스의 키도 함께 변경된다.
--- Spring SQL 초기화가 블록 내부의 세미콜론을 나누지 않도록 본문을 작은따옴표로 감싼다.
-DO 'BEGIN
-    IF EXISTS (
-        SELECT 1 FROM pg_attribute
-        WHERE attrelid = ''generation_jobs''::regclass AND attname = ''document_id'' AND NOT attisdropped
-    ) THEN
-        ALTER TABLE generation_jobs RENAME COLUMN document_id TO guid_id;
-        ALTER TABLE generation_jobs ALTER COLUMN guid_id DROP NOT NULL;
-        ALTER TABLE generation_jobs ADD COLUMN guid_title text;
-        UPDATE generation_jobs j SET guid_title = g.title FROM guids g WHERE j.guid_id = g.guid_id;
-        UPDATE generation_jobs SET guid_id = NULL, guid_title = ''삭제된 가이드'' WHERE guid_title IS NULL;
-        ALTER TABLE generation_jobs ALTER COLUMN guid_title SET NOT NULL;
-        ALTER TABLE generation_jobs ADD CONSTRAINT generation_jobs_guid_fk
-            FOREIGN KEY (guid_id) REFERENCES guids(guid_id) ON DELETE SET NULL;
-    END IF;
-END';
-
--- 기존 작업의 0은 실시간 이벤트를 발행하지 않은 이력이다. 이후의 전이는 1부터 번호를 할당한다.
-CREATE SEQUENCE IF NOT EXISTS generation_event_seq AS bigint START WITH 1;
-ALTER TABLE generation_jobs ADD COLUMN IF NOT EXISTS draft_evidence jsonb;
--- 최초 전환에서만 기존 두 상태의 CHECK를 확장한다.
-DO 'BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = ''generation_jobs''::regclass
-                   AND conname = ''generation_jobs_application_result_check'') THEN
-        ALTER TABLE generation_jobs DROP CONSTRAINT IF EXISTS generation_jobs_application_status_check;
-        ALTER TABLE generation_jobs ADD CONSTRAINT generation_jobs_application_result_check
-            CHECK (application_status IN (''APPLIED'', ''EDIT_CONFLICT'', ''OMITTED''));
-    END IF;
-END';
-ALTER TABLE generation_jobs ADD COLUMN IF NOT EXISTS event_id bigint NOT NULL DEFAULT 0;
-CREATE INDEX IF NOT EXISTS generation_jobs_requester_event_idx ON generation_jobs (requester_id, event_id);
-CREATE INDEX IF NOT EXISTS generation_jobs_requester_order_idx ON generation_jobs (requester_id, created_at DESC, job_id DESC);
-CREATE INDEX IF NOT EXISTS generation_jobs_guid_status_idx ON generation_jobs (guid_id, status);
-
--- 대상이 많아도 B-tree 항목 크기 제한에 걸리지 않도록 정규화한 목록을 고정 길이로 인덱싱한다.
-CREATE UNIQUE INDEX IF NOT EXISTS generation_jobs_active_target_unique
-    ON generation_jobs (requester_id, guid_id, sha256(target_key::text::bytea))
-    WHERE status IN ('QUEUED', 'RUNNING');
-
--- 복구 스캔은 접수 순서로 대기 행만 읽는다.
-CREATE INDEX IF NOT EXISTS generation_jobs_queued_order_idx
-    ON generation_jobs (created_at, job_id)
-    WHERE status = 'QUEUED';
-
 -- 소유자가 없는 기존 행은 관리자 이관 전까지 어느 로그인 계정에도 표시하지 않는다.
--- 이미지는 가이드, 첨부는 소스, 레퍼런스와 버전은 가이드 FK로 부모의 소유권을 상속한다.
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES catchup_users(user_id);
-ALTER TABLE templates ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES catchup_users(user_id);
-ALTER TABLE guids ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES catchup_users(user_id);
 ALTER TABLE upload_attempts ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES catchup_users(user_id);
 CREATE INDEX IF NOT EXISTS sources_owner_order_idx ON sources(owner_id, created_at DESC, source_id DESC);
-CREATE INDEX IF NOT EXISTS templates_owner_order_idx ON templates(owner_id, created_at DESC, template_id DESC);
-CREATE INDEX IF NOT EXISTS guids_owner_order_idx ON guids(owner_id, created_at DESC, guid_id DESC);
 
 -- 세션 종료와 연동 해제 시 해당 탈퇴 확인도 함께 폐기한다.
 CREATE TABLE IF NOT EXISTS withdrawal_proofs (
@@ -271,17 +177,8 @@ ALTER TABLE sources ADD COLUMN IF NOT EXISTS analysis_result jsonb;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS analysis_edit jsonb;
 CREATE INDEX IF NOT EXISTS sources_analysis_cache ON sources(owner_id, analysis_key) WHERE analysis_key IS NOT NULL;
 
--- 통합 시 대상 계정의 설정을 유지하고 탈퇴하는 원본 계정의 설정만 제거한다.
-CREATE TABLE IF NOT EXISTS writing_preferences (
-    user_id uuid PRIMARY KEY REFERENCES catchup_users(user_id) ON DELETE CASCADE,
-    revision uuid NOT NULL,
-    instructions jsonb NOT NULL,
-    templates jsonb NOT NULL,
-    favorites jsonb NOT NULL
-);
-
 -- JSONB는 두 편집 구조의 배열 순서를 보존하고 버전과 최상위 구조를 DB에서도 검사한다.
-CREATE TABLE IF NOT EXISTS templates_v2 (
+CREATE TABLE IF NOT EXISTS templates (
     template_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     owner_id uuid NOT NULL REFERENCES catchup_users(user_id),
     title text NOT NULL CHECK (btrim(title) <> ''),
@@ -310,7 +207,7 @@ CREATE TABLE IF NOT EXISTS documents (
     UNIQUE (document_id, owner_id),
     -- PostgreSQL의 열 지정 SET NULL로 복사한 문서의 소유자와 유형은 유지한다.
     FOREIGN KEY (template_id, owner_id, document_type)
-        REFERENCES templates_v2(template_id, owner_id, document_type) ON DELETE SET NULL (template_id)
+        REFERENCES templates(template_id, owner_id, document_type) ON DELETE SET NULL (template_id)
 );
 
 -- 연결에 기록한 유형과 소유자가 원본과 일치해야 GUIDE 부분 인덱스를 우회할 수 없다.

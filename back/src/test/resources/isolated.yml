@@ -34,9 +34,6 @@ server:
   tomcat:
     max-part-count: -1
 catchup:
-  document-export:
-    timeout: 60s
-    max-concurrent: 2
   ai:
     management:
       frontend-port: 5173

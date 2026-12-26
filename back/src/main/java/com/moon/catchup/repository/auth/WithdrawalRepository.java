@@ -47,10 +47,9 @@ public interface WithdrawalRepository extends Repository<AccountEntity, UUID> {
             """)
     public int consume(UUID owner, UUID session, UUID token);
 
-    /** 생성 중이거나 업로드 예약이 아직 정리되지 않은 계정을 찾는다. */
+    /** 업로드 예약이 아직 정리되지 않은 계정을 찾는다. */
     @NativeQuery("""
-            SELECT EXISTS (SELECT 1 FROM generation_jobs WHERE requester_id = :owner AND status IN ('QUEUED','RUNNING'))
-                OR EXISTS (SELECT 1 FROM upload_attempts WHERE owner_id = :owner
+            SELECT EXISTS (SELECT 1 FROM upload_attempts WHERE owner_id = :owner
                     AND completed_at IS NULL AND source_id IS NULL)
             """)
     public boolean busy(UUID owner);
@@ -59,17 +58,11 @@ public interface WithdrawalRepository extends Repository<AccountEntity, UUID> {
     @NativeQuery("SELECT session_id FROM catchup_sessions WHERE user_id = :owner")
     public List<UUID> sessions(UUID owner);
 
-    /** 첨부와 예약 키의 중복을 제거하고 가이드 현재본과 버전의 PNG 키와 AI 인증 정리를 예약한다. */
+    /** 첨부와 예약 키의 중복을 제거하고 AI 인증 정리를 예약한다. */
     @Modifying
     @NativeQuery("""
             INSERT INTO withdrawal_cleanup(user_id, target)
             SELECT :owner, 'ai'
-            UNION SELECT :owner, 'guid-images/' || docs.guid_id || '/' || CAST(image ->> 'imageId' AS uuid) || '.png'
-            FROM (
-                SELECT guid_id, content FROM guids WHERE owner_id = :owner
-                UNION ALL SELECT v.guid_id, v.content FROM guid_versions v JOIN guids g USING(guid_id)
-                    WHERE g.owner_id = :owner
-            ) docs CROSS JOIN LATERAL jsonb_array_elements(docs.content -> 'images') image
             UNION SELECT :owner, object_key FROM attachments JOIN sources USING(source_id) WHERE owner_id = :owner
             UNION SELECT :owner, unnest(string_to_array(object_keys, chr(10))) FROM upload_attempts WHERE owner_id = :owner
             """)
@@ -96,14 +89,6 @@ public interface WithdrawalRepository extends Repository<AccountEntity, UUID> {
     @Modifying
     @NativeQuery("DELETE FROM withdrawal_cleanup WHERE user_id = :owner AND target = :target")
     public void finish(UUID owner, String target);
-
-    /**
-     * 본인의 generation_jobs 행을 삭제한다.
-     * @param owner 탈퇴 계정
-     */
-    @Modifying
-    @NativeQuery("DELETE FROM generation_jobs WHERE requester_id = :owner")
-    public void deleteJobs(UUID owner);
 
     /**
      * 본인의 upload_attempts 행을 삭제한다.
@@ -155,7 +140,7 @@ public interface WithdrawalRepository extends Repository<AccountEntity, UUID> {
      * @param owner 탈퇴 계정
      */
     @Modifying
-    @NativeQuery("DELETE FROM templates_v2 WHERE owner_id = :owner")
+    @NativeQuery("DELETE FROM templates WHERE owner_id = :owner")
     public void deleteDocumentTemplates(UUID owner);
 
     /**
@@ -165,22 +150,6 @@ public interface WithdrawalRepository extends Repository<AccountEntity, UUID> {
     @Modifying
     @NativeQuery("DELETE FROM sources WHERE owner_id = :owner")
     public void deleteSources(UUID owner);
-
-    /**
-     * 본인의 templates 행을 삭제한다.
-     * @param owner 탈퇴 계정
-     */
-    @Modifying
-    @NativeQuery("DELETE FROM templates WHERE owner_id = :owner")
-    public void deleteTemplates(UUID owner);
-
-    /**
-     * 본인의 guids 행을 삭제한다.
-     * @param owner 탈퇴 계정
-     */
-    @Modifying
-    @NativeQuery("DELETE FROM guids WHERE owner_id = :owner")
-    public void deleteGuids(UUID owner);
 
     /**
      * 본인의 catchup_users 행을 삭제한다.

@@ -24,7 +24,6 @@ import com.moon.catchup.repository.document.DocumentAssetRepository;
 import com.moon.catchup.repository.document.DocumentRepository;
 import com.moon.catchup.repository.document.DocumentSourceRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -36,7 +35,6 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>템플릿과 소스를 공유 잠금으로 보호한 후 원본 문서를 잠그고 변경 전 revision을 검사한다.
  */
 @Service
-@ConditionalOnProperty(name = "catchup.documents.enabled", havingValue = "true")
 @RequiredArgsConstructor
 public class DocumentServiceImpl implements DocumentService {
     private final DocumentRepository documentRepository;

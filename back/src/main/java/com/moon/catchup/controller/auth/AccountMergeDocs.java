@@ -14,7 +14,7 @@ public interface AccountMergeDocs {
      * @param req 5분 내 발급한 확인값, 현재 비밀번호 및 최종 동의
      * @return 데이터 없는 성공 응답
      */
-    @Operation(summary = "계정 통합", description = "신구 문서·템플릿과 연결 소스·이미지·생성 이력·인증한 로그인 수단을 이전합니다. 원본 계정과 세션은 삭제되고 AI 인증은 승계하지 않습니다.")
+    @Operation(summary = "계정 통합", description = "문서·템플릿과 연결 소스·이미지·인증한 로그인 수단을 이전합니다. 원본 계정과 세션은 삭제되고 AI 인증은 승계하지 않습니다.")
     @ApiResponse(responseCode = "400", description = "동의나 필수 입력 누락")
     @ApiResponse(responseCode = "403", description = "비밀번호 오류, 만료, 재사용 또는 다른 세션")
     @ApiResponse(responseCode = "409", description = "작업 중이거나 계정, 연동, 자료 수가 변경됨")

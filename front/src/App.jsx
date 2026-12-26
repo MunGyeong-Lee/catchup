@@ -7,11 +7,6 @@ import { guideSaved } from './guideSource.js'
 import { sourcePayload } from './sourceExtraction.js'
 import SourceDetail from './SourceDetail.jsx'
 import SourceList from './SourceList.jsx'
-import TemplateEditor from './TemplateEditor.jsx'
-import GuideEditor from './GuideEditor.jsx'
-import { deleteGuide } from './careerRequests.js'
-import GuideList from './GuideList.jsx'
-import { createGenerationFeed } from './generationJobRequests.js'
 import CareerLibraryHeader from './CareerLibraryHeader.jsx'
 import { PageState } from './UiFeedback.jsx'
 import { SessionContext } from './sessionContext.js'
@@ -19,8 +14,6 @@ import ToastBar from './ToastBar.jsx'
 import { sourceTypeLabels } from './sourceTypeLabels.js'
 import DocumentWorkspace, { DocumentList } from './document/workspace/DocumentWorkspace.jsx'
 import DocumentTemplates from './document/templates/DocumentTemplates.jsx'
-
-const documentsEnabled = import.meta.env.VITE_CATCHUP_DOCUMENTS_ENABLED === 'true'
 
 const sourceTypes = {
   CAREER_HISTORY: {
@@ -415,8 +408,7 @@ function SourceForm({ embedded, edit, onList, onSaved, notify }) {
             {sourceTypeFields.filter(field => !isDateSectionField(field)).map(renderDetailField)}
             {isGuide && <>
               {edit?.sourceType === 'GUIDE' && <p className="career-editor-wide">원본을 저장하면 공유 중인 모든 문서가 같은 지침을 참조해요. 따로 쓰려면 새 가이드로 복사하세요.</p>}
-              <GuideSourceOptions selection={selection} onChange={setSelection}
-                onImport={text => changeField('content', [details.content, text].filter(Boolean).join('\n\n'))} />
+              <GuideSourceOptions selection={selection} onChange={setSelection} />
             </>}
           </div>
           {dateFields.length > 0 && (
@@ -542,32 +534,6 @@ function SourceEditor({ embedded, sourceId, onList, onSaved, notify }) {
   )
 }
 
-function DeleteConfirmation({ targetLabel, title, deleting, error, onCancel, onDelete }) {
-  const dialog = useRef(null)
-
-  useEffect(() => {
-    const confirmation = dialog.current
-    confirmation.showModal()
-    return () => confirmation.close()
-  }, [])
-
-  return (
-    <div className="career-library" style={{ display: 'contents' }}>
-      <dialog ref={dialog} className="confirmation-dialog" aria-labelledby="delete-confirmation-title" onCancel={event => {
-        event.preventDefault()
-        onCancel()
-      }}>
-        <h2 id="delete-confirmation-title">‘{title}’ {targetLabel} 삭제할까요?</h2>
-        {error && <p className="template-field-error" role="alert">{error}</p>}
-        <div className="confirmation-actions">
-          <button type="button" disabled={deleting} onClick={onCancel}>취소</button>
-          <button className="button-danger" type="button" disabled={deleting} onClick={onDelete}>{deleting ? '삭제 중…' : '삭제'}</button>
-        </div>
-      </dialog>
-    </div>
-  )
-}
-
 function LeaveConfirmation({ onCancel, onLeave }) {
   const dialog = useRef(null)
   useLayoutEffect(() => {
@@ -591,9 +557,9 @@ function LeaveConfirmation({ onCancel, onLeave }) {
 export default function App() {
   const session = useContext(SessionContext)
   const workspace = useWorkspaceNavigation(session.user.user_id)
-  const { location, navigate, back, leave } = workspace
+  const { location, navigate, back } = workspace
   const { screen, tab, id } = location
-  const documentOpen = documentsEnabled && screen === 'document'
+  const documentOpen = screen === 'document'
   const [templateDraft, setTemplateDraft] = useState(null)
   const [guideChange, setGuideChange] = useState(null)
   const activeLocation = useRef(location)
@@ -603,7 +569,6 @@ export default function App() {
   }, [location])
 
   useEffect(() => {
-    if (!documentsEnabled) return
     function onGuideChange({ detail, type }) {
       if (!Number.isSafeInteger(detail?.sourceId) || !Array.isArray(detail.referenceIds)) return
       setGuideChange({ ...detail, review: type === 'catchup:guide-review' })
@@ -620,44 +585,19 @@ export default function App() {
     if (activeLocation.current !== location) return
     const documentSessionId = crypto.randomUUID()
     setTemplateDraft({ documentSessionId, template })
-    navigate({ screen: 'document', tab: 'guides', id: null, documentSessionId })
+    navigate({ screen: 'document', tab: 'documents', id: null, documentSessionId })
   }
   const editingId = screen === 'source-edit' ? id : null
   const detailId = screen === 'source-detail' ? id : null
-  const showTemplateEditor = screen === 'template-new'
-  const templateId = screen === 'template-edit' ? id : null
-  const guideEditor = screen === 'guide'
-  const showGuideList = tab === 'guides'
-  const [review, setReview] = useState(null)
-  const [guideToDelete, setGuideToDelete] = useState(null)
-  const [guideDeletePending, setGuideDeletePending] = useState(false)
-  const [guideDeleteError, setGuideDeleteError] = useState('')
-  const [guideListRevision, setGuideListRevision] = useState(0)
-  const guideDeleteInFlight = useRef(false)
-  const [templateListRevision, setTemplateListRevision] = useState(0)
-  const [templateToDelete, setTemplateToDelete] = useState(null)
-  const [deletingTemplate, setDeletingTemplate] = useState(false)
-  const [templateDeleteError, setTemplateDeleteError] = useState('')
-  const templateDeleteRequest = useRef(false)
-  const templateDeleteFocus = useRef(null)
-  const templateListHeading = useRef(null)
-  const templateTrigger = useRef(null)
   const detailTrigger = useRef(null)
-  const guideTrigger = useRef(null)
   const [toasts, setToasts] = useState(() => session?.initialToast ? [session.initialToast] : [])
 
-  const notify = useCallback((kind, text, jobId) => {
-    const toast = { id: crypto.randomUUID(), kind, text, jobId }
-    setToasts(current => current.some(item => jobId ? item.jobId === jobId : item.kind === kind && item.text === text)
+  const notify = useCallback((kind, text) => {
+    const toast = { id: crypto.randomUUID(), kind, text }
+    setToasts(current => current.some(item => item.kind === kind && item.text === text)
       ? current
       : [...current, toast])
   }, [])
-
-  const [generationFeed] = useState(() => createGenerationFeed(notify))
-  const guideDetailOpen = guideEditor && id != null
-  useLayoutEffect(() => {
-    if (!guideDetailOpen && !documentsEnabled) return generationFeed.connect()
-  }, [generationFeed, guideDetailOpen])
 
   const dismissToast = useCallback(id => {
     setToasts(current => current.filter(toast => toast.id !== id))
@@ -667,122 +607,19 @@ export default function App() {
     if (detailId === null) detailTrigger.current?.focus()
   }, [detailId])
 
-  useEffect(() => {
-    if (templateId === null) templateTrigger.current?.focus()
-  }, [templateId])
-
-  useEffect(() => {
-    if (!guideEditor) guideTrigger.current?.focus()
-  }, [guideEditor])
-
-  useEffect(() => {
-    if (!templateToDelete) {
-      templateDeleteFocus.current?.focus()
-      templateDeleteFocus.current = null
-    }
-  }, [templateToDelete])
-
-  function requestTemplateDeletion(selectedTemplateId, title, trigger) {
-    templateDeleteFocus.current = trigger
-    setTemplateDeleteError('')
-    setTemplateToDelete({ id: selectedTemplateId, title })
-  }
-
-  function cancelTemplateDeletion() {
-    if (!templateDeleteRequest.current) setTemplateToDelete(null)
-  }
-
-  async function deleteTemplate() {
-    if (!templateToDelete || templateDeleteRequest.current) return
-
-    const fallbackMessage = '템플릿을 삭제하지 못했어요. 다시 시도해 주세요.'
-    templateDeleteRequest.current = true
-    setDeletingTemplate(true)
-    setTemplateDeleteError('')
-    try {
-      const response = await apiFetch(`/api/templates/${templateToDelete.id}`, { method: 'DELETE' })
-      const body = await response.json()
-      if (response.status !== 200 || body?.error !== null || body.response !== null) {
-        setTemplateDeleteError(body?.error_message || fallbackMessage)
-        return
-      }
-
-      if (templateId === templateToDelete.id) {
-        templateTrigger.current = null
-        navigate({ screen: 'list', id: null }, true)
-      }
-      templateDeleteFocus.current = templateListHeading.current
-      setTemplateListRevision(revision => revision + 1)
-      setTemplateToDelete(null)
-      notify('success', '템플릿을 삭제했어요.')
-    } catch {
-      setTemplateDeleteError(fallbackMessage)
-    } finally {
-      templateDeleteRequest.current = false
-      setDeletingTemplate(false)
-    }
-  }
-
-  function openTemplate(selectedTemplateId, trigger) {
-    templateTrigger.current = trigger
-    navigate({ screen: 'template-edit', id: selectedTemplateId })
-  }
-
   function openDetail(sourceId, trigger) {
     detailTrigger.current = trigger
     navigate({ screen: 'source-detail', id: sourceId })
-  }
-
-  function requestGuideDeletion(id, title) {
-    setGuideDeleteError('')
-    setGuideToDelete({ id, title })
-  }
-
-  async function confirmGuideDeletion() {
-    if (!guideToDelete || guideDeleteInFlight.current) return
-    guideDeleteInFlight.current = true
-    setGuideDeletePending(true)
-    setGuideDeleteError('')
-    try {
-      await deleteGuide(guideToDelete.id)
-      guideTrigger.current = null
-      if (guideEditor) navigate({ screen: 'list', tab: 'guides', id: null }, true)
-      setGuideListRevision(revision => revision + 1)
-      setGuideToDelete(null)
-      notify('success', '가이드를 삭제했어요.')
-    } catch (error) {
-      setGuideDeleteError(error.message)
-    } finally {
-      guideDeleteInFlight.current = false
-      setGuideDeletePending(false)
-    }
   }
 
   function showSavedSource(sourceId) {
     navigate({ screen: 'source-detail', id: sourceId }, true)
   }
 
-  function showSavedTemplate(id) {
-    navigate({ screen: 'template-edit', id }, true)
-    setTemplateListRevision(revision => revision + 1)
-  }
-
-  function handleJobAccepted(jobId, title) {
-    generationFeed.accept(jobId, title)
-    navigate({ screen: 'list', tab: 'guides', id: null }, true)
-    notify('success', 'AI가 작업물을 생성하고 있어요.')
-  }
-
-  function openGuide(guideId, trigger, plan) {
-    setReview(plan ? { guideId, plan } : null)
-    if (trigger) guideTrigger.current = trigger
-    navigate({ screen: 'guide', id: guideId }, guideEditor)
-  }
-
   return (
     <WorkspaceContext.Provider value={workspace}>
-      {workspace.pendingDelta !== null && (
-        <LeaveConfirmation onCancel={workspace.cancel} onLeave={() => leave(workspace.pendingDelta)} />
+      {workspace.pendingLeave && (
+        <LeaveConfirmation onCancel={workspace.cancel} onLeave={workspace.confirmLeave} />
       )}
       <div className="toast-stack" aria-label="알림">
         {toasts.slice(0, 3).map(toast => <ToastBar key={toast.id} {...toast} onDismiss={dismissToast} />)}
@@ -805,41 +642,16 @@ export default function App() {
             onSaved={showSavedSource} notify={notify} />
         </div>
       ) : (
-        <div hidden={detailId !== null || showTemplateEditor || templateId !== null || guideEditor}>
-          <SourceList generationFeed={generationFeed} onOpenGuide={openGuide} guideDetailOpen={guideDetailOpen}
-            documentTemplates={documentsEnabled && tab === 'templates' && <DocumentTemplates onApply={applyDocumentTemplate} />}
-            notify={notify} onDetail={openDetail} templateEditorOpen={showTemplateEditor}
+        <div hidden={detailId !== null}>
+          <SourceList notify={notify} onDetail={openDetail}
+            documentTemplates={tab === 'templates' && <DocumentTemplates onApply={applyDocumentTemplate} />}
+            documentList={tab === 'documents' && <DocumentList />}
             onEdit={sourceId => navigate({ screen: 'source-edit', id: sourceId })}
-            onRegister={() => navigate({ screen: 'source-new' })} onCreateTemplate={() => navigate({ screen: 'template-new' })}
-            guideList={showGuideList && (documentsEnabled ? <DocumentList /> :
-              <GuideList revision={guideListRevision} onRequestDelete={requestGuideDeletion}
-                active={!guideEditor} onOpenGuide={openGuide} />
-            )}
-            onOpenTemplate={openTemplate} templateListRevision={templateListRevision}
-            onRequestTemplateDelete={requestTemplateDeletion} templateListHeading={templateListHeading} />
+            onRegister={() => navigate({ screen: 'source-new' })} />
         </div>
       )}
       {detailId !== null && (
         <SourceDetail key={detailId} sourceId={detailId} sourceTypes={sourceTypes} onList={back} />
-      )}
-      {guideEditor && (
-        <GuideEditor notify={notify} key={id ?? 'new'} guideId={id} sourceTypes={sourceTypes}
-          reviewPlan={review?.guideId === id ? review.plan : null} onReviewClosed={() => setReview(null)}
-          onJobAccepted={handleJobAccepted} onRequestDelete={requestGuideDeletion} onOpenGuide={openGuide} onBack={back} />
-      )}
-      {(showTemplateEditor || templateId !== null) && (
-        <TemplateEditor key={templateListRevision} templateId={templateId} notify={notify}
-          onBack={back} onSaved={showSavedTemplate} onRequestDelete={requestTemplateDeletion} />
-      )}
-      {guideToDelete && (
-        <DeleteConfirmation targetLabel="가이드를" title={guideToDelete.title} deleting={guideDeletePending}
-          error={guideDeleteError} onCancel={() => {
-            if (!guideDeleteInFlight.current) setGuideToDelete(null)
-          }} onDelete={confirmGuideDeletion} />
-      )}
-      {templateToDelete && (
-        <DeleteConfirmation targetLabel="템플릿을" title={templateToDelete.title} deleting={deletingTemplate}
-          error={templateDeleteError} onCancel={cancelTemplateDeletion} onDelete={deleteTemplate} />
       )}
     </WorkspaceContext.Provider>
   )

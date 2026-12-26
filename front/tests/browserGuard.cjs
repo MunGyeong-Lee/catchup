@@ -1,7 +1,6 @@
 const { realpathSync } = require('node:fs')
 const { join } = require('node:path')
 
-const { installEventStream } = require('./browserEvents.cjs')
 const { startDisposableApp } = require('./disposableApp.cjs')
 const { origin, attachApplication, browserResponse } = require('./browserProxy.cjs')
 
@@ -75,7 +74,6 @@ async function launchBrowser(integration, nativeEvents = false) {
     })
     if (app) {
       attachApplication(context, app)
-      await installEventStream(context, app)
     }
     await context.routeWebSocket(/.*/, socket => socket.close())
     await context.route('**/*', async route => {

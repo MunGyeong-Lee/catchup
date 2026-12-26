@@ -8,7 +8,6 @@ import com.moon.catchup.repository.document.DocumentAssetRepository;
 import com.moon.catchup.storage.source.S3AttachmentSettings;
 import com.moon.catchup.storage.source.SourceAttachmentStorage;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -20,7 +19,6 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 저장 확정 전에는 정리기가 잠긴 행을 건너뛰고, 롤백이나 프로세스 종료 시에는 예약이 다시 보인다.
  */
 @Service
-@ConditionalOnProperty(name = "catchup.documents.enabled", havingValue = "true")
 @Slf4j
 public class DocumentImageCleanup {
     private final SourceAttachmentStorage sourceAttachmentStorage;

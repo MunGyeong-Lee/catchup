@@ -75,29 +75,40 @@ test('signup, login, two account boundaries, tab reset, server logout and sessio
   }
   const source = await create('/api/sources', { source_type: 'WRITING_STYLE', name: title, content: '요약형' })
   const template = await create('/api/templates', {
-    title, document_type: 'COVER_LETTER', structure: { pages: [{ heading_id: 1, paragraph_ids: [1] }] },
+    title, documentType: 'RESUME', structure: { schemaVersion: 1, pages: [{ pageId: randomUUID(), blocks: [] }] },
   })
-  const guide = await create('/api/documents', {
-    title, guid_type: 'COVER_LETTER', template_id: template.template_id,
-    pages: [{ page_number: 1, question: '경력', paragraphs: [{ paragraph_id: 1, guidelines: '역할 설명' }] }],
+  const document = await create('/api/documents', {
+    title, documentType: 'COVER_LETTER', sourceIds: [],
+    content: { schemaVersion: 1, questions: [
+      { questionId: randomUUID(), question: '경력', answer: '', maxLength: 500 },
+    ] },
   })
   const sourcePath = '/api/sources/' + source.sourceId
-  const templatePath = '/api/templates/' + template.template_id
-  const guidePath = '/api/documents/' + guide.guid_id
+  const templatePath = '/api/templates/' + template.templateId
+  const documentPath = '/api/documents/' + document.documentId
   await button(page, '내 문서').click()
-  await button(page, title).click()
-  await button(page, '문단 1').click()
-  await page.getByRole('textbox', { name: '본문', exact: true }).fill('첫 계정에만 저장한 본문')
-  await button(page, '가이드 저장').click()
-  await page.getByText('저장했어요.').waitFor()
+  await page.locator('button.document-row').getByText(title, { exact: true }).click()
+  await page.locator('.question-editor textarea').nth(1).fill('첫 계정에만 저장한 본문')
+  const pendingSave = page.waitForResponse(response =>
+    response.request().method() === 'PUT' && new URL(response.url()).pathname === documentPath)
+  await button(page, '저장').click()
+  const saveResponse = await pendingSave
+  assert.equal(saveResponse.status(), 200)
+  const { revision, content } = (await saveResponse.json()).response
+  assert.equal(content.questions[0].answer, '첫 계정에만 저장한 본문')
+  const exportPath = documentPath + '/exports?revision=' + revision + '&format=PDF'
+  const deletePaths = [documentPath + '?revision=' + revision, templatePath + '?revision=' + template.revision, sourcePath]
   const tab = await page.context().newPage()
   await tab.goto('/')
-  await button(tab, 'AI 생성 작업').click()
-  await tab.locator('.generation-live[data-connected=true]').waitFor()
+  await button(tab, '로그아웃').waitFor()
+  await button(tab, '내 문서').click()
+  await tab.locator('button.document-row').getByText(title, { exact: true }).waitFor()
+  await button(page, '← 내 문서').click()
+  await page.locator('button.document-row').getByText(title, { exact: true }).waitFor()
   await button(page, '로그아웃').click()
   await button(tab, '로그인').waitFor()
   await page.getByText('로그아웃했어요.').waitFor()
-  assert.equal((await testApi(page).get(guidePath)).status(), 401)
+  assert.equal((await testApi(page).get(documentPath)).status(), 401)
   await register(page, other)
   await submit(page, other)
   await page.getByText(other.email, { exact: true }).filter({ visible: true }).waitFor()
@@ -107,32 +118,34 @@ test('signup, login, two account boundaries, tab reset, server logout and sessio
   const ai = await testApi(page).get('/api/ai/connection')
   assert.equal(ai.status(), 200)
   assert.equal((await ai.json()).response.generationAvailable, false)
-  for (const path of ['/api/sources', '/api/templates', '/api/documents', '/api/generation-jobs']) {
+  for (const path of ['/api/sources', '/api/templates', '/api/documents']) {
     const listing = await testApi(page).get(path + '?page_number=1&page_size=10')
     assert.equal(listing.status(), 200, path)
     assert.deepEqual((await listing.json()).response.items, [], path)
   }
   await button(page, '내 문서').click()
-  await page.getByText('등록된 문서가 없어요.').waitFor()
+  await page.getByText('아직 저장한 문서가 없어요.').waitFor()
   await button(page, '템플릿').click()
-  await page.getByText('등록된 템플릿이 없어요.').waitFor()
-  for (const path of [guidePath, templatePath, sourcePath, guidePath + '/download?format=PDF']) {
+  await page.getByText('저장된 템플릿이 없습니다.').waitFor()
+  for (const path of [documentPath, templatePath, sourcePath, exportPath, templatePath + '/copy?documentType=RESUME']) {
     assert.equal((await testApi(page).get(path)).status(), 404, path)
   }
-  for (const path of [guidePath, templatePath, sourcePath]) assert.equal((await api.delete(path)).status(), 404, path)
+  for (const path of deletePaths) assert.equal((await api.delete(path)).status(), 404, path)
   assert.equal((await api.put(sourcePath, { data: { source_type: 'WRITING_STYLE', name: title, content: '타인 변경', attachment_ids: [] } })).status(), 404)
-  assert.equal((await api.post(guidePath + '/export', { data: { format: 'PDF' } })).status(), 404)
-  assert.equal((await api.post(guidePath + '/generation-jobs', { data: { scope: 'ALL' } })).status(), 404)
+  const edit = { data: { revision, title: '타인 변경', content, sourceIds: [] } }
+  assert.equal((await api.put(documentPath, edit)).status(), 404)
+  assert.equal((await api.post(documentPath + '/copies', edit)).status(), 404)
   await button(page, '로그아웃').click()
   await submit(page, owner)
-  await button(page, title).waitFor()
+  await button(page, '내 문서').click()
+  await page.locator('button.document-row').getByText(title, { exact: true }).waitFor()
   assert.equal((await (await testApi(page).get(sourcePath)).json()).response.content, '요약형')
-  assert.equal((await (await testApi(page).get(guidePath)).json()).response.bodies[0].content, '첫 계정에만 저장한 본문')
+  assert.equal((await (await testApi(page).get(documentPath)).json()).response.content.questions[0].answer, '첫 계정에만 저장한 본문')
   if (CATCHUP_EXPORT_ARTIFACTS) await page.screenshot({ path: join(CATCHUP_EXPORT_ARTIFACTS, 'account-library.png') })
-  const pdf = await api.post(guidePath + '/export', { data: { format: 'PDF' } })
+  const pdf = await api.get(exportPath)
   assert.equal(pdf.status(), 200, pdf.ok() ? undefined : await pdf.text())
   assert.equal((await pdf.body()).subarray(0, 4).toString(), '%PDF')
-  for (const path of [guidePath, templatePath, sourcePath]) assert.equal((await api.delete(path)).status(), 200, path)
+  for (const path of deletePaths) assert.equal((await api.delete(path)).status(), 200, path)
   await page.context().clearCookies()
   await button(page, '템플릿').click()
   await page.getByText(/로그인 시간이 만료됐어요/).waitFor()
@@ -141,17 +154,10 @@ test('signup, login, two account boundaries, tab reset, server logout and sessio
   assert.deepEqual(errors, [])
 })
 
-test('idle session expiry unmounts the workspace and closes the generation stream', {
+test('idle session expiry unmounts the document workspace', {
   skip: !mockBrowserUrl, timeout: 25000,
 }, async t => {
   const page = await browserPage(t, launchMockBrowser)
-  await page.addInitScript(() => {
-    window.streams = []
-    window.EventSource = class extends EventTarget {
-      constructor() { super(); window.streams.push(this) }
-      close() { this.closed = true }
-    }
-  })
   await page.route('**/api/**', route => {
     const response = route.request().url().endsWith('/api/auth/me')
       ? { user_id: 1, email: 'test@example.test', expires_at: new Date(Date.now() + 1800).toISOString() }
@@ -161,24 +167,21 @@ test('idle session expiry unmounts the workspace and closes the generation strea
   await page.goto('/')
   await button(page, '로그아웃').waitFor()
   await page.getByText(/로그인 시간이 만료됐어요/).waitFor()
-  assert.ok(await page.evaluate(() => window.streams.length > 0 && window.streams.every(stream => stream.closed)))
+  assert.equal(await button(page, '로그아웃').count(), 0)
+  assert.equal(await button(page, '내 문서').count(), 0)
 })
 
-test('SSE authentication failure rechecks the session and clears the previous user on a narrow screen', {
+test('document list 401 clears the previous user on a narrow screen', {
   skip: !mockBrowserUrl, timeout: 25000,
 }, async t => {
   const page = await browserPage(t, launchMockBrowser)
   await page.setViewportSize({ width: 360, height: 800 })
   let sessionActive = true
   const account = testCredentials()
-  await page.addInitScript(() => {
-    window.EventSource = class extends EventTarget {
-      static CLOSED = 2
-      constructor() { super(); window.stream = this }
-      close() { this.readyState = 2 }
-    }
-  })
   await page.route('**/api/**', route => {
+    if (!sessionActive && new URL(route.request().url()).pathname === '/api/documents') {
+      return route.fulfill({ status: 401, json: { error: 'UNAUTHENTICATED' } })
+    }
     if (route.request().url().endsWith('/api/auth/me')) {
       return sessionActive ? route.fulfill({
         json: { error: null, response: { user_id: 1, email: account.email, expires_at: new Date(Date.now() + 3600000).toISOString() } },
@@ -189,10 +192,12 @@ test('SSE authentication failure rechecks the session and clears the previous us
   await page.goto('/')
   await button(page, '로그아웃').waitFor()
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth))
-  await button(page, 'AI 생성 작업').click()
-  await page.getByText('접수된 생성 작업이 없어요.').waitFor()
+  await button(page, '템플릿').click()
+  await page.getByText('저장된 템플릿이 없습니다.').waitFor()
   sessionActive = false
-  await page.evaluate(() => { window.stream.close(); window.stream.onerror() })
+  const denied = page.waitForResponse(response => new URL(response.url()).pathname === '/api/documents')
+  await button(page, '내 문서').click()
+  assert.equal((await denied).status(), 401)
   await page.getByText(/로그인 시간이 만료됐어요/).waitFor()
   assert.equal(await page.getByText(account.email).count(), 0)
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth))

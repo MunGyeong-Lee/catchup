@@ -12,7 +12,7 @@ import lombok.NoArgsConstructor;
 import lombok.experimental.SuperBuilder;
 
 /**
- * 소스·템플릿·가이드의 최초 저장 시 인증된 소유자를 고정한다.
+ * 소스·템플릿·문서와 연결 자료의 최초 저장 시 인증된 소유자를 고정한다.
  *
  * <p>소유자는 요청에서 받지 않는다. 기존 설치의 미이관 자료는 별도의 관리자 이관에서만 할당한다.
  */

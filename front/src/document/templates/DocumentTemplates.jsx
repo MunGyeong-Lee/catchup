@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
+import { WorkspaceContext, useUnsavedChanges } from '../../workspaceNavigation.js'
 import DocumentEditor from '../editor/DocumentEditor.jsx'
 import { copyTemplate, deleteTemplate, getTemplate, getTemplates, newTemplate, saveTemplate, templateTypes } from './documentTemplates.js'
 
@@ -14,7 +15,12 @@ function TemplateManager({ documentType, onApply }) {
   const [page, setPage] = useState(1)
   const [loaded, setLoaded] = useState(null)
   const result = loaded?.type === selectedType && loaded.page === page ? loaded.data : null
+  const { requestLeave } = useContext(WorkspaceContext)
   const [draft, setDraft] = useState(null)
+  const [baseline, setBaseline] = useState(null)
+  const structureChanged = draft?.structure !== baseline?.structure
+    && JSON.stringify(draft.structure) !== JSON.stringify(baseline.structure)
+  useUnsavedChanges(draft?.title !== baseline?.title || structureChanged)
   const [editorSession, setEditorSession] = useState(0)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -43,8 +49,16 @@ function TemplateManager({ documentType, onApply }) {
   // Saving a new template assigns its ID without starting another editing session.
   function openTemplate(template) {
     setEditorSession(session => session + 1)
+    setBaseline(template)
     setDraft(template)
     setMessage('')
+  }
+
+  function closeTemplate() {
+    setDraft(null)
+    setBaseline(null)
+    setMessage('')
+    reload()
   }
 
   function reload() {
@@ -56,17 +70,19 @@ function TemplateManager({ documentType, onApply }) {
   return <section aria-label="문서 템플릿">
     <h2>{templateTypes[selectedType]} 템플릿</h2>
     <p role="status">{message}</p>
-    <fieldset disabled={busy}>
+    <fieldset disabled={busy} inert={busy}>
       {draft ? <>
         <label>템플릿 이름 <input value={draft.title}
           onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
         <p>배치와 디자인만 저장합니다. 입력한 글과 표 안의 내용은 저장되지 않습니다.</p>
         <button type="button" disabled={!draft.title.trim()} onClick={() => run(async () => {
-          setDraft(await saveTemplate(draft))
+          const saved = await saveTemplate(draft)
+          setBaseline(saved)
+          setDraft(saved)
           setMessage('저장했습니다.')
           reload()
         })}>저장</button>
-        <button type="button" onClick={() => { setDraft(null); setMessage(''); reload() }}>목록</button>
+        <button type="button" onClick={() => requestLeave(closeTemplate)}>목록</button>
         <DocumentEditor key={editorSession} content={draft.structure}
           onChange={structure => setDraft({ ...draft, structure })} />
       </> : <>

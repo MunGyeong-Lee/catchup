@@ -10,7 +10,6 @@ import AccountField from './AccountField.jsx'
 import './SessionGate.css'
 
 const rememberedEmailKey = 'catchup.rememberedEmail'
-const documentsEnabled = import.meta.env.VITE_CATCHUP_DOCUMENTS_ENABLED === 'true'
 
 function readRememberedEmail() {
   try {
@@ -138,7 +137,7 @@ export default function SessionGate({ children, takeSocialCallback }) {
     check.current?.abort()
     resetSessionRevision()
     // A null state only starts verification. Wait for its result before clearing a live account.
-    if (next && documentsEnabled) {
+    if (next) {
       const previous = previousAccount.current
       previousAccount.current = next.user
       if (previous && (previous.user_id !== next.user?.user_id || previous.expires_at !== next.user?.expires_at)) {
@@ -252,7 +251,7 @@ export default function SessionGate({ children, takeSocialCallback }) {
   }
 
   if (user) {
-    const sessionKey = documentsEnabled ? user.user_id + ':' + user.expires_at : user.user_id
+    const sessionKey = user.user_id + ':' + user.expires_at
     return <SessionContext.Provider key={sessionKey + (session.merged ? '-merged' : '')} value={{
       user, logout, loggingOut, logoutFailed, initialToast: session.initialToast, openSocial: () => setShowSocial(true),
     }}>

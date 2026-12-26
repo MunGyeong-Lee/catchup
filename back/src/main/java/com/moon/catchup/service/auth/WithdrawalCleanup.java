@@ -39,8 +39,7 @@ public class WithdrawalCleanup {
                     if ("ai".equals(target)) {
                         this.credentialRepository.deleteCredentials(owner);
                     } else if (!this.withdrawalRepository.referenced(target)) {
-                        if (!target.matches("guid-images/[1-9][0-9]*/[0-9a-f-]{36}[.]png")
-                                && !UUID.fromString(target).toString().equals(target)) {
+                        if (!UUID.fromString(target).toString().equals(target)) {
                             throw new IllegalArgumentException();
                         }
                         this.attachmentStorage.delete(target);

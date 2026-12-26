@@ -10,7 +10,6 @@ import com.moon.catchup.domain.ai.AiConnectionCredentialsVo.State;
 import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository.LockedConnection;
-import com.moon.catchup.repository.ai.AiConnectionCredentialRepository.LockedInstallation;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -248,33 +247,6 @@ public class AiAccountConnectionService {
     public AiAccountConnectionStatus refresh(UUID localUserId, UUID connectionId) throws InterruptedException {
         return this.aiConnectionCredentialRepository.withLock(connectionId,
                 connection -> getStatus(this.refreshCredentials(connection, localUserId, connectionId)));
-    }
-
-    /**
-     * 보호된 현재 설치 연결에서 플랜 권한을 확인한 뒤 내부 제공자 작업을 실행한다.
-     *
-     * <p>설치 잠금과 연결 잠금을 순서대로 유지해 실행 중 계정 전환과 해제를 막는다.
-     * 작업은 토큰을 반환하거나 기록하지 않고 제공자 요청에만 사용해야 한다.
-     *
-     * @param operation 검증된 액세스 토큰으로 실행할 내부 제공자 작업
-     * @param <T> 제공자 작업 결과의 타입
-     * @return 제공자 작업 결과
-     * @throws ApiException 현재 연결이 없거나 사용 권한 또는 자격을 확보할 수 없는 경우
-     * @throws InterruptedException 잠금 대기 또는 토큰 갱신이 중단된 경우
-     */
-    protected <T> T withCurrentPlanAccess(Function<String, T> operation) throws InterruptedException {
-        try (LockedInstallation ignored = this.aiConnectionCredentialRepository.tryLockInstallation()
-                .orElseThrow(() -> new ApiException(ErrorCode.AI_CONNECTION_BUSY))) {
-            AiInstallationConnectionVo installation = this.aiConnectionCredentialRepository.loadInstallation()
-                    .filter(saved -> saved.getConnectionId() != null)
-                    .filter(saved -> CurrentUser.id() == null || CurrentUser.id().equals(saved.getLocalUserId()))
-                    .orElseThrow(() -> new ApiException(ErrorCode.AI_CONNECTION_NOT_REGISTERED));
-            UUID connectionId = installation.getConnectionId();
-            UUID localUserId = installation.getLocalUserId();
-            return this.withPlanAccess(localUserId, connectionId, operation);
-        } catch (IllegalStateException e) {
-            throw new ApiException(ErrorCode.AI_CONNECTION_UNAVAILABLE);
-        }
     }
 
     /**

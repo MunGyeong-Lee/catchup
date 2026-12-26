@@ -8,7 +8,6 @@ import com.moon.catchup.domain.document.DocumentType;
 import com.moon.catchup.service.document.DocumentTemplateService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,7 +23,6 @@ import org.springframework.web.bind.annotation.RestController;
 /** 자유배치 템플릿 관리와 독립 복사 요청을 처리한다. */
 @RestController
 @RequestMapping("/api/templates")
-@ConditionalOnProperty(name = "catchup.documents.enabled", havingValue = "true")
 @RequiredArgsConstructor
 public class DocumentTemplateController implements DocumentTemplateDocs {
     private final DocumentTemplateService documentTemplateService;

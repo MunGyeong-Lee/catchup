@@ -1,5 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { WorkspaceContext, useListPage, useUnsavedChanges } from '../../workspaceNavigation.js'
+import { AiConnectionPanel } from '../../AiConnectionPanel.jsx'
 import ListPagination from '../../ListPagination.jsx'
 import DocumentEditor from '../editor/DocumentEditor.jsx'
 import { copyTemplate } from '../templates/documentTemplates.js'
@@ -38,6 +39,20 @@ export default function DocumentWorkspace(props) {
   return <WorkspaceSession {...props} initial={initial} />
 }
 
+function ChatSettings({ onClose }) {
+  const dialog = useRef(null)
+  useLayoutEffect(() => {
+    const element = dialog.current
+    element.showModal()
+    return () => element.close()
+  }, [])
+  return <dialog ref={dialog} className="document-source-dialog" aria-label="AI 설정"
+    onCancel={event => { event.preventDefault(); onClose() }}>
+    <button type="button" onClick={onClose}>문서로 돌아가기</button>
+    <AiConnectionPanel />
+  </dialog>
+}
+
 function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify, guideChange, dismissGuide }) {
   const { navigate, back, leave } = useContext(WorkspaceContext)
   const [draft, setDraft] = useState(initial)
@@ -47,6 +62,7 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
   const [popup, setPopup] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [showChatSettings, setShowChatSettings] = useState(false)
   const [message, setMessage] = useState('')
   const [previews, setPreviews] = useState({})
   const [titleEdited, setTitleEdited] = useState(Boolean(initial.documentId))
@@ -227,6 +243,7 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
         onClick={() => save()}>저장</button>
     </header>
     {error && <p role="alert">{error}</p>}
+    {showChatSettings && <ChatSettings onClose={() => setShowChatSettings(false)} />}
     {local.error && <p role="alert">브라우저 임시 저장을 사용할 수 없어요.</p>}
     {recovery && <div role="alert">임시 저장한 ‘{recovery.title}’ 문서가 있어요.
       <button onClick={() => {
@@ -255,7 +272,12 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
             {item.options?.map(option => <button key={option} disabled={chat.pending} onClick={() => send(option)}>{option}</button>)}
           </div>)}
         </div>
-        {chat.error && <p role="alert">{chat.error}</p>}
+        {chat.error && <>
+          <p role="alert">{chat.error.text}</p>
+          {chat.error.showSettings && <button onClick={() => setShowChatSettings(true)}>AI 설정으로 이동</button>}
+          {chat.retry && <button disabled={chat.pending}
+            onClick={() => chat.retry(draft, context)}>대화 다시 시도</button>}
+        </>}
         {chat.undo && <button onClick={chat.undo}>AI 수정 취소</button>}
         <form onSubmit={event => { event.preventDefault(); send(message) }}>
           <textarea aria-label="메시지" placeholder="메시지 입력" value={message} onChange={event => setMessage(event.target.value)} />

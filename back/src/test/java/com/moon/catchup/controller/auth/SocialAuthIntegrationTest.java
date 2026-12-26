@@ -167,7 +167,7 @@ public class SocialAuthIntegrationTest {
     }
 
     /**
-     * 실행 중인 생성 작업을 보호하고 완료 후 본인 자료만 삭제한다. 외부 저장소 실패는 커밋 뒤 재시도한다.
+     * 진행 중인 업로드을 보호하고 완료 후 본인 자료만 삭제한다. 외부 저장소 실패는 커밋 뒤 재시도한다.
      * @throws Exception HTTP 통신 실패
      */
     @Test
@@ -189,40 +189,19 @@ public class SocialAuthIntegrationTest {
         try {
             this.createAttachment(owner, key);
             this.createAttachment(other, otherKey);
-            Long guidId = this.jdbcTemplate.queryForObject("""
-                    INSERT INTO guids(owner_id, guid_type, title, status, content)
-                    VALUES (?, 'RESUME', 'sample', 'DRAFT', '{}') RETURNING guid_id
-                    """, Long.class, owner);
-            UUID imageId = UUID.randomUUID();
-            this.jdbcTemplate.update("""
-                    INSERT INTO guid_versions(guid_id, title, content, reason, document_updated_at)
-                    VALUES (?, 'sample', CAST(? AS jsonb), 'INITIAL', now())
-                    """, guidId, "{\"images\":[{\"imageId\":\"" + imageId + "\"}]}");
-            this.jdbcTemplate.update("""
-                    INSERT INTO generation_jobs(job_id, guid_id, guid_title, requester_id, connection_id,
-                        requested_document_updated_at, input_snapshot, target_key, status, revision)
-                    VALUES (?, ?, 'sample', ?, ?, now(), '{}', '[1]', 'RUNNING', 1)
-                    """, UUID.randomUUID(), guidId, owner, UUID.randomUUID());
+            this.jdbcTemplate.update("INSERT INTO upload_attempts(request_id, object_keys, owner_id) VALUES (?, ?, ?)",
+                UUID.randomUUID(), UUID.randomUUID().toString(), owner);
             assertThat(this.post("withdrawal/confirm", proof, session).statusCode()).isEqualTo(409);
             verify(this.attachmentStorage, never()).delete(anyString());
-            this.jdbcTemplate.update("""
-                    UPDATE generation_jobs SET status = 'FAILED', failure_reason = 'GENERATION_FAILED'
-                    WHERE requester_id = ?
-                    """, owner);
+            this.jdbcTemplate.update("DELETE FROM upload_attempts WHERE owner_id = ? AND completed_at IS NULL", owner);
             doThrow(new IllegalStateException()).doNothing().when(this.attachmentStorage).delete(key);
             assertThat(this.post("withdrawal/confirm", proof, session).statusCode()).isEqualTo(202);
-            assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM generation_jobs WHERE requester_id = ?",
-                    Integer.class, owner)).isZero();
-            assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM guid_versions WHERE guid_id = ?",
-                    Integer.class, guidId)).isZero();
             assertThat(this.jdbcTemplate.queryForObject("SELECT count(*) FROM attachments WHERE object_key = ?",
                     Integer.class, otherKey)).isOne();
             assertThat(this.withdrawalCleanup.clean(owner)).isTrue();
             verify(this.attachmentStorage, never()).delete(otherKey);
-            verify(this.attachmentStorage).delete("guid-images/" + guidId + "/" + imageId + ".png");
         } finally {
-            this.jdbcTemplate.update("DELETE FROM generation_jobs WHERE requester_id = ?", owner);
-            this.jdbcTemplate.update("DELETE FROM guids WHERE owner_id = ?", owner);
+            this.jdbcTemplate.update("DELETE FROM upload_attempts WHERE owner_id = ? AND completed_at IS NULL", owner);
             this.jdbcTemplate.update("DELETE FROM attachments WHERE object_key IN (?, ?)", key, otherKey);
             this.jdbcTemplate.update("DELETE FROM sources WHERE owner_id IN (?, ?)", owner, other);
             this.jdbcTemplate.update("DELETE FROM catchup_users WHERE user_id = ?", other);

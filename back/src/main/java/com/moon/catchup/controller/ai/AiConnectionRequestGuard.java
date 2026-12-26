@@ -1,7 +1,6 @@
 package com.moon.catchup.controller.ai;
 
 import java.io.IOException;
-import java.util.Set;
 
 import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
@@ -25,7 +24,7 @@ import org.springframework.web.util.pattern.PathPattern;
 import org.springframework.web.util.pattern.PathPatternParser;
 
 /**
- * 연결 관리와 생성 접수·조회 API의 루프백 접속과 브라우저 출처를 본문 바인딩 전에 검사한다.
+ * 연결 관리 API의 루프백 접속과 브라우저 출처를 본문 바인딩 전에 검사한다.
  *
  * <p>실제 백엔드 포트와 Vite 프록시가 사용하는 로컬 프론트 포트만 허용한다.
  * 변경 요청에는 같은 Host의 Origin과 커스텀 헤더를 요구해 브라우저 폼과
@@ -41,12 +40,6 @@ public class AiConnectionRequestGuard extends OncePerRequestFilter {
             PathPatternParser.defaultInstance.parse("/api/ai/connection/reauthentication");
     private static final PathPattern SIGN_IN =
             PathPatternParser.defaultInstance.parse("/api/ai/connection/sign-ins/{signInId}");
-    private static final PathPattern GENERATION =
-            PathPatternParser.defaultInstance.parse("/api/documents/{documentId}/generation-jobs");
-    private static final PathPattern JOB_LIST = PathPatternParser.defaultInstance.parse("/api/generation-jobs");
-    private static final PathPattern JOB_EVENTS = PathPatternParser.defaultInstance.parse("/api/generation-jobs/events");
-    private static final PathPattern GENERATION_STATUS =
-            PathPatternParser.defaultInstance.parse("/api/generation-jobs/{jobId}");
     private final int frontendPort;
     private final HandlerExceptionResolver handlerExceptionResolver;
 
@@ -62,7 +55,7 @@ public class AiConnectionRequestGuard extends OncePerRequestFilter {
     }
 
     /**
-     * MVC와 같은 경로 패턴으로 관리 및 생성 접수·조회 요청만 선별한다.
+     * MVC와 같은 경로 패턴으로 연결 관리 요청만 선별한다.
      * GET에 대응하는 HEAD도 같은 조회 정책을 적용하고 제공자 콜백은 검사하지 않는다.
      * @param request 서블릿 요청
      * @param response 보호 경로에서 캐시를 금지할 응답
@@ -75,27 +68,18 @@ public class AiConnectionRequestGuard extends OncePerRequestFilter {
             throws ServletException, IOException {
         PathContainer path = RequestPath.parse(request.getRequestURI(), request.getContextPath()).pathWithinApplication();
         String method = request.getMethod();
-        boolean generation = "POST".equals(method) && GENERATION.matches(path);
         boolean bodylessRequest = switch (method) {
-            case "GET", "HEAD" -> CONNECTION.matches(path) || GENERATION_STATUS.matches(path) || JOB_LIST.matches(path);
+            case "GET", "HEAD" -> CONNECTION.matches(path);
             case "DELETE" -> CONNECTION.matches(path) || REGISTRATION.matches(path) || SIGN_IN.matches(path);
             case "POST" -> CONNECTION.matches(path) || REAUTHENTICATION.matches(path);
             default -> false;
         };
-        if (generation || bodylessRequest) {
+        if (bodylessRequest) {
             try {
                 LocalRequestPolicy.validate(request, response, this.frontendPort);
                 request.setAttribute(LocalRequestPolicy.class.getName(), Boolean.TRUE);
-                if (request.getQueryString() != null) {
-                    Set<String> allowed = JOB_LIST.matches(path) ? Set.of("page_number", "page_size")
-                            : JOB_EVENTS.matches(path) ? Set.of("after") : Set.of();
-                    if (allowed.isEmpty() || !allowed.containsAll(request.getParameterMap().keySet())
-                            || request.getParameterMap().values().stream().anyMatch(values -> values.length != 1)) {
-                        throw new ApiException(ErrorCode.INVALID_REQUEST);
-                    }
-                }
-                if (bodylessRequest && (request.getContentLengthLong() > 0
-                        || request.getHeader(HttpHeaders.TRANSFER_ENCODING) != null)) {
+                if (request.getQueryString() != null || request.getContentLengthLong() > 0
+                        || request.getHeader(HttpHeaders.TRANSFER_ENCODING) != null) {
                     throw new ApiException(ErrorCode.INVALID_REQUEST);
                 }
             } catch (ApiException exception) {

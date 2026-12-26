@@ -15,7 +15,7 @@ import com.moon.catchup.repository.auth.WithdrawalRepository;
 import com.moon.catchup.storage.source.SourceAttachmentStorage;
 import org.junit.jupiter.api.Test;
 
-/** S3 정리 재시도와 가이드 소유권 경계를 확인한다. */
+/** S3 정리 재시도와 첨부 소유권 경계를 확인한다. */
 public class WithdrawalCleanupTest {
     /** 실패한 항목만 유지하고 다른 계정이 참조하는 키는 삭제하지 않는다. */
     @Test
@@ -25,14 +25,12 @@ public class WithdrawalCleanupTest {
         WithdrawalCleanup cleanup = new WithdrawalCleanup(queue, mock(AiConnectionCredentialRepository.class), storage);
         UUID owner = UUID.randomUUID();
         String key = UUID.randomUUID().toString();
-        String image = "guid-images/1/" + UUID.randomUUID() + ".png";
         String shared = UUID.randomUUID().toString();
-        when(queue.targets(owner)).thenReturn(List.of(key, image, shared)).thenReturn(List.of(key));
+        when(queue.targets(owner)).thenReturn(List.of(key, shared)).thenReturn(List.of(key));
         when(queue.referenced(shared)).thenReturn(true);
         doThrow(new IllegalStateException()).doNothing().when(storage).delete(key);
         assertThat(cleanup.clean(owner)).isFalse();
         verify(queue, never()).finish(owner, key);
-        verify(storage).delete(image);
         verify(storage, never()).delete(shared);
         assertThat(cleanup.clean(owner)).isTrue();
         verify(queue).finish(owner, key);

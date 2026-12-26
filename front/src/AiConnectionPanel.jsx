@@ -13,7 +13,7 @@ const connectionLabels = {
   REVOKED: 'ChatGPT 연결이 해제됐어요.',
 }
 
-const usageLimitMessage = '최근 생성 요청에서 ChatGPT 사용 한도에 도달했어요. 사용량을 확인한 뒤 가이드에서 다시 시도해 주세요.'
+const usageLimitMessage = '최근 AI 요청에서 ChatGPT 사용 한도에 도달했어요. 사용량을 확인한 뒤 문서 대화, 소스 추출 또는 레퍼런스 분석을 다시 시도해 주세요.'
 
 const operationLabels = {
   SIGNING_IN: '기본 브라우저에서 ChatGPT 연결을 승인하거나 취소해 주세요.',
@@ -46,56 +46,18 @@ function useAiConnection() {
   return { ...view, connection }
 }
 
-export function AiSettings({ onBack }) {
+export function AiSettings() {
   return (
     <main className="career-library-content">
       <div className="career-library-heading">
         <h1 tabIndex={-1} autoFocus>AI 설정</h1>
-        {onBack && <button type="button" onClick={onBack}>가이드 편집으로 돌아가기</button>}
       </div>
       <AiConnectionPanel />
     </main>
   )
 }
 
-export function GuideGenerationActions({ disabled, target, onOpenSettings, onRegenerate, generatedPortfolio, missingBrief }) {
-  const { status, error } = useAiConnection()
-  const pending = isAiConnectionPending(status)
-  // 생성 접수 시 서버가 갱신 가능한 연결과 플랜 권한을 최종 확인한다.
-  const retryLimit = status?.usageLimitReached && !pending
-  const unavailable = !error && (pending || (!retryLimit && !status?.generationAvailable && status?.connectionStatus !== 'REFRESH_REQUIRED'))
-  let message = null
-  if (error) message = requestErrors[error]
-  else if (pending) message = operationLabels[status.operationStatus]
-  else if (retryLimit) message = usageLimitMessage
-  else if (disconnectedStatuses.has(status?.connectionStatus)) {
-    message = '초안을 생성하려면 AI 설정에서 ChatGPT 계정을 연결해 주세요.'
-  } else if (status && unavailable) message = connectionLabels[status.connectionStatus]
-
-
-  return (
-    <>
-      {message && (
-        <SectionMessage kind={retryLimit ? 'warning' : 'info'}>
-          {message}{' '}
-          <button type="button" disabled={disabled} onClick={onOpenSettings}>AI 설정으로 이동</button>
-        </SectionMessage>
-      )}
-      {!generatedPortfolio && <button type="submit" value="ALL" disabled={disabled || unavailable || missingBrief}>
-        {retryLimit ? '전체 생성 재시도' : '전체 생성'}
-      </button>}
-      {(!generatedPortfolio || target) && <button type="submit" value="SELECTED"
-        disabled={disabled || unavailable || missingBrief || !target}>
-        {retryLimit ? '선택 생성 재시도' : '선택 생성'}
-      </button>}
-      {onRegenerate && <button type="button" disabled={disabled || unavailable} onClick={onRegenerate}>
-        {retryLimit ? 'AI 재생성 재시도' : 'AI 재생성'}
-      </button>}
-    </>
-  )
-}
-
-function AiConnectionPanel() {
+export function AiConnectionPanel() {
   const { status, action, error, connection } = useAiConnection()
   const resetDialog = useRef(null)
   const [resetComplete, setResetComplete] = useState(false)
@@ -133,7 +95,7 @@ function AiConnectionPanel() {
     <section className="ai-connection-panel ui-panel" aria-labelledby="ai-connection-heading">
       <div role="status">
         <h2 id="ai-connection-heading">ChatGPT 연결</h2>
-        <p>초안 생성에는 ChatGPT 플랜 사용량이 차감되며, 한도에 도달하면 생성이 제한될 수 있어요.</p>
+        <p>문서 대화, 소스 추출, 레퍼런스 분석은 ChatGPT 플랜 사용량을 차감해요.</p>
         {status && !error && (
           <p className="ai-connection-state" data-ready={status.connectionStatus === 'READY'}>
             {connectionLabels[status.connectionStatus]}
@@ -184,7 +146,7 @@ function AiConnectionPanel() {
         <h2 id="reset-ai-title">연결 정보를 초기화할까요?</h2>
         <div id="reset-ai-description">
           <p>이 기기에 저장된 인증 토큰과 Client ID를 삭제해요. 다음에 연결하면 새 앱으로 등록돼요.</p>
-          <p>문서와 생성 이력은 유지돼요. ChatGPT의 외부 앱 목록에는 기존 항목이 남을 수 있어요.</p>
+          <p>저장한 문서는 유지돼요. ChatGPT의 외부 앱 목록에는 기존 항목이 남을 수 있어요.</p>
         </div>
         <div className="confirmation-actions">
           <button type="button" onClick={() => resetDialog.current.close()}>취소</button>

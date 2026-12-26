@@ -49,11 +49,3 @@ public은 검색 경로를 변경해도 사용할 수 없다. 권한이 제한�
 
 검증 설정은 isolated.yml만 사용한다. 운영 application.yml의 공통 바인딩을 변경할 때 검증 설정도
 대조한다. 실계정 LiveAiAccount 호출은 중단하며 실제 S3·AI 연동은 검증에 사용하지 않는다.
-
-### 브라우저 전용 SSE 검증
-
-인증된 합성 계정(`@example.test`)의 세션과 프록시 토큰을 사용해 본문 없이
-`POST /api/test/generation-event`를 호출한다. 응답은 200이며 `response.job_id`,
-`response.event_id`, `response.status`(`SUCCEEDED`), `response.application_status`(`EDIT_CONFLICT`)를 담는다.
-완료 행만 저장하고 실제 커밋 후 알림 경로를 사용한다. 작업 큐와 AI·S3는 호출하지 않는다.
-일반 JUnit 및 운영 앱은 이 컨트롤러를 등록하지 않는다.

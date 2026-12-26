@@ -1,11 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canApplyGuide, guideSaved, personalInstructions } from '../src/guideSource.js'
-
-test('personal settings contribute instructions without embedding reference originals', () => {
-  assert.equal(personalInstructions({ tone: ' 명료하게 ', rules: '사실만', references: [9] }),
-    '문체 · 명료하게\n작성 방향 · 사실만')
-})
+import { canApplyGuide, guideSaved } from '../src/guideSource.js'
 
 test('declining document review only sends the saved source and selected IDs', t => {
   globalThis.window = new EventTarget()

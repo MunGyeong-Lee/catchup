@@ -50,7 +50,7 @@ public class DocumentModelIntegrationTest {
     @AfterEach
     public void deleteFixtures() {
         this.jdbcTemplate.update("DELETE FROM documents WHERE owner_id = ?", this.ownerId);
-        this.jdbcTemplate.update("DELETE FROM templates_v2 WHERE owner_id = ?", this.ownerId);
+        this.jdbcTemplate.update("DELETE FROM templates WHERE owner_id = ?", this.ownerId);
         this.jdbcTemplate.update("DELETE FROM sources WHERE owner_id IN (?, ?)", this.ownerId, this.otherId);
         this.jdbcTemplate.update("DELETE FROM catchup_users WHERE user_id IN (?, ?)", this.ownerId, this.otherId);
     }
@@ -63,7 +63,7 @@ public class DocumentModelIntegrationTest {
         DocumentEntity document = DocumentEntity.builder().title("복사")
                 .documentType(DocumentType.RESUME).templateId(template.getId()).content(this.pages).build();
         this.persist(document);
-        this.jdbcTemplate.update("DELETE FROM templates_v2 WHERE template_id = ?", template.getId());
+        this.jdbcTemplate.update("DELETE FROM templates WHERE template_id = ?", template.getId());
         Long id = document.getId();
         DocumentEntity stale = this.entityManager.find(DocumentEntity.class, id);
         assertNull(stale.getTemplateId());

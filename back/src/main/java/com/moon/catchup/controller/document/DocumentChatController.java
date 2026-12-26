@@ -19,7 +19,6 @@ import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -30,7 +29,6 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 /** 요청자의 인증 범위를 유지하며 한 턴의 문서 대화를 SSE로 전송한다. */
 @RestController
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "catchup.documents.enabled", havingValue = "true")
 public class DocumentChatController implements DocumentChatDocs {
     private final DocumentChatService documentChatService;
     private final AuthService authService;

@@ -9,10 +9,14 @@ import com.moon.catchup.common.http.ApiException;
 import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.common.security.CurrentUser;
 import com.moon.catchup.common.security.SessionToken;
+import com.moon.catchup.domain.ai.AiAccountConnectionStatus;
+import com.moon.catchup.domain.ai.AiConnectionManagementVo;
+import com.moon.catchup.domain.ai.AiConnectionOperationStatus;
 import com.moon.catchup.domain.auth.SessionEntity;
 import com.moon.catchup.domain.auth.UserSessionVo;
 import com.moon.catchup.repository.auth.SessionRepository;
-import com.moon.catchup.service.ai.OpenAiParagraphGenerationProvider;
+import com.moon.catchup.service.ai.AiConnectionManagementService;
+import com.moon.catchup.service.ai.AiParagraphGenerationProvider;
 import com.moon.catchup.service.auth.AuthService;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -34,17 +38,58 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /** 격리 DB와 실제 인증 쿠키로 HTTP 스트림을 검증하고 AI 추론은 대역으로 교체한다. */
 @ExtendWith(OutputCaptureExtension.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"catchup.test.legacy=false", "catchup.documents.enabled=true"})
+        properties = "catchup.test.legacy=false")
 public class DocumentChatIntegrationTest {
     @LocalServerPort private int port;
     @Autowired private SessionToken sessionToken;
     @Autowired private AuthService authService;
     @Autowired private SessionRepository sessionRepository;
-    @MockitoBean private OpenAiParagraphGenerationProvider provider;
+    @MockitoBean private AiParagraphGenerationProvider provider;
+
+    @MockitoBean private AiConnectionManagementService aiConnectionManagementService;
+    @Autowired private JsonMapper jsonMapper;
+
+    /** 생성 작업이 없는 앱에서도 연결의 한도 표시와 문서 API 계약을 유지한다. */
+    @Test
+    public void exposesConnectionStatusWithoutGenerationJobs() throws Exception {
+        String token = this.createToken(this.createOwner(), 600);
+        String origin = "http://127.0.0.1:" + this.port;
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            for (boolean limited : new boolean[]{true, false}) {
+                when(this.aiConnectionManagementService.getStatus()).thenReturn(AiConnectionManagementVo.of(
+                        AiAccountConnectionStatus.READY, AiConnectionOperationStatus.IDLE, limited));
+                HttpRequest request = HttpRequest.newBuilder(URI.create(origin + "/api/ai/connection"))
+                        .header("Origin", origin).header("X-Catchup-Request", "1")
+                        .header("Cookie", SessionToken.COOKIE + "=" + token).build();
+                HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                assertThat(response.statusCode()).isEqualTo(200);
+                JsonNode status = this.jsonMapper.readTree(response.body()).path("response");
+                assertThat(status.path("connectionStatus").asString()).isEqualTo("READY");
+                assertThat(status.path("generationAvailable").booleanValue()).isEqualTo(!limited);
+                assertThat(status.has("usageLimitReached")).isEqualTo(limited);
+                if (limited) assertThat(status.path("usageLimitReached").booleanValue()).isTrue();
+            }
+            HttpRequest docs = HttpRequest.newBuilder(URI.create(origin + "/v3/api-docs"))
+                    .header("Cookie", SessionToken.COOKIE + "=" + token).build();
+            HttpResponse<String> response = client.send(docs, HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(200);
+            JsonNode api = this.jsonMapper.readTree(response.body());
+            assertThat(api.path("paths").propertyNames()).contains("/api/documents", "/api/documents/chat", "/api/templates")
+                    .noneMatch(path -> path.contains("generation-jobs") || path.contains("writing-preferences")
+                            || path.contains("/versions") || path.contains("/references"));
+            assertThat(api.path("paths").path("/api/auth/social/{provider}/callback").path("post")
+                    .path("description").asString()).contains("sources, templates, documents")
+                    .doesNotContain("guides", "jobs");
+            assertThat(api.at("/components/schemas/AiConnectionStatusResponse/properties/usageLimitReached/description")
+                    .asString()).contains("명시적 AI 한도 오류", "재시도", "서버 재기동", "프로세스 간 공유하지 않습니다");
+        }
+    }
 
     @Test
     public void streamsUnsavedDocumentAndRejectsMissingSession(CapturedOutput logs) throws Exception {

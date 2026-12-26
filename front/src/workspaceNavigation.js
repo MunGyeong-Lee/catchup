@@ -2,9 +2,16 @@ import { createContext, useCallback, useContext, useLayoutEffect, useRef, useSta
 
 export const WorkspaceContext = createContext(null)
 
+// A history entry from a retired screen cannot safely identify a new document.
+function restoreLocation(location) {
+  if (['sources', 'documents', 'templates', 'ai'].includes(location.tab)
+    && ['list', 'source-new', 'source-edit', 'source-detail', 'document'].includes(location.screen)) return location
+  return { userId: location.userId, index: location.index, tab: 'sources', category: '', pages: {}, screen: 'list', id: null }
+}
+
 function initialLocation(userId) {
   const previous = window.history.state?.catchup
-  if (previous?.userId === userId) return previous
+  if (previous?.userId === userId) return restoreLocation(previous)
   return { userId, index: 0, tab: 'sources', category: '', pages: {}, screen: 'list', id: null }
 }
 
@@ -15,7 +22,7 @@ export function useWorkspaceNavigation(userId) {
   const setDirty = useCallback(value => { dirty.current = value }, [])
   const restoring = useRef(null)
   const leaving = useRef(false)
-  const [pendingDelta, setPendingDelta] = useState(null)
+  const [pendingLeave, setPendingLeave] = useState(null)
 
   const navigate = useCallback((changes, replace = false) => {
     const previous = current.current
@@ -37,7 +44,8 @@ export function useWorkspaceNavigation(userId) {
       // popstate fires after traversal. Return to the editor entry before asking, keeping its draft mounted.
       const delta = target.index - current.current.index
       if (restoring.current !== null && delta === 0) {
-        setPendingDelta(restoring.current)
+        const pendingDelta = restoring.current
+        setPendingLeave(() => () => leave(pendingDelta))
         restoring.current = null
         return
       }
@@ -47,22 +55,31 @@ export function useWorkspaceNavigation(userId) {
         return
       }
       leaving.current = false
-      current.current = target
-      setLocation(target)
+      current.current = restoreLocation(target)
+      setLocation(current.current)
     }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [userId])
 
   function leave(delta = -1) {
-    setPendingDelta(null)
+    setPendingLeave(null)
     leaving.current = true
     window.history.go(delta)
   }
 
+  function requestLeave(action) {
+    if (dirty.current) setPendingLeave(() => action)
+    else action()
+  }
+
   function back() {
-    if (dirty.current) setPendingDelta(-1)
-    else leave()
+    requestLeave(() => leave())
+  }
+
+  function confirmLeave() {
+    setPendingLeave(null)
+    pendingLeave()
   }
 
   const setPage = useCallback((tab, page) => {
@@ -70,7 +87,7 @@ export function useWorkspaceNavigation(userId) {
     navigate({ pages: { ...previous.pages, [tab]: page } }, true)
   }, [navigate])
 
-  return { location, navigate, back, leave, setDirty, setPage, pendingDelta, cancel: () => setPendingDelta(null) }
+  return { location, navigate, back, leave, setDirty, setPage, requestLeave, pendingLeave, confirmLeave, cancel: () => setPendingLeave(null) }
 }
 
 export function useListPage(tab) {
