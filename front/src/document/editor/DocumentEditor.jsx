@@ -1,12 +1,12 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
-import { preload } from 'react-dom'
 import { clamp, mm } from '../../freeformLayout.js'
 import { createEditorState, editorReducer, pageLayout, validCells } from './editorReducer.js'
 import { reconcileEditorState } from './editorHistory.js'
 import { documentFontFamily, loadDocumentFonts } from './editorFonts.js'
-import sansUrl from '../../../../back/src/main/resources/fonts/noto-sans-kr/NotoSansKR-Regular.ttf?url'
-import serifUrl from '../../../../back/src/main/resources/fonts/nanum-myeongjo/NanumMyeongjo-Regular.ttf?url'
-import monoUrl from '../../../../back/src/main/resources/fonts/nanum-gothic-coding/NanumGothicCoding-Regular.ttf?url'
+// Vite 개발 서버가 front 밖의 세 파일만 허용하도록 등록한다. 실제 글꼴 요청은 CSS에 맡긴다.
+import '../../../../back/src/main/resources/fonts/noto-sans-kr/NotoSansKR-Regular.ttf?url'
+import '../../../../back/src/main/resources/fonts/nanum-myeongjo/NanumMyeongjo-Regular.ttf?url'
+import '../../../../back/src/main/resources/fonts/nanum-gothic-coding/NanumGothicCoding-Regular.ttf?url'
 import serifLicense from '../../../../back/src/main/resources/fonts/nanum-myeongjo/OFL.txt?url&no-inline'
 import monoLicense from '../../../../back/src/main/resources/fonts/nanum-gothic-coding/OFL.txt?url&no-inline'
 import BlockContent from './BlockContent.jsx'
@@ -126,10 +126,6 @@ function CanvasBlock({ block, locked, selected, select, update, layout, resolveA
 
 // Pass the same content object emitted by onChange. Use a distinct React key for each document session.
 export default function DocumentEditor({ content, onChange, resolveAssetUrl, onSelectImage, onSelectionChange, lockedIds = [] }) {
-  // Explicit URL imports let Vite serve only these shared font assets outside front/.
-  for (const url of [sansUrl, serifUrl, monoUrl]) {
-    preload(url, { as: 'font', type: 'font/ttf', crossOrigin: 'anonymous' })
-  }
   const [fontStatus, setFontStatus] = useState('loading')
   useEffect(() => {
     let active = true
