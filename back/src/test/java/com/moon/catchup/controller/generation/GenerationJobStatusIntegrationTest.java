@@ -194,42 +194,38 @@ public class GenerationJobStatusIntegrationTest {
         }
     }
 
-    /** 같은 연결에서 한도 초과 후 일반 실패가 발생해도 성공할 때까지 안내를 유지한다. */
+    /** 저장된 작업의 한도 오류나 성공으로 현재 프로세스의 안내를 복원하지 않는다. */
     @Test
-    public void clearsUsageLimitOnlyAfterSuccessfulGeneration() {
+    public void ignoresStoredGenerationHistory() {
         when(this.aiConnectionCredentialRepository.loadInstallation())
                 .thenReturn(Optional.of(AiInstallationConnectionVo.of(this.requesterId, this.connectionId)));
         AiAccountIdentityVo identity = AiAccountIdentityVo.of(this.connectionId, this.requesterId, "issuer", "sub", "client");
         when(this.aiConnectionCredentialRepository.loadConnection(this.connectionId)).thenReturn(Optional.of(
                 AiConnectionCredentialsVo.of(identity, "access", "refresh", "id", Instant.now().plusSeconds(600),
                         Set.of("chatgpt.tokens.use.direct"))));
-        this.assertConnectionLimit(false);
+        this.assertNoConnectionLimit();
         for (GenerationJobFailureReason reason : List.of(GenerationJobFailureReason.USAGE_LIMIT_REACHED,
                 GenerationJobFailureReason.GENERATION_FAILED)) {
             GenerationJobEntity failedJob = this.createJob("generation_failure");
             failedJob.markRunning();
             failedJob.markFailed(reason);
             this.generationJobRepository.saveAndFlush(failedJob);
-            this.assertConnectionLimit(true);
-            assertThat(this.generationJobRepository.findLatestUsageLimitReached(this.requesterId, UUID.randomUUID()))
-                    .isEmpty();
-            assertThat(this.generationJobRepository.findLatestUsageLimitReached(UUID.randomUUID(), this.connectionId))
-                    .isEmpty();
+            this.assertNoConnectionLimit();
         }
         GenerationJobEntity successfulJob = this.createJob("applied");
         successfulJob.markRunning();
         successfulJob.markSucceeded(GenerationJobApplicationStatus.APPLIED, List.of("첫 번째 초안", "두 번째 초안"));
         this.generationJobRepository.saveAndFlush(successfulJob);
-        this.assertConnectionLimit(false);
+        this.assertNoConnectionLimit();
     }
 
     /** 현재 연결의 인증 상태와 생성 한도 안내를 실제 HTTP 응답에서 대조한다. */
-    private void assertConnectionLimit(boolean limited) {
+    private void assertNoConnectionLimit() {
         JsonNode status = this.send(HttpRequest.newBuilder(URI.create(this.origin + "/api/ai/connection")), 200)
                 .path("response");
         assertThat(status.path("connectionStatus").asString()).isEqualTo("READY");
-        assertThat(status.path("generationAvailable").asBoolean()).isEqualTo(!limited);
-        assertThat(status.path("usageLimitReached").asBoolean(false)).isEqualTo(limited);
+        assertThat(status.path("generationAvailable").asBoolean()).isTrue();
+        assertThat(status.has("usageLimitReached")).isFalse();
     }
 
     @Test
@@ -247,6 +243,8 @@ public class GenerationJobStatusIntegrationTest {
                 .containsExactlyInAnyOrder("job_id", "document_id", "requested_document_updated_at", "targets",
                         "status", "result", "failure", "quality");
         JsonNode schemas = api.at("/components/schemas");
+        assertThat(schemas.at("/AiConnectionStatusResponse/properties/usageLimitReached/description").asString())
+                .contains("명시적 AI 한도 오류", "재시도", "서버 재기동", "프로세스 간 공유하지 않습니다");
         assertThat(schemas.at("/GenerationQuality/properties").propertyNames())
                 .containsExactlyInAnyOrder("target", "detected", "remaining", "attempts");
         assertThat(schemas.at("/GenerationStatusTarget/properties").propertyNames())

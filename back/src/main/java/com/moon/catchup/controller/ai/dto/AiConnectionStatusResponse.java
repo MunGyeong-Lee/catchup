@@ -25,9 +25,12 @@ public final class AiConnectionStatusResponse {
     @Schema(description = "READY 상태이며 현재 연결에서 확인된 사용 한도 초과가 없으면 true입니다.")
     private final boolean generationAvailable;
 
-    /** 현재 연결에서 마지막 생성 요청으로 확인한 사용 한도 초과 여부 */
+    /** 현재 프로세스에서 확인한 계정·연결별 AI 사용 한도 초과 여부 */
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
-    @Schema(description = "한도 초과가 확인된 경우에만 true로 반환합니다. 같은 연결로 이후 접수한 생성 작업이 성공하면 해제됩니다.")
+    @Schema(description = "현재 프로세스에서 해당 계정과 연결의 명시적 AI 한도 오류만 true로 표시합니다. "
+            + "조회, 인증 성공, 일반 오류는 안내를 유지합니다. 재시도할 수 있으며 같은 연결의 AI 요청 성공, "
+            + "연결 해제, 로그아웃, 다른 계정으로 로그인 또는 서버 재기동 시 해제됩니다. 프로세스 간 공유하지 않습니다. "
+            + "동일 연결의 요청은 순서대로 처리하며 로그아웃이나 계정 전환 전 진행 중이던 요청의 늦은 결과는 반영하지 않습니다.")
     private final boolean usageLimitReached;
 
     /** 인증 시도 식별자 */

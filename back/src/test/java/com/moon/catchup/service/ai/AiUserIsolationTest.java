@@ -4,18 +4,27 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
+import com.moon.catchup.common.http.ApiException;
+import com.moon.catchup.common.http.ErrorCode;
 import com.moon.catchup.common.security.CurrentUser;
+import com.moon.catchup.common.security.SessionToken;
 import com.moon.catchup.domain.ai.AiAccountIdentityVo;
 import com.moon.catchup.domain.ai.AiConnectionCredentialsVo;
 import com.moon.catchup.domain.ai.AiConnectionManagementVo;
@@ -23,15 +32,20 @@ import com.moon.catchup.domain.ai.AiConnectionOperationStatus;
 import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
 import com.moon.catchup.domain.auth.SessionRevoked;
 import com.moon.catchup.domain.auth.UserSessionVo;
+import com.moon.catchup.repository.ai.AiConnectionCredentialRepository;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository.LockedInstallation;
 import com.moon.catchup.repository.ai.LocalAiConnectionCredentialRepository;
-import com.moon.catchup.repository.generation.GenerationJobRepository;
 import com.moon.catchup.service.auth.AuthService;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 /** 같은 OS 계정에서 실행해도 인증 파일과 비동기 로그인 진행 상태는 Catchup 사용자별로 분리된다. */
@@ -68,6 +82,66 @@ public class AiUserIsolationTest {
         assertThat(repository.loadInstallation()).isPresent();
         this.login(this.first);
         assertThat(repository.loadInstallation()).isEmpty();
+    }
+
+    /** 격리 서버의 인증 필터와 로그인 커밋을 거쳐 계정 교체를 검증한다. */
+    @Nested
+    @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "catchup.test.legacy=false")
+    public class AccountSwitch {
+        @Autowired private AuthService authService;
+        @Autowired private SessionToken sessionToken;
+        @Autowired private AiAccountConnectionService aiAccountConnectionService;
+        @Autowired private AiConnectionCredentialRepository aiConnectionCredentialRepository;
+        @Autowired private JdbcTemplate jdbcTemplate;
+        @LocalServerPort private int port;
+        private final String password = UUID.randomUUID().toString();
+
+        /** 같은 계정 로그인은 안내를 유지하고 로그아웃 없이 다른 계정으로 전환 후 복귀하면 해제한다. */
+        @Test
+        public void clearsLimitOnlyOnAccountChange() throws Exception {
+            String firstEmail = UUID.randomUUID() + "@example.test";
+            String secondEmail = UUID.randomUUID() + "@example.test";
+            try {
+                this.authService.signup(firstEmail, this.password, null);
+                this.authService.signup(secondEmail, this.password, null);
+                UserSessionVo session = this.authService.login(firstEmail, this.password);
+                UUID userId = session.getUserId();
+                UUID connectionId = UUID.randomUUID();
+                CurrentUser.authenticate(session);
+                AiAccountIdentityVo identity = AiAccountIdentityVo.of(connectionId, userId, "issuer", "subject", "client");
+                this.aiConnectionCredentialRepository.withLock(connectionId, connection -> {
+                    connection.save(AiConnectionCredentialsVo.of(identity, "access", "refresh", "id",
+                            Instant.now().plusSeconds(600), Set.of("chatgpt.tokens.use.direct")));
+                    return null;
+                });
+                assertThatThrownBy(() -> this.aiAccountConnectionService.withPlanAccess(userId, connectionId, token -> {
+                    throw new ApiException(ErrorCode.AI_GENERATION_USAGE_LIMIT);
+                })).hasMessage(ErrorCode.AI_GENERATION_USAGE_LIMIT.name());
+                SecurityContextHolder.clearContext();
+                String cookie = this.loginWithCookie(firstEmail, SessionToken.COOKIE + "=" + this.sessionToken.issue(session));
+                assertThat(this.aiAccountConnectionService.isUsageLimitReached(userId, connectionId)).isTrue();
+                String secondCookie = this.loginWithCookie(secondEmail, cookie);
+                assertThat(this.aiAccountConnectionService.isUsageLimitReached(userId, connectionId)).isFalse();
+                this.loginWithCookie(firstEmail, secondCookie);
+                assertThat(this.aiAccountConnectionService.isUsageLimitReached(userId, connectionId)).isFalse();
+            } finally {
+                this.jdbcTemplate.update("DELETE FROM catchup_users WHERE email IN (?, ?)", firstEmail, secondEmail);
+            }
+        }
+
+        /** 기존 세션 쿠키를 보내 로그인하고 응답에서 교체된 쿠키를 읽는다. */
+        private String loginWithCookie(String email, String cookie) throws IOException, InterruptedException {
+            String origin = "http://127.0.0.1:" + this.port;
+            String body = "{\"email\":\"" + email + "\",\"password\":\"" + this.password + "\"}";
+            HttpRequest request = HttpRequest.newBuilder(URI.create(origin + "/api/auth/login"))
+                    .header("Origin", origin).header("X-Catchup-Request", "1").header("Cookie", cookie)
+                    .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build();
+            try (HttpClient client = HttpClient.newHttpClient()) {
+                HttpResponse<Void> response = client.send(request, HttpResponse.BodyHandlers.discarding());
+                assertThat(response.statusCode()).isEqualTo(200);
+                return response.headers().firstValue("Set-Cookie").orElseThrow().split(";")[0];
+            }
+        }
     }
 
     /** 이전 설치를 승계하지 않고 다른 사용자와 같은 UUID의 연결을 사용해도 각자의 자격만 읽는다. */
@@ -129,13 +203,13 @@ public class AiUserIsolationTest {
         });
         DefaultListableBeanFactory factory = new DefaultListableBeanFactory();
         AiConnectionManagementServiceImpl management = new AiConnectionManagementServiceImpl(connector, repository,
-                mock(GenerationJobRepository.class), mock(AiConnectionBrowser.class),
+                mock(AiConnectionBrowser.class),
                 new OpenAiConnectionSettings("isolated", Duration.ofSeconds(30)), factory.getBeanProvider(AuthService.class));
         try {
             UUID firstSession = this.login(this.first);
             AiConnectionManagementVo one = management.startSignIn();
             assertThat(started.poll(3, TimeUnit.SECONDS)).isEqualTo(this.first);
-            this.login(this.second);
+            UUID secondSession = this.login(this.second);
             assertThat(management.cancelSignIn(one.getSignInId()).getOperationStatus())
                     .isEqualTo(AiConnectionOperationStatus.IDLE);
             AiConnectionManagementVo two = management.startSignIn();
@@ -143,6 +217,8 @@ public class AiUserIsolationTest {
             management.onLogout(new SessionRevoked(firstSession));
             assertThat(management.getStatus().getSignInId()).isEqualTo(two.getSignInId());
             management.cancelSignIn(two.getSignInId());
+            management.onLogout(new SessionRevoked(secondSession));
+            verify(connector).clearUsageLimits(this.second);
             this.login(this.first);
             Awaitility.await().pollInSameThread().atMost(Duration.ofSeconds(3)).untilAsserted(() ->
                     assertThat(management.getStatus().getOperationStatus()).isEqualTo(AiConnectionOperationStatus.CANCELED));

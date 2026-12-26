@@ -11,8 +11,8 @@ import com.moon.catchup.domain.ai.AiInstallationConnectionVo;
 import com.moon.catchup.domain.auth.SessionRevoked;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository;
 import com.moon.catchup.repository.ai.AiConnectionCredentialRepository.LockedInstallation;
-import com.moon.catchup.repository.generation.GenerationJobRepository;
 import com.moon.catchup.service.auth.AuthService;
+import com.moon.catchup.service.auth.SessionIssuer.AccountSwitched;
 import jakarta.annotation.PreDestroy;
 import java.time.Duration;
 import java.time.Instant;
@@ -42,7 +42,6 @@ import org.springframework.transaction.event.TransactionalEventListener;
 public class AiConnectionManagementServiceImpl implements AiConnectionManagementService {
     private final AiAccountConnectionService aiAccountConnectionService;
     private final AiConnectionCredentialRepository aiConnectionCredentialRepository;
-    private final GenerationJobRepository generationJobRepository;
     private final AiConnectionBrowser aiConnectionBrowser;
     private final OpenAiConnectionSettings openAiConnectionSettings;
     private final ObjectProvider<AuthService> authServiceProvider;
@@ -67,11 +66,24 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
     }
 
     /**
+     * 로그아웃 없이 다른 계정의 로그인이 확정되면 이전 계정의 한도 안내를 지운다.
+     * @param event 새 세션 발급으로 전환된 계정 정보
+     */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onAccountSwitch(AccountSwitched event) {
+        this.aiAccountConnectionService.clearUsageLimits(event.previousUserId());
+    }
+
+    /**
      * 로그인 창을 연 세션이 종료되면 아직 승인되지 않은 요청을 해제한다.
+     * 현재 세션의 로그아웃이 확정되면 해당 계정의 한도 안내도 제거한다.
      * @param event 종료된 JWT 세션
      */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onLogout(SessionRevoked event) {
+        if (event.sessionId().equals(CurrentUser.sessionId())) {
+            this.aiAccountConnectionService.clearUsageLimits(CurrentUser.id());
+        }
         for (Operation operation : this.operations.values()) {
             AiSignInAttempt attempt = operation.activeSignIn;
             if (attempt != null && event.sessionId().equals(attempt.getSessionId())) {
@@ -265,7 +277,7 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
     }
 
     /**
-     * 생성에 사용할 수 있는 연결만 해당 설치의 작업 이력과 대조한다.
+     * 생성에 사용할 수 있는 연결만 현재 프로세스의 한도 안내와 대조한다.
      * @param installation 현재 설치 또는 미등록 시 null
      * @param status 저장된 인증 상태
      * @return 마지막으로 확인된 한도 초과 여부
@@ -275,8 +287,8 @@ public class AiConnectionManagementServiceImpl implements AiConnectionManagement
                 && status != AiAccountConnectionStatus.REFRESH_REQUIRED)) {
             return false;
         }
-        return this.generationJobRepository.findLatestUsageLimitReached(
-                installation.getLocalUserId(), installation.getConnectionId()).orElse(false);
+        return this.aiAccountConnectionService.isUsageLimitReached(
+                installation.getLocalUserId(), installation.getConnectionId());
     }
 
     private AiAccountConnectionStatus getSavedStatus(AiInstallationConnectionVo installation) {
