@@ -56,6 +56,16 @@ export function createDocumentOperations({ sessionId, content }) {
     return { sessionId, requestId, selection: active.selection, content }
   }
 
+  // Keep the original rollback target and lock until both streams have finished.
+  function beginReview(ids, requestId) {
+    if (!matches(ids) || !active.changed || active.review || !requestId || requests.has(requestId)) {
+      throw new Error('잘못된 편집 검토 요청입니다.')
+    }
+    requests.add(requestId)
+    active = { ...active, requestId, review: true, phase: 'waiting' }
+    return { sessionId, requestId, selection: active.selection, content }
+  }
+
   function matches(data) {
     return active && data?.sessionId === sessionId && data.requestId === active.requestId
   }
@@ -116,5 +126,5 @@ export function createDocumentOperations({ sessionId, content }) {
     content = nextContent
   }
 
-  return { snapshot, start, receive, stop, edit, undo, switchSession }
+  return { snapshot, start, beginReview, receive, stop, edit, undo, switchSession }
 }

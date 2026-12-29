@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createDocumentChat } from '../../documentChat.js'
+import { renderVisualPage } from '../editor/renderVisualPage.js'
 import { createDocumentOperations } from '../operations/index.js'
 
 const connectionErrors = new Map([
@@ -11,6 +12,17 @@ const connectionErrors = new Map([
   ['AI_GENERATION_MODEL_UNAVAILABLE', '현재 ChatGPT 계정에서 이 모델을 사용할 수 없어요. 계정과 플랜을 확인해 주세요.'],
 ])
 
+function visualGuidance(diagnostics) {
+  const kinds = new Set(diagnostics.map(item => item.split(' ')[0]))
+  const notices = []
+  if (kinds.has('clip') || kinds.has('cellClip')) notices.push('글자가 잘리는 곳이 있는지 확인해 주세요.')
+  if (kinds.has('cellSize')) notices.push('표의 셀 크기를 확인해 주세요.')
+  if (kinds.has('margin')) notices.push('여백을 벗어난 요소가 있어요.')
+  if (kinds.has('emptyImage')) notices.push('비어 있는 이미지 영역이 있어요.')
+  if (kinds.has('overlap')) notices.push('겹친 요소가 있어요. 의도한 배치라면 그대로 두셔도 돼요.')
+  return notices.join(' ')
+}
+
 function chatFailure(failure, retry) {
   if (failure.name === 'AbortError') return { text: '대화를 중단했어요.' }
   const guidance = connectionErrors.get(failure.code)
@@ -21,7 +33,11 @@ function chatFailure(failure, retry) {
   return { text: failure.message }
 }
 
-export default function useWorkspaceChat(initialContent, sessionId, setDraft, persistContent) {
+export default function useWorkspaceChat(initialContent, sessionId, setDraft, persistContent, resolveAssetUrl) {
+  const resolver = useRef(resolveAssetUrl)
+  useLayoutEffect(() => { resolver.current = resolveAssetUrl }, [resolveAssetUrl])
+  const turn = useRef(null)
+  const [reviewing, setReviewing] = useState(false)
   const persist = useRef(persistContent)
   useLayoutEffect(() => { persist.current = persistContent }, [persistContent])
   const selection = useRef(null)
@@ -62,32 +78,72 @@ export default function useWorkspaceChat(initialContent, sessionId, setDraft, pe
       publish()
     },
   }))
-  useLayoutEffect(() => () => chat.reset(), [chat])
+  useLayoutEffect(() => () => {
+    turn.current = null
+    chat.reset()
+  }, [chat])
 
   async function send(message, draft, context, retry = null) {
-    if (!message.trim() || pending) return
+    if (!context.sourcesReady || !message.trim() || turn.current) return
+    const token = Symbol()
+    turn.current = token
     setError(null)
+    let reviewStarted = false
     const requestSelection = retry ? retry.selection : selection.current
+    const visual = context.hasReference && requestSelection?.pageId
     try {
       const request = operations.start(crypto.randomUUID(), requestSelection)
       setPending(true)
       // Replace the failed response without duplicating the question in the visible conversation.
       setMessages(previous => retry ? previous.slice(0, retry.messageCount) : [...previous, { user: true, text: message }])
-      await chat.send({ ...request, documentType: draft.documentType, message,
-        context: { structure: context.structure, title: draft.title, sourceIds: draft.sourceIds, templateId: draft.templateId } })
+      const visualTurn = visual ? {
+        currentContent: () => operations.snapshot().content,
+        render: (content, target, signal) => renderVisualPage(content, target, resolver.current, signal),
+        beginReview(ids, requestId) {
+          reviewStarted = true
+          setReviewing(true)
+          return operations.beginReview(ids, requestId)
+        },
+      } : null
+      const diagnostics = await chat.send({ ...request, documentType: draft.documentType, message,
+        context: { structure: context.structure, title: draft.title, sourceIds: draft.sourceIds, templateId: draft.templateId } }, visualTurn)
+      if (turn.current === token && diagnostics?.length) {
+        const text = visualGuidance(diagnostics)
+        if (text) setMessages(previous => [...previous, { text }])
+      }
     } catch (failure) {
-      setError(chatFailure(failure, retry ?? { message, selection: requestSelection, messageCount: messages.length + 1 }))
+      if (turn.current !== token) return
+      const retryTurn = retry ?? { message, selection: requestSelection, messageCount: messages.length + 1 }
+      const guidance = chatFailure(failure, visual ? null : retryTurn)
+      if (visual && failure.name !== 'AbortError') guidance.text += ' 레퍼런스와 편집 영역을 확인한 뒤 새로 요청해 주세요.'
+      if (reviewStarted) {
+        setMessages(previous => previous.slice(0, retryTurn.messageCount))
+        guidance.text += ' 검토가 끝나지 않아 이번 AI 수정을 되돌렸어요.'
+      }
+      setError(guidance)
     } finally {
-      await persist.current(operations.snapshot().draftContent)
-      setPending(false)
+      if (turn.current === token) {
+        setReviewing(false)
+        try {
+          await persist.current(operations.snapshot().draftContent)
+        } finally {
+          if (turn.current === token) {
+            turn.current = null
+            setPending(false)
+          }
+        }
+      }
     }
   }
 
   const { lockedIds, canUndo, draftContent } = operations.snapshot()
   return {
-    pending, messages, send, error, stop: chat.stop, draftContent,
+    pending, reviewing, messages, send, error, stop: chat.stop, draftContent,
     retry: error?.retry ? (draft, context) => send(error.retry.message, draft, context, error.retry) : null,
     switchSession(id, content) {
+      turn.current = null
+      setPending(false)
+      setReviewing(false)
       chat.reset()
       operations.switchSession(id, content)
       setMessages([])

@@ -73,9 +73,15 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
   const alternateContent = useRef(null)
   const [context, setContext] = useState({})
   const local = useDocumentDraft({ accountId, documentId: draft.documentId, sessionId })
+  function resolveAssetUrl(id) {
+    if (typeof id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)) return null
+    if (Object.hasOwn(previews, id)) return previews[id]
+    return Number.isSafeInteger(draft.documentId) ? '/api/documents/' + draft.documentId + '/assets/' + id : null
+  }
+
   const chat = useWorkspaceChat(initial.content, sessionId, setDraft, content => {
     if (draft !== baseline || content !== baseline?.content) return local.saveNow({ ...draft, content })
-  })
+  }, resolveAssetUrl)
   useLayoutEffect(() => {
     const list = messageList.current
     list.scrollTop = list.scrollHeight
@@ -213,7 +219,6 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
     }
   }
 
-  const assets = '/api/documents/' + draft.documentId + '/assets'
   async function selectImage() {
     const input = document.createElement('input')
     input.type = 'file'
@@ -231,7 +236,9 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
     return assetId
   }
 
+  const chatDisabled = chat.pending || !context.sourcesReady
   function send(text) {
+    if (chatDisabled) return
     setMessage('')
     chat.send(text, draft, context)
   }
@@ -299,27 +306,35 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
           {!chat.messages.length && <div><Bot /><p>편집할 영역을 선택하고 원하는 내용을 알려 주세요.</p></div>}
           {chat.messages.map((item, index) => <div key={index} className={item.user ? 'user-message' : ''}>
             {!item.user && <Bot />}<p>{item.text}</p>
-            {item.options?.map(option => <button key={option} disabled={chat.pending} onClick={() => send(option)}>{option}</button>)}
+            {item.options?.map(option => <button key={option} disabled={chatDisabled} onClick={() => send(option)}>{option}</button>)}
           </div>)}
         </div>
+        {!context.sourcesReady && (context.loadingSources
+          ? <small role="status">선택한 자료를 확인하고 있어요.</small>
+          : <div role="alert">선택한 자료를 확인할 수 없어요. 다시 불러오거나 소스 설정에서 연결을 해제해 주세요.
+            <button onClick={context.reloadSources}>자료 다시 불러오기</button>
+          </div>)}
+        {context.hasReference && draft.content.pages && <small role="status">
+          {chat.reviewing ? '편집 결과를 검토하고 있어요.' : '페이지나 블록을 선택하면 해당 페이지 전체 이미지를 AI에 보내고 편집 후 한 번 더 검토해요.'}
+        </small>}
         {chat.error && <>
           <p role="alert">{chat.error.text}</p>
           {chat.error.showSettings && <button onClick={() => setShowChatSettings(true)}>AI 설정으로 이동</button>}
-          {chat.retry && <button disabled={chat.pending}
+          {chat.retry && !(context.hasReference && draft.content.pages) && <button disabled={chatDisabled}
             onClick={() => chat.retry(draft, context)}>대화 다시 시도</button>}
         </>}
         {chat.undo && <button onClick={chat.undo}>AI 수정 취소</button>}
         <form onSubmit={event => { event.preventDefault(); send(message) }}>
           <textarea rows={1} aria-label="메시지" placeholder="메시지 입력" value={message} onChange={event => setMessage(event.target.value)} />
           {chat.pending ? <button type="button" aria-label="중단" onClick={chat.stop}><Square size={16} /></button>
-            : <button aria-label="보내기" disabled={!message.trim()}><ArrowUp size={21} /></button>}
+            : <button aria-label="보내기" disabled={chatDisabled || !message.trim()}><ArrowUp size={21} /></button>}
         </form>
       </section>
       <section className="document-canvas" aria-label="직접 편집">
         {draft.content.questions
           ? <QuestionEditor historyTarget={historyTarget} key={editorKey} content={draft.content} onChange={chat.edit} lockedIds={chat.lockedIds} onSelectionChange={chat.select} />
           : <DocumentEditor variant="document" historyTarget={historyTarget} key={editorKey} content={draft.content} onChange={chat.edit} lockedIds={chat.lockedIds} onSelectionChange={chat.select}
-              onSelectImage={selectImage} resolveAssetUrl={id => previews[id] ?? (draft.documentId ? assets + '/' + id : null)} />}
+              onSelectImage={selectImage} resolveAssetUrl={resolveAssetUrl} />}
       </section>
     </div>
   </main>

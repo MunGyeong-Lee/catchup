@@ -69,7 +69,7 @@ export function createDocumentChat({ onEvent, onRestore, onCommit }) {
     history = []
   }
 
-  async function send(request) {
+  async function send(request, visualTurn) {
     const { sessionId, requestId, message } = request
     if (!sessionId || !requestId) throw invalid()
     if (sessionId !== currentSession) reset()
@@ -78,14 +78,37 @@ export function createDocumentChat({ onEvent, onRestore, onCommit }) {
     const controller = new AbortController()
     active = controller
     const { signal } = controller
-    const ids = { sessionId, requestId }
+    let ids = { sessionId, requestId }
     const events = []
-    let phase = 'waiting'
-    try {
+
+    let diagnostics
+    async function renderPage(content) {
+      try {
+        const page = await visualTurn.render(content, request.selection, signal)
+        signal.throwIfAborted()
+        if (page.pageId !== request.selection.pageId) throw invalid()
+        diagnostics = page.diagnostics
+        return page
+      } catch {
+        signal.throwIfAborted()
+        throw new Error('페이지 이미지를 만들지 못했어요. 선택한 페이지의 내용과 첨부 이미지를 확인해 주세요.')
+      }
+    }
+
+    async function exchange(payload, visualPhase) {
+      let phase = 'waiting'
+      let edited = false
+      let explained = false
+      if (visualTurn) {
+        const { pageId, pageImage } = await renderPage(payload.content)
+        signal.throwIfAborted()
+        const visual = { pageId, phase: visualPhase, pageImage, diagnostics }
+        payload = { ...payload, context: { ...request.context, visual } }
+      }
       const response = await apiFetch('/api/documents/chat', {
         method: 'POST', signal, cache: 'no-store',
         headers: { Accept: 'text/event-stream, application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...request, history }),
+        body: JSON.stringify({ ...payload, history }),
       })
       signal.throwIfAborted()
       if (!response.ok) {
@@ -95,21 +118,43 @@ export function createDocumentChat({ onEvent, onRestore, onCommit }) {
       if (!response.body || !/^text\/event-stream(?:;|$)/i.test(response.headers.get('content-type'))) throw invalid()
       for await (const event of readEvents(response.body)) {
         signal.throwIfAborted()
-        if (event.sessionId !== sessionId || event.requestId !== requestId) continue
+        if (event.sessionId !== sessionId || event.requestId !== ids.requestId) continue
         if (!validate(event, phase)) throw invalid()
         if (event.type === 'started') phase = 'started'
         if (event.type === 'edit_started') phase = 'editing'
+        if (event.type === 'document_operation') edited = true
+        if (event.type === 'message_delta') explained = true
+        if (visualPhase === 'review' && (event.type === 'question'
+          || (event.type === 'completed' && !edited && (!explained || phase === 'editing')))) throw invalid()
         await onEvent(event, signal)
         signal.throwIfAborted()
         if (event.type === 'error') throw Object.assign(new Error('문서 대화 생성 실패'), { code: event.code })
-        if (event.type === 'completed') {
-          await onCommit(ids, signal)
-          signal.throwIfAborted()
-          history.push({ message, events })
-          return
+        if (event.type === 'completed') return edited
+        if (event.type === 'message_delta') events.push({ ...ids, type: event.type, text: event.text })
+        if (event.type === 'question') {
+          const { type, question, options, allowFreeInput, guideVersion } = event
+          events.push({ ...ids, type, question, options, allowFreeInput, guideVersion })
         }
-        if (event.type === 'message_delta' || event.type === 'question') events.push(event)
       }
+    }
+
+    try {
+      const edited = await exchange(request, 'initial')
+      signal.throwIfAborted()
+      if (visualTurn && edited) {
+        const review = visualTurn.beginReview(ids, crypto.randomUUID())
+        ids = { sessionId, requestId: review.requestId }
+        const corrected = await exchange({ ...request, ...review }, 'review')
+        signal.throwIfAborted()
+        if (corrected) {
+          await renderPage(visualTurn.currentContent())
+          signal.throwIfAborted()
+        }
+      }
+      await onCommit(ids, signal)
+      signal.throwIfAborted()
+      history.push({ message, events })
+      if (visualTurn && edited) return diagnostics
     } catch (error) {
       controller.abort()
       if (active === controller) await onRestore(ids, error)
