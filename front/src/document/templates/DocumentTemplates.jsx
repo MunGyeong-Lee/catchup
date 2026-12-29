@@ -7,12 +7,12 @@ import DocumentEditor from '../editor/DocumentEditor.jsx'
 import { copyTemplate, deleteTemplate, getTemplate, getTemplates, newTemplate, saveTemplate, templateTypes } from './documentTemplates.js'
 
 // onApply receives an independent { templateId, documentType, content } document draft.
-export default function DocumentTemplates({ documentType, onApply }) {
+export default function DocumentTemplates({ documentType, onApply, notify }) {
   if (documentType != null && !Object.hasOwn(templateTypes, documentType)) return null
-  return <TemplateManager key={documentType} documentType={documentType} onApply={onApply} />
+  return <TemplateManager key={documentType} documentType={documentType} onApply={onApply} notify={notify} />
 }
 
-function TemplateManager({ documentType, onApply }) {
+function TemplateManager({ documentType, onApply, notify }) {
   const [type, setType] = useState('RESUME')
   const selectedType = documentType ?? type
   const [page, setPage] = useState(1)
@@ -131,7 +131,7 @@ function TemplateManager({ documentType, onApply }) {
   </section>
 
   return <section className="template-editor" aria-label="문서 템플릿">
-    <p role="status">{message}</p>
+    {message && <p role="alert">{message}</p>}
     <fieldset disabled={busy} inert={busy}>
       <div className="template-editor-header">
         <button type="button" className="template-editor-back" aria-label="목록" title="템플릿 목록으로 돌아가기"
@@ -154,7 +154,7 @@ function TemplateManager({ documentType, onApply }) {
             const saved = await saveTemplate(draft)
             setBaseline(saved)
             setDraft(saved)
-            setMessage('저장했습니다.')
+            notify('success', '저장했어요.')
             reload()
           })}>저장</button>
       </div>

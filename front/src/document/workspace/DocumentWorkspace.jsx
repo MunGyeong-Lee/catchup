@@ -190,7 +190,7 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
       setDraft(next)
       setBaseline(saved)
       if (!draft.documentId) navigate({ id: saved.documentId }, true)
-      notify('success', next === saved ? '문서를 저장했어요.' : '저장 요청 후 편집한 내용은 남겨 두었어요.')
+      notify('success', next === saved ? '저장했어요.' : '저장 요청 후 편집한 내용은 남겨 두었어요.')
     } catch (failure) {
       if (!mounted.current) return
       await local.saveNow(latest.current)

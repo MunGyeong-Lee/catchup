@@ -8,9 +8,8 @@
   gap: 0;
 }
 
-.template-editor > [role='status'] { margin: 0; }
-
-.template-editor > [role='status']:not(:empty) {
+.template-editor > [role='alert'] {
+  margin: 0;
   padding: 8px 12px;
   background: var(--color-brand-subtle);
 }
