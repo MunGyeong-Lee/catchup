@@ -1,7 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { WorkspaceContext, useListPage, useUnsavedChanges } from '../../workspaceNavigation.js'
 import { AiConnectionPanel } from '../../AiConnectionPanel.jsx'
-import ListPagination from '../../ListPagination.jsx'
+import DocumentCardGrid from '../DocumentCardGrid.jsx'
 import DocumentEditor from '../editor/DocumentEditor.jsx'
 import { copyTemplate } from '../templates/documentTemplates.js'
 import QuestionEditor from '../questions/QuestionEditor.jsx'
@@ -321,18 +321,16 @@ export function DocumentList() {
       <h1>내 문서</h1>
       <button className="button-primary" onClick={() => openDocument(null)}>새 문서 만들기</button>
     </div>
-    {!result && <p role="status">문서를 불러오고 있어요.</p>}
-    {result?.error && <p role="alert">{result.error}
-      <button onClick={() => { setResult(null); setRetry(retry + 1) }}>다시 시도</button>
-    </p>}
-    {result?.items?.length === 0 && <p>아직 저장한 문서가 없어요.</p>}
-    {result?.items?.map(item => <button key={item.documentId} className="document-row"
-      onClick={() => openDocument(item.documentId)}>
-      <span>{documentTypes[item.documentType]}</span>
-      <strong>{item.title}</strong>
-      <time dateTime={item.updatedAt}>{new Date(item.updatedAt).toLocaleDateString('ko-KR')}</time>
-    </button>)}
-    {result?.totalPages > 1 && <ListPagination label="내 문서 목록" pageNumber={pageNumber}
-      totalPages={result.totalPages} onChange={number => { setResult(null); setPage(number) }} />}
+    <DocumentCardGrid label="내 문서 목록" loadingTitle="문서를 불러오고 있어요."
+      emptyTitle="아직 저장한 문서가 없어요." result={result} pageNumber={pageNumber}
+      typeLabels={documentTypes} onOpen={item => openDocument(item.documentId)}
+      onRetry={() => { setResult(null); setRetry(retry + 1) }}
+      onChangePage={number => { setResult(null); setPage(number) }}
+      renderActions={item => (
+        <button type="button" aria-label={`${item.title} 열기`} title="열기"
+          onClick={() => openDocument(item.documentId)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
+        </button>
+      )} />
   </main>
 }

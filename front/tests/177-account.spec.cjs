@@ -87,7 +87,7 @@ test('signup, login, two account boundaries, tab reset, server logout and sessio
   const templatePath = '/api/templates/' + template.templateId
   const documentPath = '/api/documents/' + document.documentId
   await button(page, '내 문서').click()
-  await page.locator('button.document-row').getByText(title, { exact: true }).click()
+  await page.getByRole('list', { name: '내 문서 목록' }).getByRole('button', { name: title, exact: true }).click()
   await page.locator('.question-editor textarea').nth(1).fill('첫 계정에만 저장한 본문')
   const pendingSave = page.waitForResponse(response =>
     response.request().method() === 'PUT' && new URL(response.url()).pathname === documentPath)
@@ -102,9 +102,9 @@ test('signup, login, two account boundaries, tab reset, server logout and sessio
   await tab.goto('/')
   await button(tab, '로그아웃').waitFor()
   await button(tab, '내 문서').click()
-  await tab.locator('button.document-row').getByText(title, { exact: true }).waitFor()
+  await tab.getByRole('list', { name: '내 문서 목록' }).getByRole('button', { name: title, exact: true }).waitFor()
   await button(page, '← 내 문서').click()
-  await page.locator('button.document-row').getByText(title, { exact: true }).waitFor()
+  await page.getByRole('list', { name: '내 문서 목록' }).getByRole('button', { name: title, exact: true }).waitFor()
   await button(page, '로그아웃').click()
   await button(tab, '로그인').waitFor()
   await page.getByText('로그아웃했어요.').waitFor()
@@ -138,7 +138,7 @@ test('signup, login, two account boundaries, tab reset, server logout and sessio
   await button(page, '로그아웃').click()
   await submit(page, owner)
   await button(page, '내 문서').click()
-  await page.locator('button.document-row').getByText(title, { exact: true }).waitFor()
+  await page.getByRole('list', { name: '내 문서 목록' }).getByRole('button', { name: title, exact: true }).waitFor()
   assert.equal((await (await testApi(page).get(sourcePath)).json()).response.content, '요약형')
   assert.equal((await (await testApi(page).get(documentPath)).json()).response.content.questions[0].answer, '첫 계정에만 저장한 본문')
   if (CATCHUP_EXPORT_ARTIFACTS) await page.screenshot({ path: join(CATCHUP_EXPORT_ARTIFACTS, 'account-library.png') })

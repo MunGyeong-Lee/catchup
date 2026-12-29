@@ -142,7 +142,7 @@ test('additional isolated cutover checks', { skip: !browserUrl }, async t => {
     assert.deepEqual(original.content, saved.content)
     for (const document of [editedCopy, saved]) {
       await click('← 내 문서')
-      await page.locator('button.document-row').getByText(document.title, { exact: true }).click()
+      await page.getByRole('list', { name: '내 문서 목록' }).getByRole('button', { name: document.title, exact: true }).click()
       await answer.waitFor()
       assert.equal(await answer.inputValue(), document.content.questions[0].answer)
     }

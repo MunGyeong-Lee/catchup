@@ -87,7 +87,7 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
     const retainedBefore = (await (await testApi(page).get(retained.url)).json()).response
 
     await page.goto(browserUrl)
-    await category('자료보관').click()
+    await category('소스').click()
     await category('지원회사').click()
     await button('2 페이지').click()
     await openConfirmation(company)

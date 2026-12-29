@@ -45,7 +45,7 @@ test('AI settings resume the countdown and allow immediate retry after cancellat
   const initialTime = await timer.innerText()
   await page.waitForFunction(text => document.querySelector('[role="timer"]')?.innerText !== text, initialTime)
   const firstAttempt = current.signInId
-  await button('자료보관').click()
+  await button('소스').click()
   await button('AI 설정').click()
   await timer.waitFor()
   assert.ok(await button('연결 해제').isDisabled())
