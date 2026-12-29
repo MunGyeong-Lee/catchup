@@ -502,7 +502,8 @@ test('chat distinguishes quota, connection and transient failures and retries on
   const page = await browser.newPage()
   page.setDefaultTimeout(5000)
   const attempts = []
-  await page.route(mockBrowserUrl + '/api/**', route => {
+  const retryResponse = Promise.withResolvers()
+  await page.route(mockBrowserUrl + '/api/**', async route => {
     const path = new URL(route.request().url()).pathname
     const ok = response => route.fulfill({ json: { error: null, response } })
     if (path === '/api/ai/connection') return ok({
@@ -511,6 +512,7 @@ test('chat distinguishes quota, connection and transient failures and retries on
     if (path !== '/api/documents/chat') return ok({ items: [], pageNumber: 1, totalPages: 0 })
     const request = route.request().postDataJSON()
     attempts.push(request)
+    if (attempts.length === 5) await retryResponse.promise
     const { sessionId, requestId } = request
     if (attempts.length === 2) return route.fulfill({ status: 403, json: { error: 'AI_GENERATION_PLAN_ACCESS_REQUIRED' } })
     const frame = (type, data = {}) => 'event: ' + type + '\ndata: ' + JSON.stringify({ sessionId, requestId, ...data }) + '\n\n'
@@ -547,7 +549,11 @@ test('chat distinguishes quota, connection and transient failures and retries on
   assert.equal(await button('AI 설정으로 이동').count(), 0)
   assert.doesNotMatch(await alert.innerText(), /한도/)
   await click('대화 다시 시도')
+  await page.getByText('답변 준비 중', { exact: true }).waitFor()
+  assert.equal(await page.locator('.user-message + .chat-progress').count(), 1)
+  retryResponse.resolve()
   await page.getByText('재시도 성공').waitFor()
+  assert.equal(await page.locator('.chat-progress').count(), 0)
   assert.equal(await alert.count(), 0)
   assert.equal(await button('대화 다시 시도').count(), 0)
   assert.equal(await input.inputValue(), '다음 메시지')

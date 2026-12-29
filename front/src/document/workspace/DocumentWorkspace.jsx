@@ -85,7 +85,7 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
   useLayoutEffect(() => {
     const list = messageList.current
     list.scrollTop = list.scrollHeight
-  }, [chat.messages])
+  }, [chat.messages, chat.progress])
 
   const latest = useRef(draft)
   const mounted = useRef(false)
@@ -308,6 +308,10 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
             {!item.user && <Bot />}<p>{item.text}</p>
             {item.options?.map(option => <button key={option} disabled={chatDisabled} onClick={() => send(option)}>{option}</button>)}
           </div>)}
+          {chat.progress && <div className="chat-progress">
+            <Bot aria-hidden="true" />
+            <p>{chat.progress}<span aria-hidden="true"><i /><i /><i /></span></p>
+          </div>}
         </div>
         {!context.sourcesReady && (context.loadingSources
           ? <small role="status">선택한 자료를 확인하고 있어요.</small>
@@ -315,7 +319,7 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
             <button onClick={context.reloadSources}>자료 다시 불러오기</button>
           </div>)}
         {context.hasReference && draft.content.pages && <small role="status">
-          {chat.reviewing ? '편집 결과를 검토하고 있어요.' : '페이지나 블록을 선택하면 해당 페이지 전체 이미지를 AI에 보내고 편집 후 한 번 더 검토해요.'}
+          페이지나 블록을 선택하면 해당 페이지 전체 이미지를 AI에 보내고 편집 후 한 번 더 검토해요.
         </small>}
         {chat.error && <>
           <p role="alert">{chat.error.text}</p>

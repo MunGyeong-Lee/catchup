@@ -230,7 +230,8 @@ test('workspace reviews the rendered selection and undoes both streams together'
   const page = await browser.newPage()
   page.setDefaultTimeout(5000)
   const attempts = []
-  await page.route(mockBrowserUrl + '/api/**', route => {
+  const review = Promise.withResolvers()
+  await page.route(mockBrowserUrl + '/api/**', async route => {
     const path = new URL(route.request().url()).pathname
     const ok = response => route.fulfill({ json: { error: null, response } })
     if (path !== '/api/documents/chat') {
@@ -242,6 +243,7 @@ test('workspace reviews the rendered selection and undoes both streams together'
     const { sessionId, requestId, selection } = body
     const ids = { sessionId, requestId }
     if (attempts.length > 2) return route.fulfill({ status: 503, json: { error: 'AI_GENERATION_TIMEOUT' } })
+    if (attempts.length === 2) await review.promise
     const changes = attempts.length === 1 ? { text: '초안' } : { text: '검토 결과', height: 2 }
     const operation = { type: 'UPDATE_BLOCK', ...selection, changes }
     return route.fulfill({ contentType: 'text/event-stream', body: event('started', ids) + event('edit_started', ids)
@@ -261,8 +263,12 @@ test('workspace reviews the rendered selection and undoes both streams together'
   await click('완료')
   await page.getByLabel('메시지').fill('반영해 줘')
   await click('보내기')
+  await page.getByText('편집 결과 검토 중', { exact: true }).waitFor()
+  await page.getByText(/페이지 전체 이미지를 AI에/).waitFor()
+  review.resolve()
   await page.getByText('검토 결과', { exact: true }).waitFor()
   await page.getByText('글자가 잘리는 곳이 있는지 확인해 주세요.').waitFor()
+  assert.equal(await page.locator('.chat-progress').count(), 0)
   assert.deepEqual(attempts.map(body => body.context.visual.phase), ['initial', 'review'])
   assert.deepEqual(attempts[1].selection, attempts[0].selection)
   assert.equal(attempts[1].content.pages[0].blocks[0].text, '초안')
@@ -451,7 +457,9 @@ test('workspace restores the draft and unlocks after a stalled or broken SSE', {
       return new Response(new ReadableStream({
         start(controller) {
           window.disconnect = () => controller.error(new TypeError('network error'))
-          controller.enqueue(new TextEncoder().encode(frame('started') + frame('edit_started') +
+          controller.enqueue(new TextEncoder().encode(frame('started')))
+          window.sendFrame = (type, fields) => controller.enqueue(new TextEncoder().encode(frame(type, fields)))
+          window.startEdit = () => controller.enqueue(new TextEncoder().encode(frame('edit_started') +
             frame('document_operation', { operation: { type: 'UPDATE_BLOCK', ...selection, changes: { text: '미확정' } } })))
         },
         cancel() { window.cancelled = true },
@@ -462,9 +470,30 @@ test('workspace restores the draft and unlocks after a stalled or broken SSE', {
   for (const name of ['내 문서', '새 문서 만들기', '텍스트 추가']) await button(name).click()
   const text = page.locator('.ProseMirror')
   await text.fill('이전 초안')
+  const progress = page.locator('.chat-progress')
   for (const mode of ['timeout', 'disconnect', 'stop']) {
-    await page.getByLabel('메시지').fill(mode)
+    await page.getByLabel('메시지').fill(mode === 'timeout' ? '긴 대화 내용\n'.repeat(45) : mode)
     await button('보내기').click()
+    await progress.filter({ hasText: '답변 준비 중' }).waitFor()
+    assert.equal(await progress.locator('[aria-hidden=true] i').count(), 3)
+    assert.ok(await page.locator('.document-messages').evaluate(list =>
+      Math.abs(list.scrollHeight - list.clientHeight - list.scrollTop) < 1))
+    if (mode === 'stop') {
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      assert.equal(await progress.evaluate(row => row.getAnimations({ subtree: true }).length), 0)
+    }
+    if (mode === 'disconnect') {
+      await page.evaluate(() => window.sendFrame('question', { question: '계속할까요?', options: [], allowFreeInput: true }))
+      await page.getByText('계속할까요?').waitFor()
+    } else {
+      await page.evaluate(() => window.sendFrame('message_delta', { text: '문장을 확인했어요.' }))
+      await page.getByText('문장을 확인했어요.', { exact: true }).last().waitFor()
+      await page.evaluate(() => window.sendFrame('message_delta', { text: ' 수정할게요.' }))
+      await page.getByText('문장을 확인했어요. 수정할게요.').last().waitFor()
+    }
+    assert.equal(await progress.count(), 0)
+    await page.evaluate(() => window.startEdit())
+    await progress.filter({ hasText: '문서 편집 중' }).waitFor()
     await page.getByText('미확정', { exact: true }).first().waitFor()
     if (mode === 'timeout') await page.clock.fastForward(151000)
     else if (mode === 'disconnect') await page.evaluate(() => window.disconnect())
@@ -472,6 +501,7 @@ test('workspace restores the draft and unlocks after a stalled or broken SSE', {
     const notice = { timeout: '응답 시간', disconnect: '연결이 끊겼어요', stop: '중단' }
     await page.locator('.document-chat [role=alert]').filter({ hasText: notice[mode] }).waitFor()
     await button('보내기').waitFor()
+    assert.equal(await progress.count(), 0)
     assert.equal(await text.innerText(), '이전 초안')
     assert.equal(await button('AI 수정 취소').count(), 0)
     if (mode === 'timeout') assert.ok(await page.evaluate(() => window.cancelled))
