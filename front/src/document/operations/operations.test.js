@@ -198,3 +198,35 @@ test('external undo respects question locks while request rollback restores the 
   assert.ok(ops.stop(ops.request))
   assert.deepEqual(ops.snapshot().draftContent, letter)
 })
+
+test('review keeps the original lock and rollback point across corrections, failure and undo', () => {
+  for (const outcome of ['commit', 'stop', 'outside']) {
+    const ops = begin()
+    ops.apply(update)
+    const review = ops.beginReview(ops.request, crypto.randomUUID())
+    assert.equal(ops.receive('completed', ops.request), false)
+    assert.deepEqual(text(review.content), ['AI', '원본'])
+    assert.deepEqual(ops.snapshot().lockedIds, [blockId])
+    const manual = structuredClone(review.content)
+    manual.pages[0].blocks[1].text = '직접'
+    assert.ok(ops.edit(manual))
+    assert.deepEqual(text(ops.snapshot().draftContent), ['원본', '직접'])
+    ops.receive('started', review)
+    ops.receive('edit_started', review)
+    const operation = { ...update, changes: { text: '보정' } }
+    ops.receive('document_operation', { ...review, operation })
+    assert.throws(() => ops.beginReview(review, crypto.randomUUID()))
+    if (outcome === 'commit') {
+      ops.receive('completed', review)
+      assert.deepEqual(text(ops.snapshot().content), ['보정', '직접'])
+      assert.ok(ops.undo())
+    } else if (outcome === 'stop') {
+      assert.ok(ops.stop(review))
+    } else {
+      assert.throws(() => ops.receive('document_operation', { ...review, operation: { ...operation, blockId: otherId } }))
+    }
+    assert.deepEqual(text(ops.snapshot().content), ['원본', '직접'])
+    assert.equal(ops.snapshot().canUndo, false)
+    assert.equal(ops.snapshot().saveBlocked, false)
+  }
+})

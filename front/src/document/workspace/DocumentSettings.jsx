@@ -1,5 +1,5 @@
 import { BookOpen, ChevronRight, Database, FileText, Layers, Link2, X } from 'lucide-react'
-import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { WorkspaceContext } from '../../workspaceNavigation.js'
 import { pageLayout } from '../editor/editorReducer.js'
 import { documentTypes, getOptions, toggleSource } from './documents.js'
@@ -11,13 +11,14 @@ function useOptions(path) {
     if (!path) return
     const controller = new AbortController()
     getOptions(path, controller.signal).then(items => {
-      if (!controller.signal.aborted) setResult({ items })
+      if (!controller.signal.aborted) setResult({ items, retry })
     }).catch(error => {
-      if (!controller.signal.aborted) setResult({ items: [], error: error.message })
+      if (!controller.signal.aborted) setResult({ items: [], error: error.message, retry })
     })
     return () => controller.abort()
   }, [path, retry])
-  return { ...result, reload: () => setRetry(value => value + 1) }
+  const reload = useCallback(() => setRetry(value => value + 1), [])
+  return result.retry === retry ? { ...result, reload } : { items: [], loading: true, reload }
 }
 
 function SourceDialog({ id, SourceForm, SourceEditor, close, saved, notify }) {
@@ -95,9 +96,12 @@ export default function DocumentSettings({ draft, saving, change, changeType, on
     const company = sources.items.find(item => item.sourceType === 'TARGET_COMPANY' && ids.includes(item.sourceId))
     return [company?.name, documentTypes[draft.documentType]].filter(Boolean).join(' ')
   }
-  useEffect(() => {
-    onContext({ structure: template?.structure })
-  }, [onContext, template])
+  const sourcesReady = selected.every(id => Boolean(byId.get(id)?.sourceType))
+  const hasReference = sourcesReady && selected.some(id => byId.get(id).sourceType === 'REFERENCE')
+  const reloadSources = sources.reload
+  useLayoutEffect(() => {
+    onContext({ structure: template?.structure, hasReference, sourcesReady, loadingSources: sources.loading, reloadSources })
+  }, [onContext, template, hasReference, sourcesReady, sources.loading, reloadSources])
   const [setting, setSetting] = useState(null)
   const sourceGroups = {
     소스: ['MATERIAL', 'TARGET_COMPANY'], 가이드: ['GUIDE'], 레퍼런스: ['REFERENCE'],
@@ -158,7 +162,7 @@ export default function DocumentSettings({ draft, saving, change, changeType, on
             </div>)}
           </details>
         })}
-        {selected.filter(id => !sources.items.some(item => item.sourceId === id)).map(id =>
+        {!sources.loading && selected.filter(id => !byId.get(id)?.sourceType).map(id =>
           <button key={id} onClick={() => change({ sourceIds: selected.filter(value => value !== id) })}>소스 #{id} 연결 해제</button>)}
       </>}
     </SettingsDialog>}
