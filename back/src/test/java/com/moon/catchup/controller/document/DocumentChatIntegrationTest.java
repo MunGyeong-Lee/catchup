@@ -14,10 +14,16 @@ import com.moon.catchup.domain.ai.AiConnectionManagementVo;
 import com.moon.catchup.domain.ai.AiConnectionOperationStatus;
 import com.moon.catchup.domain.auth.SessionEntity;
 import com.moon.catchup.domain.auth.UserSessionVo;
+import com.moon.catchup.domain.source.SourceDetailsVo;
+import com.moon.catchup.domain.source.SourceEntity;
+import com.moon.catchup.domain.source.SourceType;
 import com.moon.catchup.repository.auth.SessionRepository;
+import com.moon.catchup.repository.source.SourceRepository;
 import com.moon.catchup.service.ai.AiConnectionManagementService;
 import com.moon.catchup.service.ai.AiParagraphGenerationProvider;
 import com.moon.catchup.service.auth.AuthService;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -25,11 +31,15 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,6 +57,7 @@ import tools.jackson.databind.json.JsonMapper;
         properties = "catchup.test.legacy=false")
 public class DocumentChatIntegrationTest {
     @LocalServerPort private int port;
+    @Autowired private SourceRepository sourceRepository;
     @Autowired private SessionToken sessionToken;
     @Autowired private AuthService authService;
     @Autowired private SessionRepository sessionRepository;
@@ -186,6 +197,48 @@ public class DocumentChatIntegrationTest {
             }
             assertThat(other.get(3, TimeUnit.SECONDS).body()).containsSubsequence("first", "late", "event:completed");
             assertThat(this.post(body.formatted(editor, UUID.randomUUID()), token).statusCode()).isEqualTo(401);
+        }
+    }
+
+    /** 소유자만 요청 중에 분석을 사용하고 원본과 DB의 분석 상태는 그대로 둔다. */
+    @Test
+    public void reviewsOnlyOwnedReferenceWithoutPersistingAnalysis(CapturedOutput logs) throws Exception {
+        UUID owner = this.createOwner();
+        String token = this.createToken(owner, 600);
+        SourceEntity reference = new SourceEntity(SourceDetailsVo.fromValidated(SourceType.REFERENCE, "synthetic",
+                Map.of("content", "private-reference-text", "referenceScopes", List.of("AUTO"))));
+        CurrentUser.runAs(owner, () -> this.sourceRepository.saveAndFlush(reference));
+        try {
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            ImageIO.write(new BufferedImage(24, 32, BufferedImage.TYPE_INT_RGB), "jpeg", output);
+            String jpeg = Base64.getEncoder().encodeToString(output.toByteArray());
+            String pageId = UUID.randomUUID().toString();
+            String body = """
+                    {"sessionId":"%s","requestId":"%s","documentType":"RESUME","message":"반영",
+                     "selection":{"pageId":"%s"},"content":{"schemaVersion":1,"pages":[{"pageId":"%s","blocks":[]}]},
+                     "context":{"sourceIds":[%d],"visual":{"pageId":"%s","phase":"review",
+                     "pageImage":"data:image/jpeg;base64,%s","diagnostics":[]}}}
+                    """.formatted(UUID.randomUUID(), UUID.randomUUID(), pageId, pageId, reference.getId(), pageId, jpeg);
+            when(this.provider.streamDocumentChat(anyString(), anyString(), any(), any())).thenAnswer(call -> {
+                String prompt = call.getArgument(0);
+                List<String> images = call.getArgument(2);
+                assertThat(prompt).contains("synthetic", "private-reference-text").doesNotContain(jpeg);
+                assertThat(images).hasSize(1);
+                return "{\"type\":\"message_delta\",\"text\":\"검토 완료\"}";
+            });
+            assertThat(this.post(body, this.createToken(this.createOwner(), 600)).body()).contains("SOURCE_NOT_FOUND");
+            assertThat(this.post(body.replace("review", "unknown"), token).body()).contains("INVALID_REQUEST");
+            assertThat(this.post(body, token).body()).containsSubsequence("event:message_delta", "검토 완료", "event:completed")
+                    .doesNotContain("event:edit_started", "event:document_operation");
+            CurrentUser.runAs(owner, () -> {
+                SourceEntity stored = this.sourceRepository.findById(reference.getId()).orElseThrow();
+                assertThat(stored.getAnalysisResult()).isNull();
+                assertThat(stored.getAnalysisStatus()).isNull();
+                assertThat(stored.getDetails()).isEqualTo(reference.getDetails());
+            });
+            assertThat(logs.getAll()).doesNotContain(jpeg, "private-reference-text");
+        } finally {
+            CurrentUser.runAs(owner, () -> this.sourceRepository.deleteById(reference.getId()));
         }
     }
 

@@ -135,6 +135,24 @@ public class OpenAiParagraphGenerationProviderTest {
         assertEquals("document instructions", request.path("instructions").asString());
     }
 
+    /** 루프백 HTTP에 실제 전송한 본문에서 현재 페이지와 레퍼런스 순서를 검증한다. */
+    @Test
+    public void sendsVisualChatAsOrderedImageParts() throws Exception {
+        this.connectReady();
+        List<String> images = List.of("data:image/jpeg;base64,YQ==", "data:image/jpeg;base64,Yg==");
+        assertEquals(PARAGRAPH, this.provider.streamDocumentChat(INPUT, "visual", images, delta -> {}));
+        JsonNode request = JsonMapper.shared().readTree(this.requestBody.get());
+        JsonNode content = request.at("/input/0/content");
+        assertEquals(3, content.size());
+        assertEquals("input_text", content.at("/0/type").asString());
+        assertEquals(INPUT, content.at("/0/text").asString());
+        for (int index = 0; index < images.size(); index++) {
+            assertEquals("input_image", content.get(index + 1).path("type").asString());
+            assertEquals(images.get(index), content.get(index + 1).path("image_url").asString());
+        }
+        assertFalse(request.path("store").asBoolean());
+    }
+
     /** 소스 추출 요청에 축소 이미지와 후보 응답 스키마를 전달한다. */
     @Test
     public void extractsDocumentFactsWithCurrentConnection() throws Exception {
@@ -402,6 +420,36 @@ public class OpenAiParagraphGenerationProviderTest {
         this.responseBody = "{\"detail\":\"" + ACCESS_TOKEN + "\"}";
         this.assertGenerationError(ErrorCode.AI_GENERATION_PLAN_ACCESS_REQUIRED);
         assertEquals(1, this.generationRequests.get());
+    }
+
+    /** 이미지 미지원 응답을 외부 본문 없이 전달하며 텍스트 전용 요청으로 재시도하지 않는다. */
+    @ParameterizedTest
+    @ExtendWith(OutputCaptureExtension.class)
+    @ValueSource(strings = {"subscription_sharing_unsupported_capability", "invalid_request_error"})
+    public void rejectsUnsupportedImageWithoutRetryOrDisclosure(String code, CapturedOutput output) throws Exception {
+        this.connectReady();
+        String image = "data:image/jpeg;base64,c3ludGhldGlj";
+        this.responseStatus = 400;
+        this.responseType = "application/json";
+        this.responseBody = """
+                {"error":{"code":"%s","message":"private-provider-detail input_image %s %s"}}
+                """.formatted(code, image, ACCESS_TOKEN);
+        StringBuilder deltas = new StringBuilder();
+        ApiException failure = assertThrows(ApiException.class, () ->
+                this.provider.streamDocumentChat(INPUT, "visual", List.of(image), deltas::append));
+        assertEquals(ErrorCode.AI_GENERATION_UNAVAILABLE, failure.getCode());
+        assertEquals(failure.getCode().name(), failure.getMessage());
+        assertNull(failure.getCause());
+        assertTrue(failure.getFieldErrors().isEmpty());
+        assertTrue(failure.getHeaders().isEmpty());
+        assertTrue(deltas.isEmpty());
+        assertEquals(1, this.modelRequests.get());
+        assertEquals(1, this.generationRequests.get());
+        assertEquals(0, this.refreshRequests.get());
+        assertEquals(image, JsonMapper.shared().readTree(this.requestBody.get()).at("/input/0/content/1/image_url").asString());
+        for (String secret : List.of(image, INPUT, ACCESS_TOKEN, "private-provider-detail")) {
+            assertFalse(output.getAll().contains(secret));
+        }
     }
 
     /** 명시적인 한도 코드가 없는 HTTP 429는 일시적인 제공자 오류로 처리한다. */

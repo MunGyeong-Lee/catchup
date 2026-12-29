@@ -45,7 +45,10 @@ public class DocumentChatRequest {
     private Map<String, Object> selection;
 
     /** 작성 자료 */
-    @Schema(description = "문서 설정. sourceIds는 요청자가 선택한 소스 ID 배열이며 본인 자료만 조회합니다.")
+    @Schema(description = "문서 설정. sourceIds는 요청자가 선택한 소스 ID 배열이며 본인 자료만 조회합니다. "
+            + "선택 필드 visual은 pageId(선택 페이지 UUID 문자열), phase(initial 또는 review), "
+            + "pageImage(data:image/jpeg;base64,... 원시 최대 512KiB, 긴 변 최대 1280px), "
+            + "diagnostics(각 160자 이하 문자열 최대 20개 배열)를 모두 포함합니다.")
     private Map<String, Object> context;
 
     /** 현재 세션의 이전 대화 */

@@ -180,10 +180,22 @@ public class OpenAiParagraphGenerationProvider implements AiParagraphGenerationP
     /** {@inheritDoc} */
     @Override
     public String streamDocumentChat(String input, String instructions, Consumer<String> onDelta) {
+        return this.streamDocumentChat(input, instructions, List.of(), onDelta);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public String streamDocumentChat(String input, String instructions, List<String> imageList, Consumer<String> onDelta) {
+        List<Map<String, String>> partList = new ArrayList<>();
+        partList.add(Map.of("type", "input_text", "text", input));
+        for (String image : imageList) {
+            partList.add(Map.of("type", "input_image", "image_url", image));
+        }
+        Object content = imageList.isEmpty() ? input : partList;
         AiInstallationConnectionVo connection = this.aiAccountConnectionService.getGenerationConnection();
         try {
             return this.aiAccountConnectionService.withPlanAccess(connection.getLocalUserId(),
-                    connection.getConnectionId(), token -> this.requestOutput(token, input, instructions, null, onDelta));
+                    connection.getConnectionId(), token -> this.requestOutput(token, content, instructions, null, onDelta));
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new ApiException(ErrorCode.AI_GENERATION_UNAVAILABLE);
