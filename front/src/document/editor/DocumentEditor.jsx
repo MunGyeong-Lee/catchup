@@ -1,7 +1,8 @@
+import { dragBounds } from './dragBounds.js'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, Grid2X2, Image, Minus, Move, Plus, Redo2, SlidersHorizontal, Square, Trash2, Type, Undo2 } from 'lucide-react'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
-import { clamp, mm } from '../../freeformLayout.js'
+import { mm } from '../../freeformLayout.js'
 import { createEditorState, editorReducer, pageLayout, validCells } from './editorReducer.js'
 import { reconcileEditorState } from './editorHistory.js'
 import { documentFontFamily, loadDocumentFonts } from './editorFonts.js'
@@ -63,7 +64,7 @@ function EditorStage({ layout, selected, tools, children, clearSelection, compac
     if (!event.target.closest('.de-block, .de-context')) clearSelection()
   }}>
     {ratio > 0 && <div className="de-stage">
-      <Paper layout={layout} scale={ratio / pixelsPerMm}>{children}</Paper>
+      <Paper layout={layout} scale={ratio / pixelsPerMm}>{children(ratio)}</Paper>
       {tools && <ContextTools selected={selected} layout={layout} ratio={ratio}>{tools}</ContextTools>}
     </div>}
   </div>
@@ -79,9 +80,10 @@ function ContextTools({ selected, layout, ratio, children }) {
   }, [])
   const blockTop = selected ? (layout.margins.top + selected.y) * ratio : 0
   // 측정 전에도 블록 경계를 기준으로 배치해 선택한 글 위에 도구가 그려지지 않게 한다.
-  const position = height !== null && blockTop >= height + 18
-    ? { bottom: layout.height * ratio - blockTop + 18 }
-    : { top: blockTop + (selected?.height ?? 0) * ratio + 14 }
+  const gap = selected && selected.height * ratio < 24 ? 24 : 18
+  const position = height !== null && blockTop >= height + gap
+    ? { bottom: layout.height * ratio - blockTop + gap }
+    : { top: blockTop + (selected?.height ?? 0) * ratio + gap }
   return <div className="de-context de-tools" ref={toolbar} style={position}>{children}</div>
 }
 
@@ -161,42 +163,46 @@ function BlockSettings({ block, update, onSelectImage }) {
   </>
 }
 
-function CanvasBlock({ block, locked, selected, select, update, layout, resolveAssetUrl }) {
+const blockHandles = [
+  { label: '이동' },
+  { label: '왼쪽 위 크기 조절', corner: 'nw' },
+  { label: '오른쪽 위 크기 조절', corner: 'ne' },
+  { label: '왼쪽 아래 크기 조절', corner: 'sw' },
+  { label: '오른쪽 아래 크기 조절', corner: 'se' },
+]
+
+function CanvasBlock({ block, ratio, locked, selected, select, update, layout, resolveAssetUrl }) {
   const [preview, setPreview] = useState(null)
   const gesture = useRef(null)
   const bounds = { ...block, ...(!locked && preview) }
-  function start(event, resize) {
+  const leftSpace = (layout.margins.left + bounds.x) * ratio
+  const rightSpace = (layout.width - layout.margins.left - bounds.x - bounds.width) * ratio
+  const moveSide = leftSpace >= 50 ? 'left' : rightSpace >= 50 ? 'right' : 'center'
+  function start(event, corner) {
+    if (!event.isPrimary || event.button !== 0) return
     event.currentTarget.setPointerCapture(event.pointerId)
     const canvas = event.currentTarget.parentElement.parentElement
-    gesture.current = { resize, left: event.clientX, top: event.clientY,
+    gesture.current = { corner, left: event.clientX, top: event.clientY,
       scale: layout.innerWidth / canvas.getBoundingClientRect().width }
   }
   function move(event) {
-    if (!gesture.current) return
-    const { left, top, scale, resize } = gesture.current
-    const dx = (event.clientX - left) * scale
-    const dy = (event.clientY - top) * scale
-    const { x, y, width, height } = block
-    setPreview(resize ? {
-      width: mm(clamp(width + dx, 0.1, layout.innerWidth - x)),
-      height: mm(clamp(height + dy, 0.1, layout.innerHeight - y)),
-    } : {
-      x: mm(clamp(x + dx, 0, layout.innerWidth - width)),
-      y: mm(clamp(y + dy, 0, layout.innerHeight - height)),
-    })
+    if (!gesture.current || !event.isPrimary) return
+    const { left, top, scale, corner } = gesture.current
+    setPreview(dragBounds(block, layout, corner, (event.clientX - left) * scale, (event.clientY - top) * scale))
   }
-  function finish(commit) {
-    if (commit && preview) update(preview)
+  function finish(event) {
+    if (!event.isPrimary) return
+    if (event.type === 'pointerup' && gesture.current && preview && !locked) update(preview)
     gesture.current = null
     setPreview(null)
   }
   return <div className="de-block" data-selected={selected} onPointerDown={select} onFocus={select}
     style={blockStyle(bounds)}>
     <BlockContent locked={locked} block={block} update={update} resolveAssetUrl={resolveAssetUrl} />
-    {selected && !locked && ['이동', '크기 조절'].map((label, index) =>
-      <button key={label} type="button" className={index ? 'de-resize' : 'de-move'} aria-label={label}
-        onPointerDown={event => start(event, index)} onPointerMove={move} onPointerUp={() => finish(true)}
-        onPointerCancel={() => finish(false)}>{index ? null : <Move size={15} />}</button>)}
+    {selected && !locked && blockHandles.map(({ label, corner }) =>
+      <button key={label} type="button" className={corner ? 'de-resize' : 'de-move'} data-corner={corner} data-move-side={corner ? undefined : moveSide} aria-label={label}
+        onPointerDown={event => start(event, corner)} onPointerMove={move} onPointerUp={finish}
+        onPointerCancel={finish} onLostPointerCapture={finish}>{!corner && <Move size={15} />}</button>)}
   </div>
 }
 
@@ -327,7 +333,7 @@ export default function DocumentEditor({ content, onChange, resolveAssetUrl, onS
         {addPage}
       </aside>}
       {page && <EditorStage layout={layout} compact={compact} selected={selected} tools={tools} clearSelection={() => setBlockId(null)}>
-        {page.blocks.map(block => <CanvasBlock key={block.blockId} block={block} layout={layout}
+        {ratio => page.blocks.map(block => <CanvasBlock ratio={ratio} key={block.blockId} block={block} layout={layout}
           locked={pageLocked || lockedIds.includes(block.blockId)} selected={block === selected} select={() => setBlockId(block.blockId)} resolveAssetUrl={resolveAssetUrl}
           update={changes => edit('UPDATE_BLOCK', { blockId: block.blockId, changes })} />)}
       </EditorStage>}

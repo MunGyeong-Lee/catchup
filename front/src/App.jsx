@@ -594,9 +594,11 @@ export default function App() {
 
   const notify = useCallback((kind, text) => {
     const toast = { id: crypto.randomUUID(), kind, text }
-    setToasts(current => current.some(item => item.kind === kind && item.text === text)
-      ? current
-      : [...current, toast])
+    setToasts(current => {
+      const index = current.findIndex(item => item.kind === kind && item.text === text)
+      if (index === -1) return [...current, toast]
+      return kind === 'success' ? current.with(index, toast) : current
+    })
   }, [])
 
   const dismissToast = useCallback(id => {
@@ -644,7 +646,7 @@ export default function App() {
       ) : (
         <div hidden={detailId !== null}>
           <SourceList notify={notify} onDetail={openDetail}
-            documentTemplates={tab === 'templates' && <DocumentTemplates onApply={applyDocumentTemplate} />}
+            documentTemplates={tab === 'templates' && <DocumentTemplates notify={notify} onApply={applyDocumentTemplate} />}
             documentList={tab === 'documents' && <DocumentList />}
             onEdit={sourceId => navigate({ screen: 'source-edit', id: sourceId })}
             onRegister={() => navigate({ screen: 'source-new' })} />

@@ -111,10 +111,14 @@
 .de-stage .de-frame { box-shadow: 0 2px 12px #19294620; }
 .de-paper { transform-origin: top left; background: white; border-radius: 5px; }
 .de-canvas { position: relative; }
-.de-block { position: absolute; }
+.de-block {
+  position: absolute;
+  /* 작은 블록도 화면에서 핸들 중심 간격을 24px 이상으로 유지한다. */
+  --half-gap: calc(12px * var(--inverse-scale));
+}
 .de-stage .de-block:hover { outline: 1px dotted #9ab2d1; }
 .de-stage .de-block[data-selected=true] { outline: calc(1.5px * var(--inverse-scale)) solid var(--de-blue); }
-.de-block[data-selected=true]::before, .de-block[data-selected=true]::after, .de-block button.de-resize {
+.de-block button.de-resize {
   position: absolute;
   content: '';
   background: white;
@@ -126,25 +130,34 @@
   min-height: 0;
   padding: 0;
   transform: translate(50%, 50%) scale(var(--inverse-scale));
-  right: 0;
-  bottom: 0;
+  right: min(0px, 50% - var(--half-gap));
+  bottom: min(0px, 50% - var(--half-gap));
 }
-.de-block[data-selected=true]::before { bottom: 100%; pointer-events: none; }
-.de-block[data-selected=true]::after { right: 100%; pointer-events: none; }
+.de-block button[data-corner^=n] { bottom: max(100%, 50% + var(--half-gap)); }
+.de-block button[data-corner$=w] { right: max(100%, 50% + var(--half-gap)); }
+.de-block button:is([data-corner=ne], [data-corner=sw]) { cursor: nesw-resize; }
 .de-block button.de-move {
   position: absolute;
   min-width: 22px;
   min-height: 22px;
   padding: 2px;
   top: 0;
-  left: 0;
-  transform: translate(-70%, -70%) scale(var(--inverse-scale));
+  left: 50%;
+  transform: translate(-50%, -50%) scale(var(--inverse-scale));
   color: var(--de-blue);
   border-color: var(--de-blue);
   cursor: move;
 }
+.de-block button[data-move-side=left] {
+  left: min(0px, 50% - var(--half-gap));
+  margin-left: calc(-26px * var(--inverse-scale));
+}
+.de-block button[data-move-side=right] {
+  left: max(100%, 50% + var(--half-gap));
+  margin-left: calc(26px * var(--inverse-scale));
+}
 .de-block button.de-resize { cursor: nwse-resize; }
-.de-resize::after { content: ''; position: absolute; inset: -8px; }
+.de-resize::after { content: ''; position: absolute; inset: -6px; }
 .de-block :is(.de-move, .de-resize) { touch-action: none; z-index: 1; }
 .de-context {
   position: absolute;
