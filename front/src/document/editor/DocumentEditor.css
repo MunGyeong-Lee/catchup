@@ -102,7 +102,26 @@
 .de-thumbnail { display: block; width: fit-content; margin: 0 auto 5px; border-radius: 9px; border: 1px solid var(--de-border); overflow: hidden; }
 [aria-current=page] .de-thumbnail { outline: 2px solid var(--de-blue); outline-offset: -2px; }
 .de-thumbnail .de-paper { text-align: left; white-space: normal; }
-.de-page-tools { justify-content: center; }
+.de-page-tools { justify-content: center; flex-wrap: wrap; gap: 4px; }
+.de-paging { display: flex; align-items: center; border: 1px solid var(--de-border); border-radius: 9px; }
+.de-paging button { color: var(--de-blue); min-width: 34px; }
+.de-order { position: relative; font-size: 12px; }
+.de-order-actions {
+  position: absolute;
+  z-index: 5;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: max-content;
+  white-space: nowrap;
+  padding: 5px;
+  background: white;
+  border: 1px solid var(--de-border);
+  border-radius: 10px;
+  box-shadow: 0 4px 15px #1524421a;
+}
+.de-sidebar .de-order-actions { left: 0; transform: none; }
 .de-page-tools select { min-width: 0; padding: 0; font-size: 12px; }
 .de-sidebar .de-add { margin: 0 12px; color: var(--de-blue); }
 .de-scroll { min-height: 0; overflow: auto; padding: 18px; border-radius: 14px; background: #e9edf4; }
