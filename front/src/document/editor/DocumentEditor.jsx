@@ -1,6 +1,6 @@
 import { dragBounds } from './dragBounds.js'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Grid2X2, Image, Minus, Move, Plus, Redo2, SlidersHorizontal, Square, Trash2, Type, Undo2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Grid2X2, Image, ListOrdered, Minus, Move, Plus, Redo2, SlidersHorizontal, Square, Trash2, Type, Undo2 } from 'lucide-react'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { mm } from '../../freeformLayout.js'
 import { createEditorState, editorReducer, pageLayout, validCells } from './editorReducer.js'
@@ -23,7 +23,7 @@ function IconButton({ icon: Icon, label, ...props }) {
   return <button type="button" aria-label={label} title={label} {...props}><Icon size={18} aria-hidden="true" /></button>
 }
 
-function PageOrder({ canMoveEarlier, canMoveLater, movePage }) {
+function PageOrder({ compact, canMoveEarlier, canMoveLater, movePage }) {
   const [open, setOpen] = useState(false)
   const trigger = useRef(null)
   const container = useRef(null)
@@ -57,7 +57,9 @@ function PageOrder({ canMoveEarlier, canMoveLater, movePage }) {
     }
   }}>
     <button type="button" ref={trigger} aria-expanded={open} disabled={!canMoveEarlier && !canMoveLater}
-      onClick={() => setOpen(!open)}>페이지 순서</button>
+      aria-label="페이지 순서" title={compact ? '페이지 순서' : undefined} onClick={() => setOpen(!open)}>
+      {compact ? <ListOrdered size={18} aria-hidden="true" /> : '페이지 순서'}
+    </button>
     {open && <div className="de-order-actions" role="group" aria-label="페이지 순서 변경">
       <button type="button" disabled={!canMoveEarlier} onClick={() => {
         close()
@@ -336,18 +338,25 @@ export default function DocumentEditor({ content, onChange, resolveAssetUrl, onS
     setPageId(added.pageId)
     setPanel('페이지')
   }}><Plus size={16} /><span>페이지 추가</span></button>
-  const pageTools = <div className="de-page-tools">
+  const pagePicker = <select aria-label="페이지" value={activePageId ?? ''} onChange={event => setPageId(event.target.value)}>
+    {pages.map((item, index) => <option key={item.pageId} value={item.pageId}>{index + 1}페이지</option>)}
+  </select>
+  const paging = (
     <div className="de-paging">
       <IconButton icon={ChevronLeft} label="이전 페이지" disabled={pageIndex <= 0} onClick={() => setPageId(pages[pageIndex - 1].pageId)} />
-      <select aria-label="페이지" value={activePageId ?? ''} onChange={event => setPageId(event.target.value)}>
-        {pages.map((item, index) => <option key={item.pageId} value={item.pageId}>{index + 1}페이지</option>)}
-      </select>
+      {compact ? <div className="de-page-count">
+        <span aria-hidden="true"><strong>{pageIndex + 1}</strong> / {pages.length}</span>
+        {pagePicker}
+      </div> : pagePicker}
       <IconButton icon={ChevronRight} label="다음 페이지" disabled={pageIndex >= pages.length - 1} onClick={() => setPageId(pages[pageIndex + 1].pageId)} />
     </div>
-    <PageOrder canMoveEarlier={!pageLocked && pageIndex > 0 && !lockedIds.includes(pages[pageIndex - 1].pageId)}
+  )
+  const pageTools = <div className="de-page-tools">
+    {!compact && paging}
+    <PageOrder compact={compact} canMoveEarlier={!pageLocked && pageIndex > 0 && !lockedIds.includes(pages[pageIndex - 1].pageId)}
       canMoveLater={!pageLocked && pageIndex < pages.length - 1 && !lockedIds.includes(pages[pageIndex + 1].pageId)}
       movePage={offset => edit('MOVE_PAGE', { index: pageIndex + offset })} />
-    <IconButton icon={Trash2} label="페이지 삭제" disabled={containsLock || pages.length <= 1} onClick={() => edit('DELETE_PAGE')} />
+    <IconButton icon={Trash2} className="de-page-delete" label="페이지 삭제" disabled={containsLock || pages.length <= 1} onClick={() => edit('DELETE_PAGE')} />
     {compact && addPage}
   </div>
   const blockPicker = <select aria-label="블록" value={activeBlockId ?? ''} onChange={event => setBlockId(event.target.value)}>
@@ -360,18 +369,22 @@ export default function DocumentEditor({ content, onChange, resolveAssetUrl, onS
     <IconButton icon={ArrowUp} label="앞으로 가져오기" disabled={blockIndex === page.blocks.length - 1 || lockedIds.includes(page.blocks[blockIndex + 1]?.blockId)} onClick={() => edit('MOVE_BLOCK', { index: blockIndex + 1 })} />
     <IconButton icon={Trash2} className="de-delete" label="블록 삭제" onClick={() => edit('DELETE_BLOCK')} />
   </>
+  const insertButtons = page && Object.entries(labels).map(([type, label]) => {
+    const Icon = icons[type]
+    return <button key={type} disabled={pageLocked} type="button" aria-label={label + ' 추가'} title={label + ' 추가'} onClick={() => {
+      const block = createBlock(type, page)
+      edit('ADD_BLOCK', { block })
+      setBlockId(block.blockId)
+    }}><Icon size={18} /><span>{label}</span></button>
+  })
   return <section className="document-editor" data-variant={variant} aria-label="자유배치 편집기" onKeyDownCapture={historyKey}>
     {historyTarget ? createPortal(history, historyTarget) : history}
     <div className="de-tools de-insert">
-      {page && Object.entries(labels).map(([type, label]) => {
-        const Icon = icons[type]
-        return <button key={type} disabled={pageLocked} type="button" aria-label={label + ' 추가'} title={label + ' 추가'} onClick={() => {
-          const block = createBlock(type, page)
-          edit('ADD_BLOCK', { block })
-          setBlockId(block.blockId)
-        }}><Icon size={18} /><span>{label}</span></button>
-      })}
-      {compact && <>{pageTools}{blockPicker}</>}
+      {compact ? <>
+        <div className="de-block-insert" role="group" aria-label="블록 삽입">{insertButtons}</div>
+        <div className="de-page-controls" role="group" aria-label="페이지 도구">{paging}{pageTools}</div>
+        {blockPicker}
+      </> : insertButtons}
     </div>
     <div className="de-workspace">
       {!compact && <aside className="de-sidebar">
