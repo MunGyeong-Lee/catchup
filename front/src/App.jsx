@@ -2,8 +2,6 @@ import { WorkspaceContext, useUnsavedChanges, useWorkspaceNavigation } from './w
 import { apiFetch } from './apiFetch.js'
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import SourceExtraction from './SourceExtraction.jsx'
-import GuideSourceOptions from './GuideSourceOptions.jsx'
-import { guideSaved } from './guideSource.js'
 import { sourcePayload } from './sourceExtraction.js'
 import SourceDetail from './SourceDetail.jsx'
 import SourceList from './SourceList.jsx'
@@ -206,7 +204,6 @@ function SourceForm({ embedded, edit, onList, onSaved, notify }) {
   const { navigate, location } = useContext(WorkspaceContext)
   const [sourceType, setSourceType] = useState(edit?.sourceType ?? 'CAREER_HISTORY')
   const [sourceName, setSourceName] = useState(edit?.name ?? '')
-  const [selection, setSelection] = useState({ referenceIds: [], companyId: null })
   const isGuide = sourceType === 'GUIDE'
   const [drafts, setDrafts] = useState(() => {
     if (!edit) return {}
@@ -357,10 +354,6 @@ function SourceForm({ embedded, edit, onList, onSaved, notify }) {
         throw new Error('Invalid registration response')
       }
       notify('success', '저장했어요.')
-      if (isGuide) {
-        const review = window.confirm('기존 문서에 이 지침을 적용할지 검토할까요? 문서별로 승인하기 전에는 본문이 바뀌지 않아요.')
-        guideSaved(registered.sourceId, selection.referenceIds, selection.companyId, review)
-      }
       if (!edit) {
         setFiles([])
         setRequestId(null)
@@ -406,10 +399,6 @@ function SourceForm({ embedded, edit, onList, onSaved, notify }) {
                 }} />
             </div>
             {sourceTypeFields.filter(field => !isDateSectionField(field)).map(renderDetailField)}
-            {isGuide && <>
-              {edit?.sourceType === 'GUIDE' && <p className="career-editor-wide">원본을 저장하면 공유 중인 모든 문서가 같은 지침을 참조해요. 따로 쓰려면 새 가이드로 복사하세요.</p>}
-              <GuideSourceOptions selection={selection} onChange={setSelection} />
-            </>}
           </div>
           {dateFields.length > 0 && (
             <section className="career-editor-fields" aria-labelledby={`${prefix}source-dates-title`}>
@@ -561,25 +550,11 @@ export default function App() {
   const { screen, tab, id } = location
   const documentOpen = screen === 'document'
   const [templateDraft, setTemplateDraft] = useState(null)
-  const [guideChange, setGuideChange] = useState(null)
   const activeLocation = useRef(location)
   useLayoutEffect(() => {
     activeLocation.current = location
     return () => { activeLocation.current = null }
   }, [location])
-
-  useEffect(() => {
-    function onGuideChange({ detail, type }) {
-      if (!Number.isSafeInteger(detail?.sourceId) || !Array.isArray(detail.referenceIds)) return
-      setGuideChange({ ...detail, review: type === 'catchup:guide-review' })
-    }
-    window.addEventListener('catchup:guide-saved', onGuideChange)
-    window.addEventListener('catchup:guide-review', onGuideChange)
-    return () => {
-      window.removeEventListener('catchup:guide-saved', onGuideChange)
-      window.removeEventListener('catchup:guide-review', onGuideChange)
-    }
-  }, [])
 
   function applyDocumentTemplate(template) {
     if (activeLocation.current !== location) return
@@ -628,7 +603,6 @@ export default function App() {
       </div>
       {documentOpen ? (
         <DocumentWorkspace key={location.documentSessionId ?? id ?? 'new'} documentId={id} accountId={session.user.user_id}
-          guideChange={guideChange} dismissGuide={() => setGuideChange(null)}
           template={templateDraft?.documentSessionId === location.documentSessionId ? templateDraft?.template : null}
           SourceForm={SourceForm} SourceEditor={SourceEditor} notify={notify} />
       ) : screen === 'source-new' ? (

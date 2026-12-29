@@ -13,6 +13,7 @@ const sources = [
 test('new drafts are independent and a second guide cannot be appended', () => {
   assert.notEqual(createDraft().content.pages[0].pageId, createDraft().content.pages[0].pageId)
   assert.deepEqual(createDraft('COVER_LETTER').content.questions, [])
+  assert.deepEqual(toggleSource([3], sources[0], sources), [3, 1])
   assert.deepEqual(toggleSource([1, 3], sources[1], sources), [1, 3])
   assert.deepEqual(toggleSource([1, 3], sources[0], sources), [3])
 })
@@ -190,27 +191,33 @@ test('workspace preserves edits across source dialogs, save, reopen and conflict
     assert.equal((await download).suggestedFilename(), 'document.pdf')
     await openSetting('가이드')
     await click('간결하게 수정')
-    page.once('dialog', dialog => dialog.accept())
+    const confirmations = []
+    page.on('dialog', dialog => {
+      confirmations.push(dialog.message())
+      return confirmations.length === 1 ? dialog.dismiss() : dialog.accept()
+    })
     await click('공유 원본 저장')
-    await page.getByRole('button', { name: '이 문서에 적용' }).waitFor()
-    page.once('dialog', dialog => dialog.dismiss())
-    await click('이 문서에 적용')
     await openSetting('가이드')
-    assert.equal(await page.getByLabel('간결하게', { exact: true }).isChecked(), false)
-    await click('완료')
-    page.once('dialog', dialog => dialog.accept())
-    await click('이 문서에 적용')
-    await openSetting('가이드')
-    assert.equal(await page.getByLabel('간결하게', { exact: true }).isChecked(), true)
+    const original = page.getByLabel('간결하게', { exact: true })
+    assert.equal(await original.isChecked(), false)
+    assert.deepEqual(confirmations, [])
+    await original.click()
+    assert.equal(await original.isChecked(), false)
+    await original.check()
+    assert.equal(confirmations.length, 2)
     await click('간결하게 수정')
     await page.locator('dialog #edit-name').fill('새 지침')
-    page.once('dialog', async dialog => {
-      page.once('dialog', next => next.accept())
-      await dialog.dismiss()
-    })
     await click('새 가이드로 복사')
     await openSetting('가이드')
-    await page.getByLabel('새 지침', { exact: true }).waitFor()
+    const copy = page.getByLabel('새 지침', { exact: true })
+    await copy.waitFor()
+    assert.equal(confirmations.length, 2)
+    assert.equal(await original.isChecked(), true)
+    assert.equal(await copy.isDisabled(), true)
+    await original.uncheck()
+    await copy.check()
+    assert.equal(confirmations.length, 4)
+    for (const message of confirmations) assert.match(message, /대화와 충돌/)
     await click('완료')
     await title.fill('새 제목')
     await click('저장')
@@ -388,59 +395,6 @@ test('two tabs isolate new drafts, merge in-flight saves and clear the previous 
     await waitForDrafts(first, [])
   } finally {
     await browser.close()
-  }
-})
-
-test('GUIDE options load independently and never import personal preferences', mockBrowserOptions, async t => {
-  const browser = await launchMockBrowser()
-  t.after(() => browser.close())
-  for (const failed of [null, 'REFERENCE', 'TARGET_COMPANY']) {
-    const page = await browser.newPage()
-    page.setDefaultTimeout(5000)
-    const unexpected = []
-    const guide = { sourceId: 7, sourceType: 'GUIDE', name: '지침', content: '본문', attachments: [] }
-    await page.route(mockBrowserUrl + '/api/**', route => {
-      const request = route.request()
-      const { pathname, searchParams } = new URL(request.url())
-      const ok = (response, status = 200) => route.fulfill({ status, json: { error: null, response } })
-      if (pathname === '/api/sources/7') return ok(guide)
-      if (pathname !== '/api/sources') {
-        unexpected.push(pathname)
-        return route.abort()
-      }
-      if (request.method() === 'POST') {
-        assert.deepEqual(request.postDataJSON(), { source_type: 'GUIDE', name: '지침', content: '본문' })
-        return ok(guide, 201)
-      }
-      const type = searchParams.get('sourceType')
-      if (type && type === failed) return route.fulfill({ status: 500, json: {} })
-      const reference = type === 'REFERENCE'
-      const items = type ? [{ sourceId: reference ? 8 : 9, sourceType: type, name: reference ? '샘플' : '지원처' }] : []
-      return ok({ items, pageNumber: 1, totalPages: 1, totalElements: items.length, pageSize: 9 })
-    })
-    await mockAccount(page)
-    await page.addInitScript(() => {
-      window.addEventListener('catchup:guide-saved', event => { window.savedGuide = event.detail })
-    })
-    await page.goto(mockBrowserUrl)
-    const register = page.getByRole('button', { name: '소스 등록', exact: true })
-    await register.click()
-    await page.locator('#source-type').click()
-    await page.getByRole('option', { name: '작성 가이드' }).click()
-    await page.locator('#name').fill('지침')
-    await page.locator('#content').fill('본문')
-    if (failed) await page.getByText(/불러오지 못했어요/).waitFor()
-    if (failed !== 'REFERENCE') await page.getByLabel('샘플').check()
-    if (failed !== 'TARGET_COMPANY') await page.getByLabel('지원회사').selectOption('9')
-    assert.equal(await page.getByRole('button', { name: /개인 작성 설정/ }).count(), 0)
-    page.once('dialog', dialog => dialog.dismiss())
-    await register.click()
-    await page.waitForFunction(() => Boolean(window.savedGuide))
-    assert.deepEqual(await page.evaluate(() => window.savedGuide), {
-      sourceId: 7, referenceIds: failed === 'REFERENCE' ? [] : [8], companyId: failed === 'TARGET_COMPANY' ? null : 9,
-    })
-    assert.deepEqual(unexpected, [])
-    await page.close()
   }
 })
 
