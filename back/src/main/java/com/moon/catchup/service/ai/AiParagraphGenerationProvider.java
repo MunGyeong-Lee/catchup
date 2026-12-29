@@ -33,4 +33,14 @@ public interface AiParagraphGenerationProvider {
      * @throws ApiException 연결 또는 응답 검증 실패
      */
     public String streamDocumentChat(String input, String instructions, Consumer<String> onDelta);
+
+    /**
+     * 문서 구조와 순서가 지정된 이미지를 한 요청으로 전송한다.
+     * @param input 이미지 본문을 제외한 문서와 대화
+     * @param instructions 편집 규칙
+     * @param imageList 선택한 레퍼런스 순서의 JPEG 데이터 URL과 마지막 현재 페이지
+     * @param onDelta 순서대로 수신하는 응답 조각
+     * @return 완료가 확인된 전체 응답
+     */
+    public String streamDocumentChat(String input, String instructions, List<String> imageList, Consumer<String> onDelta);
 }
