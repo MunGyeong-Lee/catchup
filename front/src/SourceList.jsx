@@ -179,7 +179,7 @@ export default function SourceList({
         </div>
       )}>
         <button type="button" aria-current={activeTab === 'sources' ? 'page' : undefined} onClick={() => openLibraryTab('sources')}>
-          자료보관
+          소스
         </button>
         <button type="button" aria-current={showTemplates ? 'page' : undefined} onClick={() => openLibraryTab('templates')}>
           템플릿
@@ -196,7 +196,7 @@ export default function SourceList({
       {documentTemplates && <main className="career-library-content">{documentTemplates}</main>}
       <main hidden={activeTab !== 'sources'} className="career-library-content">
         <div className="career-library-heading">
-          <h1>자료보관</h1>
+          <h1>소스</h1>
           <button className="button-primary" type="button" disabled={pending} onClick={onRegister}>소스 등록</button>
         </div>
         {confirming && <DeleteConfirmation source={confirming} deleting={deleting}

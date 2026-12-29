@@ -97,7 +97,7 @@ async function checkLayoutDocument(t, page, documentType, label) {
   const imageId = saved.content.pages[0].blocks.find(block => block.type === 'IMAGE').assetId
   assert.equal((await api.get(path + '/assets/' + imageId)).status(), 200)
   await click('← 내 문서')
-  await page.locator('button.document-row').getByText(originalTitle, { exact: true }).click()
+  await page.getByRole('list', { name: '내 문서 목록' }).getByRole('button', { name: originalTitle, exact: true }).click()
   await text.waitFor()
   assert.equal(await text.innerText(), '승인된 본문')
   await title.fill(updatedTitle)
@@ -117,7 +117,7 @@ async function checkLayoutDocument(t, page, documentType, label) {
   const editedCopy = (await (await action('저장', 'PUT', copyPath, 200)).json()).response
   assert.equal(editedCopy.content.pages[0].blocks[0].text, '사본 전용 본문')
   await click('← 내 문서')
-  await page.locator('button.document-row').getByText(updatedTitle, { exact: true }).click()
+  await page.getByRole('list', { name: '내 문서 목록' }).getByRole('button', { name: updatedTitle, exact: true }).click()
   await text.waitFor()
   assert.equal(await text.innerText(), '승인된 본문')
   const original = (await (await api.get(path)).json()).response
@@ -135,7 +135,7 @@ async function checkLayoutDocument(t, page, documentType, label) {
     assert.ok((await download).suggestedFilename().endsWith('.' + format.toLowerCase()))
   }
   await click('← 내 문서')
-  await page.locator('button.document-row').getByText(copyTitle, { exact: true }).click()
+  await page.getByRole('list', { name: '내 문서 목록' }).getByRole('button', { name: copyTitle, exact: true }).click()
   await text.waitFor()
   assert.equal(await text.innerText(), '사본 전용 본문')
   t.diagnostic(label + ' multipart create, independent copy, reopen, PDF and PNG verified')

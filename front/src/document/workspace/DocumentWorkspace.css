@@ -1,19 +1,9 @@
-.document-row, .document-workspace > header, .document-settings details > div {
+.document-workspace > header, .document-settings details > div {
   display: flex;
   align-items: center;
   gap: 12px;
 }
-.document-row {
-  width: 100%;
-  padding: 18px;
-  border: 0;
-  border-bottom: 1px solid var(--color-line);
-  background: var(--color-surface);
-  text-align: left;
-}
-.document-row:hover { background: var(--color-brand-hover); }
-.document-row span, .document-row time { color: var(--color-muted); font-size: 14px; }
-.document-row strong, .document-workspace h1 { flex: 1; overflow-wrap: anywhere; }
+.document-workspace h1 { flex: 1; overflow-wrap: anywhere; }
 .document-workspace { background: var(--color-canvas); min-height: 100dvh; padding: 16px; }
 .document-workspace > header { flex-wrap: wrap; padding: 0 4px 16px; }
 .document-workspace h1, .document-workspace h2 { margin: 0; font-size: 18px; }
