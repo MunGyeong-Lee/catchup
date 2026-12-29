@@ -38,6 +38,7 @@ export default function useWorkspaceChat(initialContent, sessionId, setDraft, pe
   useLayoutEffect(() => { resolver.current = resolveAssetUrl }, [resolveAssetUrl])
   const turn = useRef(null)
   const [reviewing, setReviewing] = useState(false)
+  const [progressPhase, setProgressPhase] = useState(null)
   const persist = useRef(persistContent)
   useLayoutEffect(() => { persist.current = persistContent }, [persistContent])
   const selection = useRef(null)
@@ -57,6 +58,8 @@ export default function useWorkspaceChat(initialContent, sessionId, setDraft, pe
     onEvent(event) {
       if (event.type === 'completed') return
       operations.receive(event.type, event)
+      if (event.type === 'edit_started') setProgressPhase('working')
+      if (event.type === 'question' || event.type === 'message_delta') setProgressPhase(null)
       if (event.type === 'document_operation') publish()
       if (event.type === 'question') {
         setMessages(previous => [...previous, { text: event.question, options: event.options }])
@@ -94,6 +97,7 @@ export default function useWorkspaceChat(initialContent, sessionId, setDraft, pe
     try {
       const request = operations.start(crypto.randomUUID(), requestSelection)
       setPending(true)
+      setProgressPhase('waiting')
       // Replace the failed response without duplicating the question in the visible conversation.
       setMessages(previous => retry ? previous.slice(0, retry.messageCount) : [...previous, { user: true, text: message }])
       const visualTurn = visual ? {
@@ -102,6 +106,7 @@ export default function useWorkspaceChat(initialContent, sessionId, setDraft, pe
         beginReview(ids, requestId) {
           reviewStarted = true
           setReviewing(true)
+          setProgressPhase('working')
           return operations.beginReview(ids, requestId)
         },
       } : null
@@ -124,6 +129,7 @@ export default function useWorkspaceChat(initialContent, sessionId, setDraft, pe
     } finally {
       if (turn.current === token) {
         setReviewing(false)
+        setProgressPhase(null)
         try {
           await persist.current(operations.snapshot().draftContent)
         } finally {
@@ -137,13 +143,16 @@ export default function useWorkspaceChat(initialContent, sessionId, setDraft, pe
   }
 
   const { lockedIds, canUndo, draftContent } = operations.snapshot()
+  const workLabel = reviewing ? '편집 결과 검토 중' : '문서 편집 중'
   return {
-    pending, reviewing, messages, send, error, stop: chat.stop, draftContent,
+    progress: progressPhase === 'working' ? workLabel : progressPhase && '답변 준비 중',
+    pending, messages, send, error, stop: chat.stop, draftContent,
     retry: error?.retry ? (draft, context) => send(error.retry.message, draft, context, error.retry) : null,
     switchSession(id, content) {
       turn.current = null
       setPending(false)
       setReviewing(false)
+      setProgressPhase(null)
       chat.reset()
       operations.switchSession(id, content)
       setMessages([])
