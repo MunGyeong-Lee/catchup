@@ -21,7 +21,9 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
   const fixtureIds = new Set()
   const button = name => page.getByRole('button', { name, exact: true })
   const dialog = page.getByRole('dialog')
-  const category = name => page.getByRole('navigation', { name: '소스 카테고리' })
+  const sourceTab = page.getByRole('navigation', { name: '소스 카테고리' })
+    .getByRole('button', { name: '소스', exact: true })
+  const sourceTypeFilter = name => page.getByRole('group', { name: '소스 유형 필터' })
     .getByRole('button', { name, exact: true })
 
   async function createSource(sourceType, name, fields, filename) {
@@ -87,8 +89,8 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
     const retainedBefore = (await (await testApi(page).get(retained.url)).json()).response
 
     await page.goto(browserUrl)
-    await category('소스').click()
-    await category('지원회사').click()
+    await sourceTab.click()
+    await sourceTypeFilter('지원회사').click()
     await button('2 페이지').click()
     await openConfirmation(company)
     await dialog.getByText('첨부 파일도 함께 삭제돼요.', { exact: true }).waitFor()
@@ -129,7 +131,7 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
       [style, 'REFERENCE', '레퍼런스'],
       [note, 'OTHER_TEXT', '기타'],
     ]) {
-      await category(label).click()
+      await sourceTypeFilter(label).click()
       await openConfirmation(source)
       const refresh = listResponse(sourceType, 1)
       await confirmDeletion(source)
@@ -146,7 +148,7 @@ test('deletes extended sources and refreshes the list after cancel and retry', {
       assert.equal((await testApi(page).delete(source.url)).status(), 200)
       fixtureIds.delete(source.sourceId)
     }
-    await category('전체').click()
+    await sourceTypeFilter('전체').click()
     await openConfirmation(retained)
     const empty = listResponse(null, 1)
     await confirmDeletion(retained)
