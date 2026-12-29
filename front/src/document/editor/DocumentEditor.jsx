@@ -1,6 +1,6 @@
 import { dragBounds } from './dragBounds.js'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowUp, Grid2X2, Image, Minus, Move, Plus, Redo2, SlidersHorizontal, Square, Trash2, Type, Undo2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Grid2X2, Image, Minus, Move, Plus, Redo2, SlidersHorizontal, Square, Trash2, Type, Undo2 } from 'lucide-react'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { mm } from '../../freeformLayout.js'
 import { createEditorState, editorReducer, pageLayout, validCells } from './editorReducer.js'
@@ -21,6 +21,54 @@ const pixelsPerMm = 96 / 25.4
 
 function IconButton({ icon: Icon, label, ...props }) {
   return <button type="button" aria-label={label} title={label} {...props}><Icon size={18} aria-hidden="true" /></button>
+}
+
+function PageOrder({ canMoveEarlier, canMoveLater, movePage }) {
+  const [open, setOpen] = useState(false)
+  const trigger = useRef(null)
+  const container = useRef(null)
+  useEffect(() => {
+    if (!open) return
+    function closeOutside(event) {
+      if (!container.current?.contains(event.target)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    function closeOnWindowBlur() {
+      setOpen(false)
+    }
+    window.addEventListener('blur', closeOnWindowBlur)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside)
+      window.removeEventListener('blur', closeOnWindowBlur)
+    }
+  }, [open])
+
+  function close() {
+    setOpen(false)
+    trigger.current.focus()
+  }
+
+  return <div className="de-order" ref={container} onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+  }} onKeyDown={event => {
+    if (open && event.key === 'Escape') {
+      event.stopPropagation()
+      close()
+    }
+  }}>
+    <button type="button" ref={trigger} aria-expanded={open} disabled={!canMoveEarlier && !canMoveLater}
+      onClick={() => setOpen(!open)}>페이지 순서</button>
+    {open && <div className="de-order-actions" role="group" aria-label="페이지 순서 변경">
+      <button type="button" disabled={!canMoveEarlier} onClick={() => {
+        close()
+        movePage(-1)
+      }}>앞으로 한 칸 이동</button>
+      <button type="button" disabled={!canMoveLater} onClick={() => {
+        close()
+        movePage(1)
+      }}>뒤로 한 칸 이동</button>
+    </div>}
+  </div>
 }
 
 function blockStyle(block) {
@@ -51,8 +99,13 @@ function Thumbnail({ page, resolveAssetUrl }) {
   </span>
 }
 
-function EditorStage({ layout, selected, tools, children, clearSelection, compact }) {
+function EditorStage({ activePageId, layout, selected, tools, children, clearSelection, compact }) {
   const viewport = useRef(null)
+  useLayoutEffect(() => {
+    viewport.current.scrollTop = 0
+    const documentCanvas = viewport.current.closest('.document-canvas')
+    if (documentCanvas) documentCanvas.scrollTop = 0
+  }, [activePageId])
   const [size, setSize] = useState({ width: 0, height: 0 })
   useLayoutEffect(() => {
     const observer = new ResizeObserver(([entry]) => setSize(entry.contentRect))
@@ -284,11 +337,16 @@ export default function DocumentEditor({ content, onChange, resolveAssetUrl, onS
     setPanel('페이지')
   }}><Plus size={16} /><span>페이지 추가</span></button>
   const pageTools = <div className="de-page-tools">
-    <select aria-label="페이지" value={activePageId ?? ''} onChange={event => setPageId(event.target.value)}>
-      {pages.map((item, index) => <option key={item.pageId} value={item.pageId}>{index + 1}페이지</option>)}
-    </select>
-    <IconButton icon={ArrowUp} label="페이지 앞으로" disabled={lockedIds.includes(pages[pageIndex - 1]?.pageId) || pageLocked || pageIndex <= 0} onClick={() => edit('MOVE_PAGE', { index: pageIndex - 1 })} />
-    <IconButton icon={ArrowDown} label="페이지 뒤로" disabled={lockedIds.includes(pages[pageIndex + 1]?.pageId) || pageLocked || pageIndex >= pages.length - 1} onClick={() => edit('MOVE_PAGE', { index: pageIndex + 1 })} />
+    <div className="de-paging">
+      <IconButton icon={ChevronLeft} label="이전 페이지" disabled={pageIndex <= 0} onClick={() => setPageId(pages[pageIndex - 1].pageId)} />
+      <select aria-label="페이지" value={activePageId ?? ''} onChange={event => setPageId(event.target.value)}>
+        {pages.map((item, index) => <option key={item.pageId} value={item.pageId}>{index + 1}페이지</option>)}
+      </select>
+      <IconButton icon={ChevronRight} label="다음 페이지" disabled={pageIndex >= pages.length - 1} onClick={() => setPageId(pages[pageIndex + 1].pageId)} />
+    </div>
+    <PageOrder canMoveEarlier={!pageLocked && pageIndex > 0 && !lockedIds.includes(pages[pageIndex - 1].pageId)}
+      canMoveLater={!pageLocked && pageIndex < pages.length - 1 && !lockedIds.includes(pages[pageIndex + 1].pageId)}
+      movePage={offset => edit('MOVE_PAGE', { index: pageIndex + offset })} />
     <IconButton icon={Trash2} label="페이지 삭제" disabled={containsLock || pages.length <= 1} onClick={() => edit('DELETE_PAGE')} />
     {compact && addPage}
   </div>
@@ -332,7 +390,7 @@ export default function DocumentEditor({ content, onChange, resolveAssetUrl, onS
         {pageTools}
         {addPage}
       </aside>}
-      {page && <EditorStage layout={layout} compact={compact} selected={selected} tools={tools} clearSelection={() => setBlockId(null)}>
+      {page && <EditorStage activePageId={activePageId} layout={layout} compact={compact} selected={selected} tools={tools} clearSelection={() => setBlockId(null)}>
         {ratio => page.blocks.map(block => <CanvasBlock ratio={ratio} key={block.blockId} block={block} layout={layout}
           locked={pageLocked || lockedIds.includes(block.blockId)} selected={block === selected} select={() => setBlockId(block.blockId)} resolveAssetUrl={resolveAssetUrl}
           update={changes => edit('UPDATE_BLOCK', { blockId: block.blockId, changes })} />)}

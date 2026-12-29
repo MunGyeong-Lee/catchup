@@ -179,3 +179,16 @@ test('서체가 없거나 로딩이 실패하면 시스템 글꼴로 편집을 �
   await assert.rejects(loadDocumentFonts({ load: async () => [{ status: 'error' }] }), /unavailable/)
   await assert.rejects(loadDocumentFonts({ load: async () => { throw new Error('network') } }), /network/)
 })
+
+test('순서를 바꾸는 두 페이지 중 하나라도 AI 잠금 상태면 이동과 이력 복원을 막는다', () => {
+  const move = { type: 'MOVE_PAGE', pageId: first.pageId, index: 1 }
+  const moved = editorReducer(initial, move)
+  assert.deepEqual(moved.content.pages, [second, first])
+  const restored = editorReducer(moved, undo)
+  for (const page of [first, second]) {
+    const locked = [page.pageId]
+    assert.equal(editorReducer(initial, move, locked), initial)
+    assert.equal(editorReducer(moved, undo, locked), moved)
+    assert.equal(editorReducer(restored, redo, locked), restored)
+  }
+})
