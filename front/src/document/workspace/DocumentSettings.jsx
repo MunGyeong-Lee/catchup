@@ -1,31 +1,33 @@
 import { BookOpen, ChevronRight, Database, FileText, Layers, Link2, X } from 'lucide-react'
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { WorkspaceContext } from '../../workspaceNavigation.js'
-import { canApplyGuide } from '../../guideSource.js'
 import { pageLayout } from '../editor/editorReducer.js'
 import { documentTypes, getOptions, toggleSource } from './documents.js'
 
-function useOptions(path, revision) {
+function useOptions(path) {
   const [result, setResult] = useState({ items: [] })
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     if (!path) return
     const controller = new AbortController()
     getOptions(path, controller.signal).then(items => {
-      if (!controller.signal.aborted) setResult({ items, revision })
+      if (!controller.signal.aborted) setResult({ items })
     }).catch(error => {
       if (!controller.signal.aborted) setResult({ items: [], error: error.message })
     })
     return () => controller.abort()
-  }, [path, retry, revision])
+  }, [path, retry])
   return { ...result, reload: () => setRetry(value => value + 1) }
 }
 
-function SourceDialog({ id, SourceForm, SourceEditor, close, saved }) {
+function SourceDialog({ id, SourceForm, SourceEditor, close, saved, notify }) {
   const dialog = useRef(null)
   const workspace = useContext(WorkspaceContext)
   const [message, setMessage] = useState('')
-  const notify = useCallback((kind, text) => setMessage(kind === 'error' ? text : ''), [])
+  const notifySource = useCallback((kind, text) => {
+    if (kind === 'error') setMessage(text)
+    else notify(kind, text)
+  }, [notify])
   const Form = id ? SourceEditor : SourceForm
   useEffect(() => {
     const element = dialog.current
@@ -36,7 +38,7 @@ function SourceDialog({ id, SourceForm, SourceEditor, close, saved }) {
     onCancel={event => { event.preventDefault(); if (!dialog.current.querySelector('fieldset:disabled')) close() }}>
     {message && <p role="alert">{message}</p>}
     <WorkspaceContext.Provider value={{ ...workspace, setDirty: ignorePopupDirty }}>
-      <Form embedded sourceId={id} onList={close} onSaved={saved} notify={notify} />
+      <Form embedded sourceId={id} onList={close} onSaved={saved} notify={notifySource} />
     </WorkspaceContext.Provider>
   </dialog>
 }
@@ -81,33 +83,14 @@ function SettingsDialog({ title, close, children }) {
 }
 
 export default function DocumentSettings({ draft, saving, change, changeType, onContext, suggest, applyTemplate,
-  popup, setPopup, SourceForm, SourceEditor, guideChange, dismissGuide, chatStarted }) {
-  const sources = useOptions('/api/sources', guideChange)
+  popup, setPopup, SourceForm, SourceEditor, notify, chatStarted }) {
+  const sources = useOptions('/api/sources')
   const templates = useOptions(draft.documentType === 'COVER_LETTER' ? null : '/api/templates')
   const matching = templates.items.filter(item => item.documentType === draft.documentType)
   const template = matching.find(item => item.templateId === draft.templateId)
   const selected = draft.sourceIds
-  const guide = guideChange?.review && sources.revision === guideChange
-    && sources.items.find(item => item.sourceType === 'GUIDE' && item.sourceId === guideChange.sourceId)
   const byId = new Map(sources.items.map(item => [item.sourceId, item]))
 
-  function approveGuide(approvedDocumentIds) {
-    const { referenceIds, companyId } = guideChange
-    if (referenceIds.some(id => byId.get(id)?.sourceType !== 'REFERENCE')
-      || (companyId != null && byId.get(companyId)?.sourceType !== 'TARGET_COMPANY')
-      || selected.some(id => !byId.has(id))) {
-      window.alert('참고 자료를 확인할 수 없어요. 자료를 다시 선택해 주세요.')
-      return
-    }
-    const conflict = chatStarted || selected.some(id => byId.get(id).sourceType === 'GUIDE' && id !== guide.sourceId)
-    const confirmed = !conflict || window.confirm('기존 가이드나 대화와 충돌할 수 있어요. 이 문서에 새 지침을 연결할까요?')
-    if (!canApplyGuide(draft.documentId, approvedDocumentIds, conflict, confirmed)) return
-    const keep = selected.filter(id => byId.get(id).sourceType !== 'GUIDE'
-      && !(companyId && byId.get(id).sourceType === 'TARGET_COMPANY'))
-    const sourceIds = [...new Set([...keep, guide.sourceId, ...referenceIds, ...(companyId ? [companyId] : [])])]
-    change({ sourceIds }, suggestedTitle(sourceIds))
-    dismissGuide()
-  }
   function suggestedTitle(ids) {
     const company = sources.items.find(item => item.sourceType === 'TARGET_COMPANY' && ids.includes(item.sourceId))
     return [company?.name, documentTypes[draft.documentType]].filter(Boolean).join(' ')
@@ -125,12 +108,6 @@ export default function DocumentSettings({ draft, saving, change, changeType, on
   }
   return <><aside className="document-settings">
     <h2>작업 설정</h2>
-    {guide && <section aria-label="가이드 적용 검토">
-      <p>‘{guide.name}’{[...guideChange.referenceIds, guideChange.companyId].filter(Boolean)
-        .map(id => ' · ' + (byId.get(id)?.name ?? '확인 불가'))}을 이 문서에 연결할까요?</p>
-      <button onClick={() => approveGuide([draft.documentId])}>이 문서에 적용</button>
-      <button onClick={dismissGuide}>건너뛰기</button>
-    </section>}
     <SettingRow icon={FileText} label="문서 유형" value={documentTypes[draft.documentType]} onClick={() => setSetting('문서 유형')} />
     {draft.documentType !== 'COVER_LETTER' && <SettingRow icon={Layers} label="템플릿"
       value={template?.title ?? (draft.templateId ? '연결된 템플릿' : '선택 안 함')} onClick={() => setSetting('템플릿')} />}
@@ -172,6 +149,8 @@ export default function DocumentSettings({ draft, saving, change, changeType, on
               <label><input type="checkbox" checked={selected.includes(item.sourceId)}
                 disabled={occupied && !selected.includes(item.sourceId)}
                 onChange={() => {
+                  if (category === 'GUIDE' && chatStarted
+                    && !window.confirm('진행한 AI 대화와 충돌할 수 있어요. 가이드 연결을 변경할까요?')) return
                   const sourceIds = toggleSource(selected, item, sources.items)
                   change({ sourceIds }, suggestedTitle(sourceIds))
                 }} />{item.name}</label>
@@ -184,13 +163,8 @@ export default function DocumentSettings({ draft, saving, change, changeType, on
       </>}
     </SettingsDialog>}
   </aside>
-    {popup && <SourceDialog id={popup.id} SourceForm={SourceForm} SourceEditor={SourceEditor}
-      close={() => setPopup(null)} saved={sourceId => {
-        if (popup.id !== sourceId && selected.includes(popup.id) && byId.get(popup.id)?.sourceType === 'GUIDE'
-          && canApplyGuide(draft.documentId, [draft.documentId], chatStarted,
-            !chatStarted || window.confirm('진행한 대화와 충돌할 수 있어요. 복사한 가이드로 교체할까요?'))) {
-          change({ sourceIds: selected.map(id => id === popup.id ? sourceId : id) })
-        }
+    {popup && <SourceDialog id={popup.id} notify={notify} SourceForm={SourceForm} SourceEditor={SourceEditor}
+      close={() => setPopup(null)} saved={() => {
         setPopup(null)
         setSetting(null)
         sources.reload()

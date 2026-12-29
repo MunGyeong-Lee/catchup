@@ -55,7 +55,7 @@ function ChatSettings({ onClose }) {
   </dialog>
 }
 
-function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify, guideChange, dismissGuide }) {
+function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify }) {
   const [historyTarget, setHistoryTarget] = useState(null)
   const { navigate, back, leave, requestLeave } = useContext(WorkspaceContext)
   const [draft, setDraft] = useState(initial)
@@ -288,7 +288,7 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
     <div className="document-columns" inert={blocked}>
       <div inert={chat.pending}>
         <DocumentSettings draft={draft} saving={Boolean(busy)} change={change} changeType={changeType} onContext={setContext}
-          guideChange={guideChange} dismissGuide={dismissGuide} chatStarted={chat.messages.length > 0}
+          notify={notify} chatStarted={chat.messages.length > 0}
           applyTemplate={applyTemplate}
           suggest={title => { setDraft(previous => ({ ...previous, title })); setTitleEdited(false) }}
           popup={popup} setPopup={setPopup} SourceForm={SourceForm} SourceEditor={SourceEditor} />
