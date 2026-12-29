@@ -1,3 +1,4 @@
+import { ImageIcon } from 'lucide-react'
 import { useLayoutEffect, useRef } from 'react'
 import { validCells } from './editorReducer.js'
 import { Schema } from 'prosemirror-model'
@@ -48,7 +49,7 @@ function TextBlock({ text = '', update }) {
   return <div className="de-text" ref={container} />
 }
 
-export default function BlockContent({ locked, block, update, resolveAssetUrl }) {
+export default function BlockContent({ locked, thumbnail, block, update, resolveAssetUrl }) {
   const { type, text, cells, assetId, color } = block
   switch (type) {
     case 'TEXT':
@@ -59,12 +60,14 @@ export default function BlockContent({ locked, block, update, resolveAssetUrl })
       return <table><tbody>{cells.map((row, rowIndex) =>
         <tr key={rowIndex}>{row.map((value, columnIndex) =>
           <td key={columnIndex}>
-            <textarea readOnly={locked} aria-label={`${rowIndex + 1}행 ${columnIndex + 1}열`} value={value}
-              onChange={event => update({ cells: cells.with(rowIndex, row.with(columnIndex, event.target.value)) })} />
+            {thumbnail ? value : <textarea readOnly={locked} aria-label={`${rowIndex + 1}행 ${columnIndex + 1}열`} value={value}
+              onChange={event => update({ cells: cells.with(rowIndex, row.with(columnIndex, event.target.value)) })} />}
           </td>)}</tr>)}</tbody></table>
     case 'IMAGE': {
       const url = assetId && resolveAssetUrl?.(assetId)
-      return url ? <img src={url} alt={block.alt ?? '문서 이미지'} style={{ objectFit: block.fit ?? 'contain' }} /> : '이미지 선택'
+      return url ? <img src={url} alt={block.alt ?? '문서 이미지'} style={{ objectFit: block.fit ?? 'contain' }} /> : (
+        <div className="de-image-placeholder"><ImageIcon aria-hidden="true" size="2em" />이미지 선택</div>
+      )
     }
     case 'SHAPE':
       return <div className="de-shape" style={{ background: color ?? 'currentColor', borderRadius: block.round ? '50%' : 0 }} />

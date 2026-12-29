@@ -80,3 +80,36 @@ export function moveQuestion(questions, index, offset, lockedIds = []) {
   reordered.splice(target, 0, ...reordered.splice(index, 1))
   return reordered
 }
+
+// History restores whole arrays, so a locked question must also keep its position.
+export function canRestoreQuestions(current, target, lockedIds) {
+  return Boolean(target) && current.every((item, index) =>
+    !lockedIds.includes(item.questionId) || sameQuestion(item, target[index]))
+}
+
+function sameQuestion(item, other) {
+  return item === other || (item.questionId === other?.questionId && item.question === other.question
+    && item.maxLength === other.maxLength && item.answer === other.answer)
+}
+
+// Streaming, completion and rollback can publish a new answer even after the lock disappears.
+// Keep the consecutive edits that did not touch the replaced question on either stack.
+export function syncQuestionHistory(history, questions) {
+  const { current, past, future } = history
+  const changedIds = []
+  if (current.length !== questions.length) return { current: questions, past: [], future: [] }
+  for (const [index, item] of current.entries()) {
+    const next = questions[index]
+    if (sameQuestion(item, next)) continue
+    if (!sameQuestion({ ...item, answer: next.answer }, next)) return { current: questions, past: [], future: [] }
+    changedIds.push(item.questionId)
+  }
+  if (!changedIds.length) return { ...history, current: questions }
+
+  function updateStack(stack) {
+    const boundary = stack.findLastIndex(snapshot => !canRestoreQuestions(current, snapshot, changedIds))
+    return stack.slice(boundary + 1).map(snapshot =>
+      snapshot.map((item, index) => changedIds.includes(item.questionId) ? questions[index] : item))
+  }
+  return { current: questions, past: updateStack(past), future: updateStack(future) }
+}

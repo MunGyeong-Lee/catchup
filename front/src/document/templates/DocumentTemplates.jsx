@@ -1,4 +1,6 @@
 import { useContext, useEffect, useState } from 'react'
+import { ChevronLeft, Info } from 'lucide-react'
+import './DocumentTemplates.css'
 import { WorkspaceContext, useUnsavedChanges } from '../../workspaceNavigation.js'
 import DocumentCardGrid from '../DocumentCardGrid.jsx'
 import DocumentEditor from '../editor/DocumentEditor.jsx'
@@ -22,6 +24,7 @@ function TemplateManager({ documentType, onApply }) {
   const structureChanged = draft?.structure !== baseline?.structure
     && JSON.stringify(draft.structure) !== JSON.stringify(baseline.structure)
   useUnsavedChanges(draft?.title !== baseline?.title || structureChanged)
+  const [historyTarget, setHistoryTarget] = useState(null)
   const [editorSession, setEditorSession] = useState(0)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -127,22 +130,35 @@ function TemplateManager({ documentType, onApply }) {
       </>} />
   </section>
 
-  return <section aria-label="문서 템플릿">
-    <h2>{templateTypes[selectedType]} 템플릿</h2>
+  return <section className="template-editor" aria-label="문서 템플릿">
     <p role="status">{message}</p>
     <fieldset disabled={busy} inert={busy}>
-      <label>템플릿 이름 <input value={draft.title}
-        onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
-      <p>배치와 디자인만 저장합니다. 입력한 글과 표 안의 내용은 저장되지 않습니다.</p>
-      <button type="button" disabled={!draft.title.trim()} onClick={() => run(async () => {
-        const saved = await saveTemplate(draft)
-        setBaseline(saved)
-        setDraft(saved)
-        setMessage('저장했습니다.')
-        reload()
-      })}>저장</button>
-      <button type="button" onClick={() => requestLeave(closeTemplate)}>목록</button>
-      <DocumentEditor key={editorSession} content={draft.structure}
+      <div className="template-editor-header">
+        <button type="button" className="template-editor-back" aria-label="목록" title="템플릿 목록으로 돌아가기"
+          onClick={() => requestLeave(closeTemplate)}>
+          <ChevronLeft aria-hidden="true" strokeWidth={3} />
+        </button>
+        <input aria-label="템플릿 이름" placeholder="템플릿 이름" value={draft.title}
+          onChange={event => setDraft({ ...draft, title: event.target.value })} />
+        <button type="button" className="template-editor-info" popoverTarget="template-info"
+          aria-label={`${templateTypes[selectedType]} 템플릿 저장 안내`} title="템플릿 저장 안내">
+          <Info size={18} aria-hidden="true" />
+        </button>
+        <div id="template-info" popover="auto" className="template-editor-description">
+          <h2>{templateTypes[selectedType]} 템플릿</h2>
+          <p>배치와 디자인만 저장합니다. 입력한 글과 표 안의 내용은 저장되지 않습니다.</p>
+        </div>
+        <div className="template-editor-history" ref={setHistoryTarget} />
+        <button type="button" className="button-primary" disabled={!draft.title.trim()}
+          aria-describedby="template-info" onClick={() => run(async () => {
+            const saved = await saveTemplate(draft)
+            setBaseline(saved)
+            setDraft(saved)
+            setMessage('저장했습니다.')
+            reload()
+          })}>저장</button>
+      </div>
+      <DocumentEditor key={editorSession} variant="template" historyTarget={historyTarget} content={draft.structure}
         onChange={structure => setDraft({ ...draft, structure })} />
     </fieldset>
   </section>

@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom'
+import { ArrowDown, ArrowUp, Grid2X2, Image, Minus, Move, Plus, Redo2, SlidersHorizontal, Square, Trash2, Type, Undo2 } from 'lucide-react'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { clamp, mm } from '../../freeformLayout.js'
 import { createEditorState, editorReducer, pageLayout, validCells } from './editorReducer.js'
@@ -12,7 +14,77 @@ import monoLicense from '../../../../back/src/main/resources/fonts/nanum-gothic-
 import BlockContent from './BlockContent.jsx'
 import './DocumentEditor.css'
 
-const labels = { TEXT: '텍스트', TABLE: '표', IMAGE: '이미지', SHAPE: '도형', LINE: '선' }
+const labels = { TEXT: '텍스트', IMAGE: '이미지', SHAPE: '도형', TABLE: '표', LINE: '선' }
+const icons = { TEXT: Type, IMAGE: Image, SHAPE: Square, TABLE: Grid2X2, LINE: Minus }
+const pixelsPerMm = 96 / 25.4
+
+function IconButton({ icon: Icon, label, ...props }) {
+  return <button type="button" aria-label={label} title={label} {...props}><Icon size={18} aria-hidden="true" /></button>
+}
+
+function blockStyle(block) {
+  return { left: block.x + 'mm', top: block.y + 'mm', width: block.width + 'mm', height: block.height + 'mm',
+    color: block.color ?? '#252935', fontFamily: documentFontFamily(block.fontFamily), fontSize: (block.fontSize ?? 11) + 'pt' }
+}
+
+function Paper({ layout, scale, children }) {
+  return <div className="de-frame" style={{ width: layout.width * pixelsPerMm * scale, height: layout.height * pixelsPerMm * scale }}>
+    <div className="de-paper" style={{ width: layout.width + 'mm', height: layout.height + 'mm',
+      transform: 'scale(' + scale + ')', '--inverse-scale': 1 / scale,
+      paddingLeft: layout.margins.left + 'mm', paddingTop: layout.margins.top + 'mm' }}>
+      <div className="de-canvas" style={{ width: layout.innerWidth + 'mm', height: layout.innerHeight + 'mm' }}>
+        {children}
+      </div>
+    </div>
+  </div>
+}
+
+function Thumbnail({ page, resolveAssetUrl }) {
+  const layout = pageLayout(page)
+  return <span className="de-thumbnail" aria-hidden="true" inert>
+    <Paper layout={layout} scale={120 / (layout.width * pixelsPerMm)}>
+      {page.blocks.map(block => <div key={block.blockId} className="de-block" style={blockStyle(block)}>
+        <BlockContent locked thumbnail block={block} resolveAssetUrl={resolveAssetUrl} />
+      </div>)}
+    </Paper>
+  </span>
+}
+
+function EditorStage({ layout, selected, tools, children, clearSelection, compact }) {
+  const viewport = useRef(null)
+  const [size, setSize] = useState({ width: 0, height: 0 })
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setSize(entry.contentRect))
+    observer.observe(viewport.current)
+    return () => observer.disconnect()
+  }, [])
+  const ratio = Math.min(pixelsPerMm, size.width / layout.width, compact ? Infinity : size.height / layout.height)
+  return <div className="de-scroll" ref={viewport} onPointerDown={event => {
+    if (!event.target.closest('.de-block, .de-context')) clearSelection()
+  }}>
+    {ratio > 0 && <div className="de-stage">
+      <Paper layout={layout} scale={ratio / pixelsPerMm}>{children}</Paper>
+      {tools && <ContextTools selected={selected} layout={layout} ratio={ratio}>{tools}</ContextTools>}
+    </div>}
+  </div>
+}
+
+function ContextTools({ selected, layout, ratio, children }) {
+  const toolbar = useRef(null)
+  const [height, setHeight] = useState(null)
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setHeight(entry.target.offsetHeight))
+    observer.observe(toolbar.current)
+    return () => observer.disconnect()
+  }, [])
+  const blockTop = selected ? (layout.margins.top + selected.y) * ratio : 0
+  // 측정 전에도 블록 경계를 기준으로 배치해 선택한 글 위에 도구가 그려지지 않게 한다.
+  const position = height !== null && blockTop >= height + 18
+    ? { bottom: layout.height * ratio - blockTop + 18 }
+    : { top: blockTop + (selected?.height ?? 0) * ratio + 14 }
+  return <div className="de-context de-tools" ref={toolbar} style={position}>{children}</div>
+}
+
 const dimensions = { x: '가로 위치', y: '세로 위치', width: '너비', height: '높이' }
 
 function createBlock(type, page) {
@@ -25,8 +97,8 @@ function createBlock(type, page) {
     x: Math.min(offset, innerWidth - width), y: Math.min(offset, innerHeight - height) }
 }
 
-function NumberField({ label, value, change }) {
-  return <label>{label}<input type="number" key={value} defaultValue={value} step="any"
+function NumberField({ label, value, change, compact }) {
+  return <label title={label}>{!compact && label}<input aria-label={label} type="number" key={value} defaultValue={value} step="any"
     onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }}
     onBlur={({ target }) => {
       const next = target.valueAsNumber
@@ -55,15 +127,13 @@ function BlockSettings({ block, update, onSelectImage }) {
     }
   }
   return <>
-    {Object.entries(dimensions).map(([key, label]) =>
-      <NumberField key={key} label={label + ' (mm)'} value={block[key]} change={value => update({ [key]: mm(value) })} />)}
-    {type !== 'IMAGE' && <label>색상<input type="color" value={block.color ?? '#252935'}
+    {type !== 'IMAGE' && <label title="색상"><input aria-label="색상" type="color" value={block.color ?? '#252935'}
       onChange={event => update({ color: event.target.value })} /></label>}
     {['TEXT', 'TABLE'].includes(type) && <>
-      <label>글꼴<select value={block.fontFamily ?? 'Noto Sans KR'} onChange={event => update({ fontFamily: event.target.value })}>
+      <label title="글꼴"><select aria-label="글꼴" value={block.fontFamily ?? 'Noto Sans KR'} onChange={event => update({ fontFamily: event.target.value })}>
         {['Noto Sans KR', 'serif', 'sans-serif', 'monospace'].map(font => <option key={font}>{font}</option>)}
       </select></label>
-      <NumberField label="크기 (pt)" value={block.fontSize ?? 11} change={fontSize => fontSize > 0 && update({ fontSize })} />
+      <NumberField compact label="크기 (pt)" value={block.fontSize ?? 11} change={fontSize => fontSize > 0 && update({ fontSize })} />
     </>}
     {type === 'TABLE' && !validCells(cells) &&
       <button type="button" onClick={() => update({ cells: [['']] })}>빈 표로 초기화</button>}
@@ -81,6 +151,13 @@ function BlockSettings({ block, update, onSelectImage }) {
         {block.fit === 'cover' ? '전체 표시' : '채우기'}
       </button>
     </>}
+    <details className="de-geometry">
+      <summary aria-label="위치와 크기" title="위치와 크기"><SlidersHorizontal size={17} /></summary>
+      <div>
+    {Object.entries(dimensions).map(([key, label]) =>
+      <NumberField key={key} label={label + ' (mm)'} value={block[key]} change={value => update({ [key]: mm(value) })} />)}
+      </div>
+    </details>
   </>
 }
 
@@ -114,18 +191,17 @@ function CanvasBlock({ block, locked, selected, select, update, layout, resolveA
     setPreview(null)
   }
   return <div className="de-block" data-selected={selected} onPointerDown={select} onFocus={select}
-    style={{ left: bounds.x + 'mm', top: bounds.y + 'mm', width: bounds.width + 'mm', height: bounds.height + 'mm',
-      color: block.color ?? '#252935', fontFamily: documentFontFamily(block.fontFamily), fontSize: (block.fontSize ?? 11) + 'pt' }}>
+    style={blockStyle(bounds)}>
     <BlockContent locked={locked} block={block} update={update} resolveAssetUrl={resolveAssetUrl} />
     {selected && !locked && ['이동', '크기 조절'].map((label, index) =>
       <button key={label} type="button" className={index ? 'de-resize' : 'de-move'} aria-label={label}
         onPointerDown={event => start(event, index)} onPointerMove={move} onPointerUp={() => finish(true)}
-        onPointerCancel={() => finish(false)}>{index ? '↘' : '✥'}</button>)}
+        onPointerCancel={() => finish(false)}>{index ? null : <Move size={15} />}</button>)}
   </div>
 }
 
 // Pass the same content object emitted by onChange. Use a distinct React key for each document session.
-export default function DocumentEditor({ content, onChange, resolveAssetUrl, onSelectImage, onSelectionChange, lockedIds = [] }) {
+export default function DocumentEditor({ content, onChange, resolveAssetUrl, onSelectImage, onSelectionChange, lockedIds = [], variant = 'template', historyTarget }) {
   const [fontStatus, setFontStatus] = useState('loading')
   useEffect(() => {
     let active = true
@@ -138,6 +214,7 @@ export default function DocumentEditor({ content, onChange, resolveAssetUrl, onS
 
   const [state, setState] = useState(() => createEditorState(content))
   const latest = useRef(state)
+  const [panel, setPanel] = useState('페이지')
   const [pageId, setPageId] = useState(null)
   const [blockId, setBlockId] = useState(null)
   useLayoutEffect(() => {
@@ -189,55 +266,72 @@ export default function DocumentEditor({ content, onChange, resolveAssetUrl, onS
 
   if (fontStatus === 'failed') return <p role="alert">문서 글꼴을 불러오지 못했습니다. 페이지를 새로고침해 주세요.</p>
   if (fontStatus !== 'ready') return <p role="status">문서 글꼴을 불러오는 중입니다.</p>
-  return <section className="document-editor" aria-label="자유배치 편집기" onKeyDownCapture={historyKey}>
-    <div className="de-tools">
-      <button type="button" disabled={editorReducer(state, { type: 'UNDO' }, lockedIds) === state} onClick={() => edit('UNDO')}>실행취소</button>
-      <button type="button" disabled={editorReducer(state, { type: 'REDO' }, lockedIds) === state} onClick={() => edit('REDO')}>재실행</button>
-      <select aria-label="페이지" value={page?.pageId ?? ''} onChange={event => setPageId(event.target.value)}>
-        {pages.map((item, index) => <option key={item.pageId} value={item.pageId}>{index + 1}페이지</option>)}
-      </select>
-      <button type="button" onClick={() => {
-        const added = { pageId: crypto.randomUUID(), blocks: [] }
-        edit('ADD_PAGE', { page: added })
-        setPageId(added.pageId)
-      }}>페이지 추가</button>
-      <button type="button" disabled={lockedIds.includes(pages[pageIndex - 1]?.pageId) || pageLocked || pageIndex <= 0} onClick={() => edit('MOVE_PAGE', { index: pageIndex - 1 })}>페이지 앞으로</button>
-      <button type="button" disabled={lockedIds.includes(pages[pageIndex + 1]?.pageId) || pageLocked || pageIndex >= pages.length - 1} onClick={() => edit('MOVE_PAGE', { index: pageIndex + 1 })}>페이지 뒤로</button>
-      <button type="button" disabled={containsLock || pages.length <= 1} onClick={() => edit('DELETE_PAGE')}>페이지 삭제</button>
+  const compact = variant === 'document'
+  const history = <div className="de-history">
+    <IconButton icon={Undo2} label="실행취소" disabled={editorReducer(state, { type: 'UNDO' }, lockedIds) === state} onClick={() => edit('UNDO')} />
+    <IconButton icon={Redo2} label="재실행" disabled={editorReducer(state, { type: 'REDO' }, lockedIds) === state} onClick={() => edit('REDO')} />
+  </div>
+  const addPage = <button type="button" className="de-add" aria-label="페이지 추가" title="페이지 추가" onClick={() => {
+    const added = { pageId: crypto.randomUUID(), blocks: [] }
+    edit('ADD_PAGE', { page: added })
+    setPageId(added.pageId)
+    setPanel('페이지')
+  }}><Plus size={16} /><span>페이지 추가</span></button>
+  const pageTools = <div className="de-page-tools">
+    <select aria-label="페이지" value={activePageId ?? ''} onChange={event => setPageId(event.target.value)}>
+      {pages.map((item, index) => <option key={item.pageId} value={item.pageId}>{index + 1}페이지</option>)}
+    </select>
+    <IconButton icon={ArrowUp} label="페이지 앞으로" disabled={lockedIds.includes(pages[pageIndex - 1]?.pageId) || pageLocked || pageIndex <= 0} onClick={() => edit('MOVE_PAGE', { index: pageIndex - 1 })} />
+    <IconButton icon={ArrowDown} label="페이지 뒤로" disabled={lockedIds.includes(pages[pageIndex + 1]?.pageId) || pageLocked || pageIndex >= pages.length - 1} onClick={() => edit('MOVE_PAGE', { index: pageIndex + 1 })} />
+    <IconButton icon={Trash2} label="페이지 삭제" disabled={containsLock || pages.length <= 1} onClick={() => edit('DELETE_PAGE')} />
+    {compact && addPage}
+  </div>
+  const blockPicker = <select aria-label="블록" value={activeBlockId ?? ''} onChange={event => setBlockId(event.target.value)}>
+    <option value="">선택 해제</option>
+    {page?.blocks.map((block, index) => <option value={block.blockId} key={block.blockId}>{index + 1}. {labels[block.type]}</option>)}
+  </select>
+  const tools = selectedLocked ? <span role="status">AI 편집 중</span> : selected && <>
+    <BlockSettings key={blockId} block={selected} update={changes => edit('UPDATE_BLOCK', { changes })} onSelectImage={onSelectImage} />
+    <IconButton icon={ArrowDown} label="뒤로 보내기" disabled={blockIndex === 0 || lockedIds.includes(page.blocks[blockIndex - 1]?.blockId)} onClick={() => edit('MOVE_BLOCK', { index: blockIndex - 1 })} />
+    <IconButton icon={ArrowUp} label="앞으로 가져오기" disabled={blockIndex === page.blocks.length - 1 || lockedIds.includes(page.blocks[blockIndex + 1]?.blockId)} onClick={() => edit('MOVE_BLOCK', { index: blockIndex + 1 })} />
+    <IconButton icon={Trash2} className="de-delete" label="블록 삭제" onClick={() => edit('DELETE_BLOCK')} />
+  </>
+  return <section className="document-editor" data-variant={variant} aria-label="자유배치 편집기" onKeyDownCapture={historyKey}>
+    {historyTarget ? createPortal(history, historyTarget) : history}
+    <div className="de-tools de-insert">
+      {page && Object.entries(labels).map(([type, label]) => {
+        const Icon = icons[type]
+        return <button key={type} disabled={pageLocked} type="button" aria-label={label + ' 추가'} title={label + ' 추가'} onClick={() => {
+          const block = createBlock(type, page)
+          edit('ADD_BLOCK', { block })
+          setBlockId(block.blockId)
+        }}><Icon size={18} /><span>{label}</span></button>
+      })}
+      {compact && <>{pageTools}{blockPicker}</>}
     </div>
-    {page && <>
-      <div className="de-tools">
-        {Object.entries(labels).map(([type, label]) =>
-          <button key={type} disabled={pageLocked} type="button" onClick={() => {
-            const block = createBlock(type, page)
-            edit('ADD_BLOCK', { block })
-            setBlockId(block.blockId)
-          }}>{label} 추가</button>)}
-        <select aria-label="블록" value={selected?.blockId ?? ''} onChange={event => setBlockId(event.target.value)}>
-          <option value="">선택 해제</option>
-          {page.blocks.map((block, index) => <option value={block.blockId} key={block.blockId}>{index + 1}. {labels[block.type]}</option>)}
-        </select>
-        {selected && !selectedLocked && <>
-          <button type="button" disabled={blockIndex === 0 || lockedIds.includes(page.blocks[blockIndex - 1]?.blockId)} onClick={() => edit('MOVE_BLOCK', { index: blockIndex - 1 })}>뒤로 보내기</button>
-          <button type="button" disabled={blockIndex === page.blocks.length - 1 || lockedIds.includes(page.blocks[blockIndex + 1]?.blockId)} onClick={() => edit('MOVE_BLOCK', { index: blockIndex + 1 })}>앞으로 가져오기</button>
-          <button type="button" onClick={() => edit('DELETE_BLOCK')}>블록 삭제</button>
-        </>}
-      </div>
-      <div className="de-tools">{selectedLocked ? <span role="status">AI 편집 중</span> : selected && <BlockSettings key={blockId} block={selected}
-        update={changes => edit('UPDATE_BLOCK', { changes })} onSelectImage={onSelectImage} />}</div>
-      <div className="de-scroll" onPointerDown={event => {
-        if (!event.target.closest('.de-block')) setBlockId(null)
-      }}>
-        <div className="de-paper" style={{ width: layout.width + 'mm', height: layout.height + 'mm',
-          paddingLeft: layout.margins.left + 'mm', paddingTop: layout.margins.top + 'mm' }}>
-          <div className="de-canvas" style={{ width: layout.innerWidth + 'mm', height: layout.innerHeight + 'mm' }}>
-            {page.blocks.map(block => <CanvasBlock key={block.blockId} block={block} layout={layout}
-              locked={pageLocked || lockedIds.includes(block.blockId)} selected={block === selected} select={() => setBlockId(block.blockId)} resolveAssetUrl={resolveAssetUrl}
-              update={changes => edit('UPDATE_BLOCK', { blockId: block.blockId, changes })} />)}
-          </div>
+    <div className="de-workspace">
+      {!compact && <aside className="de-sidebar">
+        <div className="de-switch">{['페이지', '블록'].map(name =>
+          <button key={name} type="button" aria-pressed={panel === name} onClick={() => setPanel(name)}>{name}</button>)}</div>
+        <div className="de-list">
+          {panel === '페이지' ? pages.map((item, index) =>
+            <button key={item.pageId} type="button" aria-label={index + 1 + '페이지'} aria-current={item === page ? 'page' : undefined} onClick={() => setPageId(item.pageId)}>
+              <Thumbnail page={item} resolveAssetUrl={resolveAssetUrl} />{index + 1}
+            </button>) : <>
+              {blockPicker}
+              {page?.blocks.map((block, index) => <button type="button" key={block.blockId} aria-pressed={block === selected}
+                onClick={() => setBlockId(block.blockId)}>{index + 1}. {block.text || labels[block.type]}</button>)}
+            </>}
         </div>
-      </div>
-    </>}
+        {pageTools}
+        {addPage}
+      </aside>}
+      {page && <EditorStage layout={layout} compact={compact} selected={selected} tools={tools} clearSelection={() => setBlockId(null)}>
+        {page.blocks.map(block => <CanvasBlock key={block.blockId} block={block} layout={layout}
+          locked={pageLocked || lockedIds.includes(block.blockId)} selected={block === selected} select={() => setBlockId(block.blockId)} resolveAssetUrl={resolveAssetUrl}
+          update={changes => edit('UPDATE_BLOCK', { blockId: block.blockId, changes })} />)}
+      </EditorStage>}
+    </div>
     <details>
       <summary>글꼴 라이선스</summary>
       <a href="/fonts/noto-sans-kr/OFL.txt" download>Noto Sans KR</a> ·{' '}

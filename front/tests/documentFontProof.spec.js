@@ -58,7 +58,10 @@ test('문서 편집기의 실제 웹 글꼴과 하단 두 줄, 자기소개서 �
   for (const [index, nodeId] of nodeIds.entries()) {
     const { fonts } = await client.send('CSS.getPlatformFontsForNode', { nodeId })
     const result = await page.locator('.ProseMirror').nth(index).evaluate(element => {
-      const paper = element.closest('.de-paper').getBoundingClientRect()
+      const sheet = element.closest('.de-paper')
+      const paper = sheet.getBoundingClientRect()
+      const scale = new DOMMatrixReadOnly(getComputedStyle(sheet).transform).a
+      const millimetersPerPixel = 25.4 / (96 * scale)
       const box = element.getBoundingClientRect()
       const lines = {}
       const range = document.createRange()
@@ -70,8 +73,8 @@ test('문서 편집기의 실제 웹 글꼴과 하단 두 줄, 자기소개서 �
         lines[top] = (lines[top] ?? '') + text.data[i]
       }
       return { lines: Object.values(lines), weight: getComputedStyle(element).fontWeight,
-        x: (box.x - paper.x) * 25.4 / 96, y: (box.y - paper.y) * 25.4 / 96,
-        bottom: (box.bottom - paper.y) * 25.4 / 96, overflow: element.scrollHeight - element.clientHeight }
+        x: (box.x - paper.x) * millimetersPerPixel, y: (box.y - paper.y) * millimetersPerPixel,
+        bottom: (box.bottom - paper.y) * millimetersPerPixel, overflow: element.scrollHeight - element.clientHeight }
     })
     t.diagnostic(JSON.stringify({ fonts, result }))
     assert.equal(fonts.length, 1)

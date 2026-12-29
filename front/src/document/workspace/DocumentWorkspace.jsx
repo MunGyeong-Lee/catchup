@@ -1,3 +1,5 @@
+import { ArrowUp, Bot, ChevronLeft, Download, Ellipsis, Square } from 'lucide-react'
+import CareerLibraryHeader from '../../CareerLibraryHeader.jsx'
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { WorkspaceContext, useListPage, useUnsavedChanges } from '../../workspaceNavigation.js'
 import { AiConnectionPanel } from '../../AiConnectionPanel.jsx'
@@ -54,7 +56,8 @@ function ChatSettings({ onClose }) {
 }
 
 function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify, guideChange, dismissGuide }) {
-  const { navigate, back, leave } = useContext(WorkspaceContext)
+  const [historyTarget, setHistoryTarget] = useState(null)
+  const { navigate, back, leave, requestLeave } = useContext(WorkspaceContext)
   const [draft, setDraft] = useState(initial)
   const [baseline, setBaseline] = useState(initial.templateId && !initial.documentId ? null : initial)
   const [sessionId] = useState(() => crypto.randomUUID())
@@ -64,6 +67,7 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
   const [error, setError] = useState('')
   const [showChatSettings, setShowChatSettings] = useState(false)
   const [message, setMessage] = useState('')
+  const messageList = useRef(null)
   const [previews, setPreviews] = useState({})
   const [titleEdited, setTitleEdited] = useState(Boolean(initial.documentId))
   const alternateContent = useRef(null)
@@ -72,6 +76,11 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
   const chat = useWorkspaceChat(initial.content, sessionId, setDraft, content => {
     if (draft !== baseline || content !== baseline?.content) return local.saveNow({ ...draft, content })
   })
+  useLayoutEffect(() => {
+    const list = messageList.current
+    list.scrollTop = list.scrollHeight
+  }, [chat.messages])
+
   const latest = useRef(draft)
   const mounted = useRef(false)
   const persistMerged = useRef(false)
@@ -227,19 +236,40 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
     chat.send(text, draft, context)
   }
 
+  const blocked = !local.ready || Boolean(recovery) || (busy && busy !== 'saving')
+  const saveDisabled = Boolean(busy || chat.pending || !local.ready || recovery)
+  function openLibrary(tab) {
+    requestLeave(() => navigate({ screen: 'list', id: null, tab, documentSessionId: null }))
+  }
+
   return <main className="document-workspace">
-    <header>
-      <button onClick={back} disabled={busy}>← 내 문서</button>
-      <h1>{draft.title || '제목 없음'}</h1>
+    <CareerLibraryHeader>
+      <button onClick={() => openLibrary('sources')}>소스</button>
+      <button onClick={() => openLibrary('templates')}>템플릿</button>
+      <button aria-current="page" onClick={() => openLibrary('documents')}>내 문서</button>
+      <button onClick={() => openLibrary('ai')}>AI 설정</button>
+    </CareerLibraryHeader>
+    <header className="document-actions">
+      <button onClick={back} disabled={busy} aria-label="← 내 문서" title="편집 취소"><ChevronLeft /></button>
+      <input aria-label="제목" value={draft.title} placeholder="제목 없음" disabled={blocked || chat.pending}
+        onChange={event => change({ title: event.target.value })} />
       {dirty && <small>저장하지 않은 변경</small>}
-      {draft.documentId && exportFormats(draft.documentType).map(format =>
-        <button key={format} disabled={busy || dirty || chat.pending}
-          onClick={() => downloadDocument(draft, format).catch(failure => setError(failure.message))}>{format}</button>)}
+      <div className="document-history" ref={setHistoryTarget} inert={blocked} />
       {draft.documentId && <>
-        <button disabled={busy || chat.pending || !local.ready || Boolean(recovery)} onClick={remove}>삭제</button>
-        <button disabled={busy || chat.pending || !local.ready || Boolean(recovery)} onClick={() => save(true)}>다른 이름으로 저장</button>
+        <button aria-label="문서 관리" popoverTarget="document-management"><Ellipsis /></button>
+        <div popover="auto" id="document-management" className="document-popover">
+          <button disabled={saveDisabled} onClick={() => save(true)}>다른 이름으로 저장</button>
+          <button disabled={saveDisabled} onClick={remove}>삭제</button>
+        </div>
       </>}
-      <button className="button-primary" disabled={busy || chat.pending || !draft.title.trim() || !local.ready || Boolean(recovery)}
+      <button className="document-download" disabled={!draft.documentId || dirty || chat.pending || busy}
+        popoverTarget="document-formats" title="저장한 문서 다운로드"><Download size={18} />다운로드</button>
+      <div popover="auto" id="document-formats" className="document-popover">
+        {exportFormats(draft.documentType).map(format =>
+          <button key={format} disabled={!draft.documentId || busy || dirty || chat.pending}
+            onClick={() => downloadDocument(draft, format).catch(failure => setError(failure.message))}>{format}</button>)}
+      </div>
+      <button className="button-primary" disabled={saveDisabled || !draft.title.trim()}
         onClick={() => save()}>저장</button>
     </header>
     {error && <p role="alert">{error}</p>}
@@ -255,7 +285,7 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
       }}>복구</button>
       <button onClick={() => local.discard().catch(failure => setError(failure.message))}>버리기</button>
     </div>}
-    <div className="document-columns" inert={!local.ready || Boolean(recovery) || (busy && busy !== 'saving')}>
+    <div className="document-columns" inert={blocked}>
       <div inert={chat.pending}>
         <DocumentSettings draft={draft} saving={Boolean(busy)} change={change} changeType={changeType} onContext={setContext}
           guideChange={guideChange} dismissGuide={dismissGuide} chatStarted={chat.messages.length > 0}
@@ -265,10 +295,10 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
       </div>
       <section className="document-chat" inert={Boolean(busy)}>
         <h2>AI 대화</h2>
-        <div aria-live="polite">
-          {!chat.messages.length && <p>편집할 영역을 선택하고 원하는 내용을 알려 주세요.</p>}
+        <div ref={messageList} className="document-messages" aria-live="polite">
+          {!chat.messages.length && <div><Bot /><p>편집할 영역을 선택하고 원하는 내용을 알려 주세요.</p></div>}
           {chat.messages.map((item, index) => <div key={index} className={item.user ? 'user-message' : ''}>
-            <p>{item.text}</p>
+            {!item.user && <Bot />}<p>{item.text}</p>
             {item.options?.map(option => <button key={option} disabled={chat.pending} onClick={() => send(option)}>{option}</button>)}
           </div>)}
         </div>
@@ -280,15 +310,15 @@ function WorkspaceSession({ initial, accountId, SourceForm, SourceEditor, notify
         </>}
         {chat.undo && <button onClick={chat.undo}>AI 수정 취소</button>}
         <form onSubmit={event => { event.preventDefault(); send(message) }}>
-          <textarea aria-label="메시지" placeholder="메시지 입력" value={message} onChange={event => setMessage(event.target.value)} />
-          {chat.pending ? <button type="button" onClick={chat.stop}>중단</button>
-            : <button disabled={!message.trim()}>보내기</button>}
+          <textarea rows={1} aria-label="메시지" placeholder="메시지 입력" value={message} onChange={event => setMessage(event.target.value)} />
+          {chat.pending ? <button type="button" aria-label="중단" onClick={chat.stop}><Square size={16} /></button>
+            : <button aria-label="보내기" disabled={!message.trim()}><ArrowUp size={21} /></button>}
         </form>
       </section>
       <section className="document-canvas" aria-label="직접 편집">
         {draft.content.questions
-          ? <QuestionEditor key={editorKey} content={draft.content} onChange={chat.edit} lockedIds={chat.lockedIds} onSelectionChange={chat.select} />
-          : <DocumentEditor key={editorKey} content={draft.content} onChange={chat.edit} lockedIds={chat.lockedIds} onSelectionChange={chat.select}
+          ? <QuestionEditor historyTarget={historyTarget} key={editorKey} content={draft.content} onChange={chat.edit} lockedIds={chat.lockedIds} onSelectionChange={chat.select} />
+          : <DocumentEditor variant="document" historyTarget={historyTarget} key={editorKey} content={draft.content} onChange={chat.edit} lockedIds={chat.lockedIds} onSelectionChange={chat.select}
               onSelectImage={selectImage} resolveAssetUrl={id => previews[id] ?? (draft.documentId ? assets + '/' + id : null)} />}
       </section>
     </div>

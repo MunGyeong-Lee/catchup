@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { applyAnswerChanges, changesLockedQuestion, countCharacters, moveQuestion, validateQuestions } from './questions.js'
+import { applyAnswerChanges, canRestoreQuestions, changesLockedQuestion, countCharacters, moveQuestion, syncQuestionHistory, validateQuestions } from './questions.js'
 
 const content = {
   schemaVersion: 1,
@@ -89,5 +89,40 @@ test('rejects malformed items and edits outside plain answers', () => {
     { questions: content.questions.slice(1) }, { questions: [...content.questions].reverse() },
   ]) {
     assert.throws(() => applyAnswerChanges(content, { ...content, ...patch }))
+  }
+})
+
+test('history allows sibling edits but rejects changing, removing or shifting a locked question', () => {
+  const [first, locked] = content.questions
+  const locks = [locked.questionId]
+  assert.ok(canRestoreQuestions(content.questions, [{ ...first, answer: '새' }, { ...locked }], locks))
+  assert.ok(canRestoreQuestions(content.questions, [...content.questions, { questionId: 'third' }], locks))
+  for (const target of [undefined, [first], [locked], [locked, first], [first, { ...locked, answer: '새' }],
+    [first, { ...locked, maxLength: 4 }], [first, { ...locked, question: '새' }]]) {
+    assert.equal(canRestoreQuestions(content.questions, target, locks), false)
+  }
+})
+
+test('streamed answers survive undo, redo and rollback of sibling history without crossing unsafe edits', () => {
+  const [locked, sibling] = content.questions
+  const edited = { ...sibling, answer: '수정' }
+  const unsafe = [{ ...locked, answer: '이전' }, sibling]
+  const history = { current: [locked, edited], past: [unsafe, content.questions], future: [[sibling, locked], [locked, sibling]] }
+  const first = syncQuestionHistory(history, [{ ...locked, answer: '가' }, edited])
+  const latest = { ...locked, answer: '가나' }
+  const second = syncQuestionHistory(first, [latest, edited])
+  assert.deepEqual(second.past, [[latest, sibling]])
+  assert.deepEqual(second.future, [[latest, sibling]])
+  assert.ok(canRestoreQuestions(second.current, second.past.at(-1), [locked.questionId]))
+  const rollback = syncQuestionHistory(second, history.current)
+  assert.deepEqual(rollback.past, [content.questions])
+  assert.deepEqual(rollback.future, [content.questions])
+})
+
+test('a saved copy keeps history while external structure changes clear it', () => {
+  const history = { current: content.questions, past: [[]], future: [content.questions] }
+  assert.deepEqual(syncQuestionHistory(history, structuredClone(content.questions)), history)
+  for (const current of [[], content.questions.toReversed(), changeFirst({ question: '변경' }).questions]) {
+    assert.deepEqual(syncQuestionHistory(history, current), { current, past: [], future: [] })
   }
 })

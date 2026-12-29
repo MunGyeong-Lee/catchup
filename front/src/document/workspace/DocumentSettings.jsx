@@ -1,3 +1,4 @@
+import { BookOpen, ChevronRight, Database, FileText, Layers, Link2, X } from 'lucide-react'
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { WorkspaceContext } from '../../workspaceNavigation.js'
 import { canApplyGuide } from '../../guideSource.js'
@@ -56,6 +57,29 @@ function LayoutPreview({ page }) {
   </div>
 }
 
+function SettingRow({ icon: Icon, label, value, onClick }) {
+  return <button className="document-setting-row" onClick={onClick}>
+    <Icon size={23} />
+    <span>{label}<small>{value}</small></span>
+    <ChevronRight size={18} />
+  </button>
+}
+
+function SettingsDialog({ title, close, children }) {
+  const dialog = useRef(null)
+  useEffect(() => {
+    const element = dialog.current
+    element.showModal()
+    return () => element.close()
+  }, [])
+  return <dialog ref={dialog} className="document-setting-dialog" aria-label={title}
+    onCancel={event => { event.preventDefault(); close() }}>
+    <header><h2>{title}</h2><button aria-label="닫기" onClick={close}><X size={18} /></button></header>
+    {children}
+    <button className="button-primary" onClick={close}>완료</button>
+  </dialog>
+}
+
 export default function DocumentSettings({ draft, saving, change, changeType, onContext, suggest, applyTemplate,
   popup, setPopup, SourceForm, SourceEditor, guideChange, dismissGuide, chatStarted }) {
   const sources = useOptions('/api/sources', guideChange)
@@ -91,55 +115,74 @@ export default function DocumentSettings({ draft, saving, change, changeType, on
   useEffect(() => {
     onContext({ structure: template?.structure })
   }, [onContext, template])
+  const [setting, setSetting] = useState(null)
+  const sourceGroups = {
+    소스: ['MATERIAL', 'TARGET_COMPANY'], 가이드: ['GUIDE'], 레퍼런스: ['REFERENCE'],
+  }
+  function selectedNames(type) {
+    return selected.map(id => byId.get(id)).filter(item => item?.sourceType === type)
+      .map(item => item.name).join(', ') || '선택 안 함'
+  }
   return <><aside className="document-settings">
-    <h2>문서 설정</h2>
-    <label>문서 유형<select disabled={saving || Boolean(draft.documentId)} value={draft.documentType}
-      onChange={event => changeType(event.target.value)}>
-      {Object.entries(documentTypes).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
-    </select></label>
-    <label>제목<input value={draft.title} onChange={event => change({ title: event.target.value })} /></label>
-    <button onClick={() => suggest(suggestedTitle(selected))}>제목 다시 제안</button>
-    <p>기본 AI · ChatGPT</p>
-    <h2>참고 자료</h2>
+    <h2>작업 설정</h2>
     {guide && <section aria-label="가이드 적용 검토">
       <p>‘{guide.name}’{[...guideChange.referenceIds, guideChange.companyId].filter(Boolean)
         .map(id => ' · ' + (byId.get(id)?.name ?? '확인 불가'))}을 이 문서에 연결할까요?</p>
       <button onClick={() => approveGuide([draft.documentId])}>이 문서에 적용</button>
       <button onClick={dismissGuide}>건너뛰기</button>
     </section>}
-    <button onClick={() => setPopup({})}>소스 등록</button>
-    {sources.error && <p role="alert">{sources.error}<button onClick={sources.reload}>다시 시도</button></p>}
-    {Object.entries(categories).map(([category, label]) => {
-      const items = sources.items.filter(item => (categories[item.sourceType] ? item.sourceType : 'MATERIAL') === category)
-      const single = category === 'GUIDE' || category === 'TARGET_COMPANY'
-      const occupied = single && items.some(item => selected.includes(item.sourceId))
-      return <details key={category} open={items.some(item => selected.includes(item.sourceId))}>
-        <summary>{label} · {items.filter(item => selected.includes(item.sourceId)).length}{single && ' / 1'}</summary>
-        {!items.length && <small>등록한 자료가 없어요.</small>}
-        {items.map(item => <div key={item.sourceId}>
-          <label><input type="checkbox" checked={selected.includes(item.sourceId)}
-            disabled={occupied && !selected.includes(item.sourceId)}
-            onChange={() => {
-              const sourceIds = toggleSource(selected, item, sources.items)
-              change({ sourceIds }, suggestedTitle(sourceIds))
-            }} />{item.name}</label>
-          <button aria-label={item.name + ' 수정'} onClick={() => setPopup({ id: item.sourceId })}>수정</button>
-        </div>)}
-      </details>
-    })}
-    {selected.filter(id => !sources.items.some(item => item.sourceId === id)).map(id =>
-      <button key={id} onClick={() => change({ sourceIds: selected.filter(value => value !== id) })}>소스 #{id} 연결 해제</button>)}
-    {draft.documentType !== 'COVER_LETTER' && <>
-      <label>템플릿<select value={draft.templateId ?? ''}
-        onChange={event => change({ templateId: Number(event.target.value) || null })}>
-        <option value="">선택 안 함</option>
-        {draft.templateId && !template && <option value={draft.templateId}>연결된 템플릿</option>}
-        {matching.map(item => <option key={item.templateId} value={item.templateId}>{item.title}</option>)}
-      </select></label>
-      {templates.error && <p role="alert">{templates.error}<button onClick={templates.reload}>다시 시도</button></p>}
-      {template && <button disabled={saving} onClick={() => applyTemplate(template)}>템플릿 적용</button>}
-      {template?.structure?.pages?.map(page => <LayoutPreview key={page.pageId} page={page} />)}
-    </>}
+    <SettingRow icon={FileText} label="문서 유형" value={documentTypes[draft.documentType]} onClick={() => setSetting('문서 유형')} />
+    {draft.documentType !== 'COVER_LETTER' && <SettingRow icon={Layers} label="템플릿"
+      value={template?.title ?? (draft.templateId ? '연결된 템플릿' : '선택 안 함')} onClick={() => setSetting('템플릿')} />}
+    <SettingRow icon={Database} label="소스" value={selected.length + '개'} onClick={() => setSetting('소스')} />
+    <SettingRow icon={BookOpen} label="가이드" value={selectedNames('GUIDE')} onClick={() => setSetting('가이드')} />
+    <SettingRow icon={Link2} label="레퍼런스" value={selectedNames('REFERENCE')} onClick={() => setSetting('레퍼런스')} />
+    {setting && <SettingsDialog title={setting} close={() => setSetting(null)}>
+      {setting === '문서 유형' && <>
+        <label>문서 유형<select disabled={saving || Boolean(draft.documentId)} value={draft.documentType}
+          onChange={event => changeType(event.target.value)}>
+          {Object.entries(documentTypes).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
+        </select></label>
+        <button onClick={() => suggest(suggestedTitle(selected))}>제목 다시 제안</button>
+        <p>기본 AI · ChatGPT</p>
+      </>}
+      {setting === '템플릿' && <>
+        <label>템플릿<select value={draft.templateId ?? ''}
+          onChange={event => change({ templateId: Number(event.target.value) || null })}>
+          <option value="">선택 안 함</option>
+          {draft.templateId && !template && <option value={draft.templateId}>연결된 템플릿</option>}
+          {matching.map(item => <option key={item.templateId} value={item.templateId}>{item.title}</option>)}
+        </select></label>
+        {templates.error && <p role="alert">{templates.error}<button onClick={templates.reload}>다시 시도</button></p>}
+        {template && <button disabled={saving} onClick={() => { setSetting(null); applyTemplate(template) }}>템플릿 적용</button>}
+        {template?.structure?.pages?.map(page => <LayoutPreview key={page.pageId} page={page} />)}
+      </>}
+      {sourceGroups[setting] && <>
+        <button onClick={() => setPopup({})}>소스 등록</button>
+        {sources.error && <p role="alert">{sources.error}<button onClick={sources.reload}>다시 시도</button></p>}
+        {sourceGroups[setting].map(category => {
+          const label = categories[category]
+          const items = sources.items.filter(item => (categories[item.sourceType] ? item.sourceType : 'MATERIAL') === category)
+          const single = category === 'GUIDE' || category === 'TARGET_COMPANY'
+          const occupied = single && items.some(item => selected.includes(item.sourceId))
+          return <details key={category} open>
+            <summary>{label} · {items.filter(item => selected.includes(item.sourceId)).length}{single && ' / 1'}</summary>
+            {!items.length && <small>등록한 자료가 없어요.</small>}
+            {items.map(item => <div key={item.sourceId}>
+              <label><input type="checkbox" checked={selected.includes(item.sourceId)}
+                disabled={occupied && !selected.includes(item.sourceId)}
+                onChange={() => {
+                  const sourceIds = toggleSource(selected, item, sources.items)
+                  change({ sourceIds }, suggestedTitle(sourceIds))
+                }} />{item.name}</label>
+              <button aria-label={item.name + ' 수정'} onClick={() => setPopup({ id: item.sourceId })}>수정</button>
+            </div>)}
+          </details>
+        })}
+        {selected.filter(id => !sources.items.some(item => item.sourceId === id)).map(id =>
+          <button key={id} onClick={() => change({ sourceIds: selected.filter(value => value !== id) })}>소스 #{id} 연결 해제</button>)}
+      </>}
+    </SettingsDialog>}
   </aside>
     {popup && <SourceDialog id={popup.id} SourceForm={SourceForm} SourceEditor={SourceEditor}
       close={() => setPopup(null)} saved={sourceId => {
@@ -149,6 +192,7 @@ export default function DocumentSettings({ draft, saving, change, changeType, on
           change({ sourceIds: selected.map(id => id === popup.id ? sourceId : id) })
         }
         setPopup(null)
+        setSetting(null)
         sources.reload()
       }} />}
   </>
