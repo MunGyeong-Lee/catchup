@@ -164,20 +164,7 @@ export default function SourceList({
 
   return (
     <div className="career-library career-browser">
-      <CareerLibraryHeader filters={activeTab === 'sources' && (
-        <div className="career-category-options" role="group" aria-label="소스 유형 필터">
-          {[['', '전체'], ...Object.entries(sourceTypeLabels)].map(([sourceType, label]) => (
-            <button key={sourceType} type="button" aria-pressed={category === sourceType} disabled={pending}
-              onClick={() => {
-                if (category === sourceType) return
-                setResult(null)
-                navigate({ category: sourceType, pages: { ...location.pages, sources: 1 } })
-              }}>
-              {label}
-            </button>
-          ))}
-        </div>
-      )}>
+      <CareerLibraryHeader>
         <button type="button" aria-current={activeTab === 'sources' ? 'page' : undefined} onClick={() => openLibraryTab('sources')}>
           소스
         </button>
@@ -198,6 +185,18 @@ export default function SourceList({
         <div className="career-library-heading">
           <h1>소스</h1>
           <button className="button-primary" type="button" disabled={pending} onClick={onRegister}>소스 등록</button>
+        </div>
+        <div className="career-category-options" role="group" aria-label="소스 유형 필터">
+          {[['', '전체'], ...Object.entries(sourceTypeLabels)].map(([sourceType, label]) => (
+            <button key={sourceType} type="button" aria-pressed={category === sourceType} disabled={pending}
+              onClick={() => {
+                if (category === sourceType) return
+                setResult(null)
+                navigate({ category: sourceType, pages: { ...location.pages, sources: 1 } })
+              }}>
+              {label}
+            </button>
+          ))}
         </div>
         {confirming && <DeleteConfirmation source={confirming} deleting={deleting}
           onCancel={() => setConfirming(null)} onDelete={deleteSource} />}

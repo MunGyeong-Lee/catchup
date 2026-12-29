@@ -13,7 +13,7 @@ function AccountIdentity({ user }) {
   </div>
 }
 
-export default function CareerLibraryHeader({ children, filters }) {
+export default function CareerLibraryHeader({ children }) {
   const session = useContext(SessionContext)
   const account = session && (
     <div className="session-user">
@@ -39,7 +39,6 @@ export default function CareerLibraryHeader({ children, filters }) {
           {brand}
           <div className="career-nav-links">{children}</div>
           {account}
-          {filters}
         </nav>
       ) : <div className="career-header-inner">{brand}{account}</div>}
     </header>
