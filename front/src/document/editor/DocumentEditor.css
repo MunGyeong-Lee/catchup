@@ -212,9 +212,78 @@
 .document-editor[data-variant=document] .de-workspace { display: block; height: auto; }
 .document-editor[data-variant=document] .de-scroll { background: white; padding: 0; }
 .document-editor[data-variant=document] .de-frame { box-shadow: none; }
-.document-editor[data-variant=document] .de-insert { padding: 4px; gap: 2px; justify-content: center; font-size: 12px; }
-.document-editor[data-variant=document] .de-insert button { padding: 4px; border-color: transparent; min-height: 32px; }
-.document-editor[data-variant=document] .de-insert button span { display: none; }
+.document-editor[data-variant=document] .de-insert {
+  padding: 8px 4px 4px;
+  gap: 6px 10px;
+  justify-content: center;
+  background: white;
+  font-size: 12px;
+
+  .de-block-insert, .de-page-controls, .de-page-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 2px;
+    color: #475569;
+  }
+  .de-page-controls { gap: 10px; }
+  .de-page-controls::before, .de-page-tools::before {
+    content: "";
+    height: 18px;
+    width: 1px;
+    background: var(--de-border);
+  }
+  .de-page-tools::before { margin-right: 8px; }
+  button {
+    height: 32px;
+    padding: 4px;
+    border-color: transparent;
+    border-radius: 7px;
+    background: transparent;
+  }
+  button:has(svg) { width: 32px; }
+  button svg { width: 18px; height: 18px; stroke-width: 1.8; }
+  button span { display: none; }
+  button:is(:enabled:hover, :focus-visible, [aria-expanded=true]), .de-page-count:hover {
+    background: #eaf2ff;
+    color: #005deb;
+  }
+  button:focus-visible, .de-page-count:focus-within {
+    outline: 2px solid var(--de-blue);
+    outline-offset: 1px;
+  }
+  .de-page-delete:is(:enabled:hover, :focus-visible) {
+    color: #b91c1c;
+    background: #fef2f2;
+    outline-color: currentColor;
+  }
+  .de-paging { background: #f1f5f9; border: none; }
+  .de-paging button { min-width: 32px; color: inherit; }
+  .de-page-count {
+    position: relative;
+    min-width: 44px;
+    padding: 0 4px;
+    border-radius: 6px;
+    text-align: center;
+    line-height: 32px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .de-page-count strong { color: #005deb; }
+  .de-page-count select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .de-order-actions { top: calc(100% + 5px); }
+}
+@container (max-width: 440px) {
+  .de-block-insert { flex-basis: 100%; justify-content: center; }
+  .document-editor[data-variant=document] .de-insert .de-page-controls::before { display: none; }
+}
 .document-editor[data-variant=document] .de-stage { max-width: 100%; }
 @container (max-width: 660px) {
   .de-workspace { display: flex; flex-direction: column; height: auto; }
