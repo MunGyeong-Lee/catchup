@@ -15,6 +15,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -140,7 +141,145 @@ public class BrowserDocumentFixtures {
             if (fail) throw new IllegalStateException("Simulated interruption");
             return output;
         });
+        when(provider.streamDocumentChat(anyString(), anyString(), anyList(), any())).thenAnswer(call -> {
+            String input = call.getArgument(0);
+            List<String> imageList = call.getArgument(2);
+            Consumer<String> delta = call.getArgument(3);
+            JsonNode prompt = JsonMapper.shared().readTree(input);
+            if (!prompt.has("visual")) {
+                return provider.streamDocumentChat(input, call.getArgument(1, String.class), delta);
+            }
+            verifyVisualSources(prompt, call.getArgument(1, String.class));
+            return streamVisualSample(prompt, imageList, delta);
+        });
         return provider;
+    }
+
+    /**
+     * 미분석 레퍼런스와 지원자 소재, 가이드가 선택 순서대로 전달되는지 확인한다.
+     * @param prompt 제공자에 전달된 문서 요청
+     * @param instructions 최초 분석 및 검토 지시
+     * @throws IllegalStateException 자료나 단계별 지시가 빠진 경우
+     */
+    private static void verifyVisualSources(JsonNode prompt, String instructions) {
+        JsonNode sources = prompt.path("sources");
+        JsonNode reference = sources.path(0);
+        JsonNode material = sources.path(1);
+        JsonNode guide = sources.path(2);
+        String facts = "이서윤\n지원동기 · 누구나 쉽게 쓰는 서비스를 만들고 싶습니다.\n"
+                + "소개 · 사용자 인터뷰와 실험으로 제품의 사용성을 개선합니다.\n경험 · 디자인 연구\n기술 · 프로토타이핑";
+        if (sources.size() != 3 || !"REFERENCE".equals(reference.path("sourceType").asString())
+                || !"프로필".equals(reference.path("name").asString())
+                || !"[1]".equals(reference.path("imageNumbers").toString())
+                || !"OTHER_TEXT".equals(material.path("sourceType").asString())
+                || !facts.equals(material.path("details").path("content").asString())
+                || !"GUIDE".equals(guide.path("sourceType").asString())
+                || !"지원동기와 소개는 존댓말로 작성하세요.".equals(guide.path("details").path("content").asString())
+                || !guide.hasNonNull("guideVersion")) {
+            throw new IllegalStateException("Missing profile reference, applicant facts or guide");
+        }
+        if ("initial".equals(prompt.path("visual").path("phase").asString())) {
+            if ((reference.hasNonNull("analysis") && !reference.path("analysis").isEmpty())
+                    || !instructions.contains("initial에서 분석이 없으면")
+                    || !instructions.contains("표현 방식을 분석해 편집에 적용")) {
+                throw new IllegalStateException("Expected inline analysis for the unanalysed reference");
+            }
+        } else if (!instructions.contains("review에서는 재분석하지 말고")) {
+            throw new IllegalStateException("Expected review without repeated analysis");
+        }
+    }
+
+    /**
+     * 합성 레퍼런스와 편집 페이지를 순서대로 확인하고 사진 배치와 제목 잘림을 재현한다.
+     * @param prompt 이미지와 분리된 제공자 입력
+     * @param imageList 레퍼런스와 현재 페이지 JPEG
+     * @param delta 편집 이벤트 수신기
+     * @return 대역이 전송한 전체 이벤트
+     * @throws IOException 표본을 디코딩할 수 없는 경우
+     */
+    private static String streamVisualSample(JsonNode prompt, List<String> imageList, Consumer<String> delta)
+            throws IOException {
+        if (imageList.size() != 2 || prompt.toString().contains("data:image/")) {
+            throw new IllegalStateException("Expected separate reference and page images");
+        }
+        for (int index = 0; index < imageList.size(); index++) {
+            String url = imageList.get(index);
+            String prefix = "data:image/jpeg;base64,";
+            if (!url.startsWith(prefix)) throw new IllegalStateException("Expected JPEG");
+            byte[] bytes = Base64.getDecoder().decode(url.substring(prefix.length()));
+            BufferedImage image = ImageIO.read(new ByteArrayInputStream(bytes));
+            if (image == null || bytes[0] != -1 || bytes[1] != -40) throw new IllegalStateException("Invalid JPEG");
+            // 합성 레퍼런스만 왼쪽 위에 청록색 표식을 둔다.
+            int pixel = image.getRGB(image.getWidth() / 20, image.getHeight() / 20);
+            boolean teal = (pixel >> 16 & 255) < 60 && (pixel >> 8 & 255) > 100 && (pixel & 255) > 100;
+            if (teal != (index == 0)) throw new IllegalStateException("Unexpected image order");
+        }
+        JsonNode visual = prompt.path("visual");
+        JsonNode blocks = prompt.path("content").path("pages").path(0).path("blocks");
+        String pageId = prompt.path("selection").path("pageId").asString();
+        String message = prompt.path("message").asString();
+        String guideReview = JsonMapper.shared().writeValueAsString(Map.of("type", "guide_review",
+                "conflict", false)) + "\n";
+        List<Map<String, Object>> operationList = new ArrayList<>();
+        if ("initial".equals(visual.path("phase").asString())) {
+            operationList.add(Map.of("type", "UPDATE_BLOCK", "pageId", pageId,
+                    "blockId", blocks.path(0).path("blockId").asString(),
+                    "changes", Map.of("x", 0, "y", 0, "width", 44, "height", 55)));
+            List<Map<String, Object>> blockList = List.of(
+                    sampleBlock(52, 0, 118, message.endsWith("유지") ? 20 : 3, "이서윤", 32),
+                    sampleBlock(52, 22, 118, 0.4, "", 0),
+                    sampleBlock(52, 28, 118, 24, "지원동기 · 누구나 쉽게 쓰는 서비스를 만들고 싶습니다.", 12),
+                    sampleBlock(0, 65, 170, 25, "소개 · 사용자 인터뷰와 실험으로 제품의 사용성을 개선합니다.", 13),
+                    sampleBlock(0, 110, 170, 22, "Profile", 30),
+                    sampleBlock(0, 134, 170, 0.4, "", 0),
+                    sampleBlock(0, 142, 80, 30, "경험 · 디자인 연구", 12),
+                    sampleBlock(90, 142, 80, 30, "기술 · 프로토타이핑", 12));
+            for (Map<String, Object> block : blockList) {
+                operationList.add(Map.of("type", "ADD_BLOCK", "pageId", pageId, "block", block,
+                        "index", operationList.size()));
+            }
+        } else if ("review".equals(visual.path("phase").asString()) && blocks.size() == 9) {
+            if (message.endsWith("유지")) {
+                return guideReview + JsonMapper.shared().writeValueAsString(
+                        Map.of("type", "message_delta", "text", "수정 없음"));
+            }
+            if (visual.path("diagnostics").isEmpty()) throw new IllegalStateException("Missing clipping report");
+            operationList.add(Map.of("type", "UPDATE_BLOCK", "pageId", pageId,
+                    "blockId", blocks.path(1).path("blockId").asString(), "changes", Map.of("height", 20)));
+        } else {
+            throw new IllegalStateException("Unexpected visual phase or page");
+        }
+        delta.accept(guideReview);
+        StringBuilder output = new StringBuilder(guideReview);
+        for (Map<String, Object> operation : operationList) {
+            String line = JsonMapper.shared().writeValueAsString(Map.of("type", "document_operation",
+                    "operation", operation)) + "\n";
+            delta.accept(line);
+            output.append(line);
+        }
+        if (message.endsWith("실패") && "review".equals(visual.path("phase").asString())) {
+            throw new IllegalStateException("Simulated review failure");
+        }
+        return output.toString();
+    }
+
+    /**
+     * 표본의 본문 또는 구분선을 만든다.
+     * @param x 왼쪽 위치(mm)
+     * @param y 위쪽 위치(mm)
+     * @param width 너비(mm)
+     * @param height 높이(mm)
+     * @param text 빈 문자열이면 구분선
+     * @param size 글자 크기(pt)
+     * @return 새 식별자가 있는 블록
+     */
+    private static Map<String, Object> sampleBlock(int x, int y, int width, double height, String text, int size) {
+        if (text.isEmpty()) {
+            return Map.of("blockId", UUID.randomUUID(), "type", "LINE", "x", x, "y", y,
+                    "width", width, "height", height, "color", "#d9dce0");
+        }
+        return Map.of("blockId", UUID.randomUUID(), "type", "TEXT", "x", x, "y", y,
+                "width", width, "height", height, "text", text, "fontSize", size);
     }
 
     /**
