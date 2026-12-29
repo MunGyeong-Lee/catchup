@@ -17,6 +17,13 @@ public interface DocumentChatDocs {
      */
     @Operation(summary = "문서 AI 대화", description = """
             POST 요청마다 하나의 SSE 스트림을 엽니다. 모든 data는 sessionId, requestId가 있는 JSON입니다.
+            선택한 본인 REFERENCE와 페이지 또는 블록이 있을 때만 context.visual을 보냅니다.
+            현재 JPEG, 레퍼런스 이름·상세 및 편집본 우선 분석, 첨부 JPEG·PNG·PDF 축소본을 AI에 전송합니다.
+            시각 요청은 소스 최대 100개, 이미지를 제외한 입력 JSON 최대 256,000자입니다.
+            분석 누락 시 initial 채팅에서 함께 분석하며 review에서는 재분석하지 않습니다. 레퍼런스 최대 5개, 첨부당 20MiB, 합계 40MiB,
+            참조 이미지 합계 10장까지 허용합니다. 미지원 형식, 한도 초과와 잘못된 visual은 SSE 오류로 종료합니다.
+            initial 편집 성공 후 같은 세션에서 새 requestId로 실제 편집 결과를 한 번 review합니다.
+            보정이 없으면 message_delta만 전달합니다. 두 요청이 한 턴이며 보정 실패·취소 시 최초 상태로 복원합니다.
             started 이후 message_delta{text}와 question{question,options:string[],allowFreeInput:true}을 전달합니다.
             GUIDE 충돌 시 question에 guideVersion을 포함합니다. 다음 message가 가이드 적용이면 해당 버전에
             한해 편집하고, 대화 유지면 본문을 보존합니다. 다른 입력은 다시 확인합니다.
