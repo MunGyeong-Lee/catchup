@@ -1,5 +1,7 @@
+import { createPortal } from 'react-dom'
+import { Redo2, Undo2 } from 'lucide-react'
 import { useState } from 'react'
-import { answerError, changesLockedQuestion, countCharacters, moveQuestion } from './questions.js'
+import { answerError, canRestoreQuestions, changesLockedQuestion, countCharacters, moveQuestion, syncQuestionHistory } from './questions.js'
 import './QuestionEditor.css'
 
 function CopyAnswer({ answer }) {
@@ -20,10 +22,30 @@ function CopyAnswer({ answer }) {
   </>
 }
 
-export default function QuestionEditor({ content, onChange, disabled = false, onSelectionChange, lockedIds = [] }) {
+export default function QuestionEditor({ historyTarget, content, onChange, disabled = false, onSelectionChange, lockedIds = [] }) {
   const { questions } = content
+  const [history, setHistory] = useState({ current: questions, past: [], future: [] })
+  if (history.current !== questions) setHistory(syncQuestionHistory(history, questions))
+  const canUndo = !disabled && canRestoreQuestions(questions, history.past.at(-1), lockedIds)
+  const canRedo = !disabled && canRestoreQuestions(questions, history.future.at(-1), lockedIds)
+  function restoreQuestions(redo) {
+    if (redo ? !canRedo : !canUndo) return
+    const { past, future } = history
+    const current = (redo ? future : past).at(-1)
+    setHistory({ current, past: redo ? [...past, questions] : past.slice(0, -1),
+      future: redo ? future.slice(0, -1) : [...future, questions] })
+    onChange({ ...content, questions: current })
+  }
+  function handleHistoryKey(event) {
+    if (!(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing) return
+    const key = event.key.toLowerCase()
+    if (key !== 'z' && key !== 'y') return
+    event.preventDefault()
+    restoreQuestions(event.shiftKey || key === 'y')
+  }
   function replaceQuestions(nextQuestions) {
     if (disabled || questions === nextQuestions || changesLockedQuestion(questions, nextQuestions, lockedIds)) return
+    setHistory({ current: nextQuestions, past: [...history.past.slice(-99), questions], future: [] })
     onChange({ ...content, questions: nextQuestions })
   }
 
@@ -33,7 +55,13 @@ export default function QuestionEditor({ content, onChange, disabled = false, on
     }])
   }
 
-  return <section className="question-editor" aria-label="자기소개서 문항">
+  return <section className="question-editor" aria-label="자기소개서 문항" onKeyDownCapture={handleHistoryKey}>
+    {historyTarget && createPortal(<>
+      <button type="button" aria-label="실행취소" title="실행취소" disabled={!canUndo}
+        onClick={() => restoreQuestions(false)}><Undo2 size={20} /></button>
+      <button type="button" aria-label="재실행" title="재실행" disabled={!canRedo}
+        onClick={() => restoreQuestions(true)}><Redo2 size={20} /></button>
+    </>, historyTarget)}
     {questions.map((item, index) => {
       const error = answerError(item)
       function updateQuestion(changes) {

@@ -1,0 +1,93 @@
+.career-library-content:has(> .template-editor) {
+  width: min(1440px, 100% - 32px);
+  padding-block: 0 16px;
+}
+
+.template-editor > fieldset {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.template-editor > [role='status'] { margin: 0; }
+
+.template-editor > [role='status']:not(:empty) {
+  padding: 8px 12px;
+  background: var(--color-brand-subtle);
+}
+
+.template-editor-header {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 390px) 40px 1fr 92px;
+  align-items: center;
+  gap: 8px;
+  padding: 17px 10px;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.template-editor-header input {
+  min-width: 0;
+  min-height: 38px;
+  padding: 4px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 19px;
+  font-weight: 700;
+}
+
+.template-editor-back,
+.template-editor-info,
+.template-editor-history button {
+  width: 40px;
+  padding: 0;
+  border: 0;
+}
+
+.template-editor-back,
+.template-editor-history button:enabled {
+  color: var(--color-strong);
+}
+
+.template-editor-history {
+  display: flex;
+  justify-content: end;
+  gap: 8px;
+  margin-right: 16px;
+}
+
+.template-editor-info { color: var(--color-muted); }
+
+.template-editor-description {
+  width: min(320px, 100% - 32px);
+  padding: 16px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-field);
+  box-shadow: var(--shadow-pop);
+  color: var(--color-text);
+  font-size: 14px;
+  word-break: keep-all;
+}
+
+@supports (top: anchor(bottom)) {
+  .template-editor-description {
+    inset: calc(anchor(bottom) + 6px) auto auto clamp(16px, anchor(center) - 160px, 100% - 336px);
+    margin: 0;
+  }
+}
+
+.template-editor-description h2 { margin: 0 0 6px; font-size: 15px; }
+.template-editor-description p { margin: 0; }
+
+@media (width < 600px) {
+  .template-editor-header {
+    grid-template-columns: 32px minmax(0, 1fr) 32px auto 56px;
+    gap: 2px;
+    padding: 10px 0;
+  }
+
+  .template-editor-header input { padding-inline: 6px; font-size: 16px; }
+  .template-editor-header .button-primary { padding-inline: 4px; }
+  .template-editor-back,
+  .template-editor-info,
+  .template-editor-history button { width: 32px; }
+  .template-editor-history { margin: 0; }
+  .template-editor-history .de-history { gap: 0; }
+}

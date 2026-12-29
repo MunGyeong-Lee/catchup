@@ -42,13 +42,16 @@ async function checkLayoutDocument(t, page, documentType, label) {
   await page.goto(browserUrl)
   await click('내 문서')
   await click('새 문서 만들기')
-  const title = page.locator('.document-settings input:not([type=checkbox])')
-  await page.locator('.document-settings select').first().selectOption(documentType)
+  const title = page.getByRole('textbox', { name: '제목', exact: true })
+  await page.getByRole('button', { name: /^문서 유형/ }).click()
+  await page.getByRole('combobox', { name: '문서 유형' }).selectOption(documentType)
+  await click('완료')
   await title.fill(originalTitle)
-  await page.locator('summary').filter({ hasText: '가이드' }).click()
+  await page.getByRole('button', { name: /^가이드/ }).click()
   await page.getByLabel('검토 지침', { exact: true }).check()
+  await click('완료')
   await click('텍스트 추가')
-  const text = page.locator('.ProseMirror')
+  const text = page.locator('.de-stage .ProseMirror')
   await text.fill('승인 전 본문')
   const chat = async (message, button = '보내기') => {
     if (button === '보내기') await page.getByLabel('메시지').fill(message)
@@ -103,6 +106,7 @@ async function checkLayoutDocument(t, page, documentType, label) {
   await title.fill(updatedTitle)
   const updated = (await (await action('저장', 'PUT', path, 200)).json()).response
   assert.equal(updated.revision, saved.revision + 1)
+  await click('문서 관리')
   page.once('dialog', dialog => dialog.accept(copyTitle))
   const copy = (await (await action('다른 이름으로 저장', 'POST', path + '/copies', 201)).json()).response
   assert.notEqual(copy.documentId, saved.documentId)
@@ -112,7 +116,7 @@ async function checkLayoutDocument(t, page, documentType, label) {
   assert.notEqual(copyImage, imageId)
   const copyPath = '/api/documents/' + copy.documentId
   assert.equal((await api.get(copyPath + '/assets/' + copyImage)).status(), 200)
-  await page.getByRole('heading', { name: copyTitle, exact: true }).waitFor()
+  await page.waitForFunction(expected => document.querySelector('input[aria-label="제목"]')?.value === expected, copyTitle)
   await text.fill('사본 전용 본문')
   const editedCopy = (await (await action('저장', 'PUT', copyPath, 200)).json()).response
   assert.equal(editedCopy.content.pages[0].blocks[0].text, '사본 전용 본문')
@@ -126,6 +130,7 @@ async function checkLayoutDocument(t, page, documentType, label) {
   assert.deepEqual(original.content, updated.content)
   assert.deepEqual(original.sourceIds, updated.sourceIds)
   for (const format of ['PDF', 'PNG']) {
+    if (!await page.locator('#document-formats').isVisible()) await click('다운로드')
     const download = page.waitForEvent('download')
     const result = await action(format, 'GET', path + '/exports', 200)
     const query = new URL(result.url()).searchParams
