@@ -4,11 +4,11 @@ const invalid = () => new Error('잘못된 문서 대화 스트림입니다.')
 const hasText = value => typeof value === 'string' && value.trim().length > 0
 
 // Preserve partial UTF-8 characters, CRLF pairs and multi-line data across reads.
-async function* readEvents(body) {
+async function* readEvents(body, signal) {
   let pending = ''
   let type = ''
   let data = []
-  for await (const chunk of body.pipeThrough(new TextDecoderStream('utf-8', { fatal: true }))) {
+  for await (const chunk of body.pipeThrough(new TextDecoderStream('utf-8', { fatal: true }), { signal })) {
     pending += chunk
     let end
     while ((end = pending.indexOf('\n')) !== -1) {
@@ -96,6 +96,32 @@ export function createDocumentChat({ onEvent, onRestore, onCommit }) {
     }
 
     async function exchange(payload, visualPhase) {
+      // Allow the provider's two-minute response and the server's 250-second SSE lifetime.
+      const timeout = () => controller.abort(new Error('AI 응답 시간을 초과했어요. 잠시 후 다시 시도해 주세요.'))
+      const deadline = setTimeout(timeout, 260_000)
+      let idle
+      function progress() {
+        clearTimeout(idle)
+        idle = setTimeout(timeout, 150_000)
+      }
+      const stopped = Promise.withResolvers()
+      const abort = () => stopped.reject(signal.reason)
+      signal.addEventListener('abort', abort, { once: true })
+      progress()
+      try {
+        return await Promise.race([receive(payload, visualPhase, progress), stopped.promise])
+      } catch (error) {
+        signal.throwIfAborted()
+        if (error instanceof TypeError) throw new Error('문서 대화 연결이 끊겼어요. 다시 시도해 주세요.', { cause: error })
+        throw error
+      } finally {
+        clearTimeout(deadline)
+        clearTimeout(idle)
+        signal.removeEventListener('abort', abort)
+      }
+    }
+
+    async function receive(payload, visualPhase, progress) {
       let phase = 'waiting'
       let edited = false
       let explained = false
@@ -116,10 +142,11 @@ export function createDocumentChat({ onEvent, onRestore, onCommit }) {
         throw Object.assign(new Error('문서 대화 요청에 실패했습니다.'), { status: response.status, code: payload?.error })
       }
       if (!response.body || !/^text\/event-stream(?:;|$)/i.test(response.headers.get('content-type'))) throw invalid()
-      for await (const event of readEvents(response.body)) {
+      for await (const event of readEvents(response.body, signal)) {
         signal.throwIfAborted()
         if (event.sessionId !== sessionId || event.requestId !== ids.requestId) continue
         if (!validate(event, phase)) throw invalid()
+        progress()
         if (event.type === 'started') phase = 'started'
         if (event.type === 'edit_started') phase = 'editing'
         if (event.type === 'document_operation') edited = true

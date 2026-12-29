@@ -373,3 +373,135 @@ test('a saved document waits for every selected source and recovers visual chat 
   assert.equal(posts[0].context.visual.pageId, pageId)
   assert.deepEqual(posts[0].context.sourceIds, saved.sourceIds)
 })
+
+test('silent fetch times out, rolls back once and ignores a late response', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const late = Promise.withResolvers()
+  const calls = []
+  t.mock.method(globalThis, 'fetch', (_, options) => {
+    calls.push(options)
+    return calls.length === 1 ? late.promise : stream(event('started') + event('completed'))
+  })
+  const actions = []
+  const chat = createDocumentChat({
+    onEvent: value => actions.push(value.type), onRestore: () => actions.push('restore'), onCommit: () => actions.push('commit'),
+  })
+  const pending = chat.send(request)
+  t.mock.timers.tick(150000)
+  assert.equal(calls[0].signal.aborted, true)
+  await assert.rejects(pending, /응답 시간/)
+  await chat.send(request)
+  late.resolve(stream(edit + event('completed')))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(actions, ['restore', 'started', 'completed', 'commit'])
+  assert.deepEqual(JSON.parse(calls[1].body).history, [])
+})
+
+test('long progressing SSE can finish, but valid deltas cannot extend the absolute deadline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let writer
+  let received
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    start(controller) { writer = controller },
+  }), { headers: { 'Content-Type': 'text/event-stream' } }))
+  const actions = []
+  const chat = createDocumentChat({
+    onEvent: () => received.resolve(), onRestore: () => actions.push('restore'), onCommit: () => actions.push('commit'),
+  })
+  async function push(frame) {
+    received = Promise.withResolvers()
+    writer.enqueue(new TextEncoder().encode(frame))
+    await received.promise
+  }
+  for (const complete of [true, false]) {
+    const result = chat.send(request)
+    await push(event('started'))
+    for (let i = 0; i < 2; i++) {
+      t.mock.timers.tick(110000)
+      await push(event('message_delta', { text: '진행' }))
+    }
+    if (complete) {
+      await push(event('completed'))
+      await result
+    } else {
+      t.mock.timers.tick(40000)
+      await assert.rejects(result, /응답 시간/)
+    }
+  }
+  assert.deepEqual(actions, ['commit', 'restore'])
+})
+
+test('workspace restores the draft and unlocks after a stalled or broken SSE', { skip: !mockBrowserUrl }, async t => {
+  const browser = await launchMockBrowser()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  await page.clock.install()
+  await page.route(mockBrowserUrl + '/api/**', route => route.fulfill({
+    json: { error: null, response: { items: [], pageNumber: 1, totalPages: 1 } },
+  }))
+  await mockAccount(page)
+  await page.goto(mockBrowserUrl)
+  await page.evaluate(() => {
+    const original = window.fetch
+    window.fetch = async (url, options) => {
+      if (url !== '/api/documents/chat') return original(url, options)
+      const { sessionId, requestId, selection } = JSON.parse(options.body)
+      const frame = (type, fields = {}) => 'event:' + type + '\ndata:' + JSON.stringify({ sessionId, requestId, ...fields }) + '\n\n'
+      return new Response(new ReadableStream({
+        start(controller) {
+          window.disconnect = () => controller.error(new TypeError('network error'))
+          controller.enqueue(new TextEncoder().encode(frame('started') + frame('edit_started') +
+            frame('document_operation', { operation: { type: 'UPDATE_BLOCK', ...selection, changes: { text: '미확정' } } })))
+        },
+        cancel() { window.cancelled = true },
+      }), { headers: { 'Content-Type': 'text/event-stream' } })
+    }
+  })
+  const button = name => page.getByRole('button', { name, exact: true })
+  for (const name of ['내 문서', '새 문서 만들기', '텍스트 추가']) await button(name).click()
+  const text = page.locator('.ProseMirror')
+  await text.fill('이전 초안')
+  for (const mode of ['timeout', 'disconnect', 'stop']) {
+    await page.getByLabel('메시지').fill(mode)
+    await button('보내기').click()
+    await page.getByText('미확정', { exact: true }).first().waitFor()
+    if (mode === 'timeout') await page.clock.fastForward(151000)
+    else if (mode === 'disconnect') await page.evaluate(() => window.disconnect())
+    else await button('중단').click()
+    const notice = { timeout: '응답 시간', disconnect: '연결이 끊겼어요', stop: '중단' }
+    await page.locator('.document-chat [role=alert]').filter({ hasText: notice[mode] }).waitFor()
+    await button('보내기').waitFor()
+    assert.equal(await text.innerText(), '이전 초안')
+    assert.equal(await button('AI 수정 취소').count(), 0)
+    if (mode === 'timeout') assert.ok(await page.evaluate(() => window.cancelled))
+  }
+})
+
+test('review gets its own deadline and restores with the review ID if it stalls', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const pageId = crypto.randomUUID()
+  const reviewing = Promise.withResolvers()
+  const restores = []
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    const body = JSON.parse(options.body)
+    if (body.context.visual.phase === 'initial') {
+      t.mock.timers.tick(119000)
+      return stream(edit + event('completed'))
+    }
+    reviewing.resolve(body.requestId)
+    return new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } })
+  })
+  const chat = createDocumentChat({ onEvent() {}, onCommit: assert.fail, onRestore: ids => restores.push(ids) })
+  const result = chat.send({ ...request, selection: { pageId } }, {
+    render: () => ({ pageId, pageImage: 'synthetic', diagnostics: [] }),
+    beginReview: (_, requestId) => ({ requestId }),
+  })
+  const reviewId = await reviewing.promise
+  t.mock.timers.tick(145000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(restores, [])
+  t.mock.timers.tick(5000)
+  await assert.rejects(result, /응답 시간/)
+  assert.deepEqual(restores, [{ sessionId: request.sessionId, requestId: reviewId }])
+})
