@@ -1,6 +1,7 @@
+import DocumentDisclosure from '../DocumentDisclosure.jsx'
 import { dragBounds } from './dragBounds.js'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Grid2X2, Image, ListOrdered, Minus, Move, Plus, Redo2, SlidersHorizontal, Square, Trash2, Type, Undo2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, FileText, Grid2X2, Image, ListOrdered, Minus, Move, Plus, Redo2, SlidersHorizontal, Square, Trash2, Type, Undo2 } from 'lucide-react'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { mm } from '../../freeformLayout.js'
 import { createEditorState, editorReducer, pageLayout, validCells } from './editorReducer.js'
@@ -409,11 +410,10 @@ export default function DocumentEditor({ content, onChange, resolveAssetUrl, onS
           update={changes => edit('UPDATE_BLOCK', { blockId: block.blockId, changes })} />)}
       </EditorStage>}
     </div>
-    <details>
-      <summary>글꼴 라이선스</summary>
-      <a href="/fonts/noto-sans-kr/OFL.txt" download>Noto Sans KR</a> ·{' '}
-      <a href={serifLicense} download>Nanum Myeongjo</a> ·{' '}
+    <DocumentDisclosure icon={FileText} title="글꼴 라이선스">
+      <a href="/fonts/noto-sans-kr/OFL.txt" download>Noto Sans KR</a>
+      <a href={serifLicense} download>Nanum Myeongjo</a>
       <a href={monoLicense} download>Nanum Gothic Coding</a>
-    </details>
+    </DocumentDisclosure>
   </section>
 }

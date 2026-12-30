@@ -1,4 +1,5 @@
-import { BookOpen, ChevronRight, Database, FileText, Layers, Link2, X } from 'lucide-react'
+import DocumentDisclosure from '../DocumentDisclosure.jsx'
+import { BookOpen, Building2, ChevronRight, Database, FileText, Layers, Link2, X } from 'lucide-react'
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { WorkspaceContext } from '../../workspaceNavigation.js'
 import { pageLayout } from '../editor/editorReducer.js'
@@ -47,7 +48,12 @@ function SourceDialog({ id, SourceForm, SourceEditor, close, saved, notify }) {
 // The parent owns navigation protection while the modal is open.
 function ignorePopupDirty() {}
 
-const categories = { MATERIAL: '소재', TARGET_COMPANY: '지원회사', GUIDE: '가이드', REFERENCE: '레퍼런스' }
+const categories = {
+  MATERIAL: { label: '소재', icon: Layers },
+  TARGET_COMPANY: { label: '지원회사', icon: Building2, single: true },
+  GUIDE: { label: '가이드', icon: BookOpen, single: true },
+  REFERENCE: { label: '레퍼런스', icon: Link2 },
+}
 
 function LayoutPreview({ page }) {
   const { innerWidth, innerHeight } = pageLayout(page)
@@ -142,14 +148,14 @@ export default function DocumentSettings({ draft, saving, change, changeType, on
         <button onClick={() => setPopup({})}>소스 등록</button>
         {sources.error && <p role="alert">{sources.error}<button onClick={sources.reload}>다시 시도</button></p>}
         {sourceGroups[setting].map(category => {
-          const label = categories[category]
+          const { label, icon, single } = categories[category]
           const items = sources.items.filter(item => (categories[item.sourceType] ? item.sourceType : 'MATERIAL') === category)
-          const single = category === 'GUIDE' || category === 'TARGET_COMPANY'
-          const occupied = single && items.some(item => selected.includes(item.sourceId))
-          return <details key={category} open>
-            <summary>{label} · {items.filter(item => selected.includes(item.sourceId)).length}{single && ' / 1'}</summary>
+          const selectedCount = items.filter(item => selected.includes(item.sourceId)).length
+          const occupied = single && selectedCount > 0
+          return <DocumentDisclosure key={category} initiallyOpen icon={icon} title={label}
+            badge={single ? `${selectedCount} / 1개 선택` : `${selectedCount}개 선택`}>
             {!items.length && <small>등록한 자료가 없어요.</small>}
-            {items.map(item => <div key={item.sourceId}>
+            {items.map(item => <div className="document-source-option" key={item.sourceId}>
               <label><input type="checkbox" checked={selected.includes(item.sourceId)}
                 disabled={occupied && !selected.includes(item.sourceId)}
                 onChange={() => {
@@ -160,7 +166,7 @@ export default function DocumentSettings({ draft, saving, change, changeType, on
                 }} />{item.name}</label>
               <button aria-label={item.name + ' 수정'} onClick={() => setPopup({ id: item.sourceId })}>수정</button>
             </div>)}
-          </details>
+          </DocumentDisclosure>
         })}
         {!sources.loading && selected.filter(id => !byId.get(id)?.sourceType).map(id =>
           <button key={id} onClick={() => change({ sourceIds: selected.filter(value => value !== id) })}>소스 #{id} 연결 해제</button>)}

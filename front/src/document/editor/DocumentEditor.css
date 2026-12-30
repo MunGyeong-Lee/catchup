@@ -68,7 +68,7 @@
   cursor: pointer;
 }
 .document-editor button:disabled, .de-history button:disabled { opacity: .43; cursor: default; }
-.document-editor button:is(:enabled:hover, [aria-pressed=true]), .de-history button:enabled:hover, .de-geometry summary:hover {
+.document-editor button:is(:enabled:hover, [aria-pressed=true]), .de-history button:enabled:hover, .de-geometry:is(:hover, [open]) > summary {
   background: #eaf2ff;
   color: #005deb;
 }
@@ -207,8 +207,10 @@
 .de-geometry > div { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 6px; }
 .de-geometry[open] { width: 100%; order: 1; }
 .de-geometry label { flex-wrap: wrap; justify-content: space-between; }
-.document-editor > details { color: #626d80; font-size: 12px; margin-top: 6px; }
-.document-editor summary { cursor: pointer; }
+.de-geometry > summary { list-style: none; }
+.de-geometry > summary::-webkit-details-marker { display: none; }
+.document-editor > .document-disclosure { margin-top: 8px; }
+.document-editor .document-disclosure a { color: var(--color-brand); justify-self: start; }
 .document-editor[data-variant=document] .de-workspace { display: block; height: auto; }
 .document-editor[data-variant=document] .de-scroll { background: white; padding: 0; }
 .document-editor[data-variant=document] .de-frame { box-shadow: none; }

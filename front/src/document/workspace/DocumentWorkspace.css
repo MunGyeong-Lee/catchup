@@ -9,7 +9,7 @@
   width: auto;
   margin-inline: clamp(4px, 2vw, 24px);
 }
-.document-actions, .document-history, .document-setting-dialog header, .document-setting-dialog details > div {
+.document-actions, .document-history, .document-setting-dialog header, .document-source-option {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -110,12 +110,10 @@
 }
 .document-setting-dialog[open] { display: grid; gap: 16px; }
 .document-setting-dialog::backdrop { background: var(--color-scrim); }
-.document-setting-dialog header, .document-setting-dialog details > div { justify-content: space-between; }
+.document-setting-dialog header, .document-source-option { justify-content: space-between; }
 .document-setting-dialog h2 { border: none; padding: 0; }
 .document-setting-dialog header button { padding: 8px; }
 .document-setting-dialog select { margin-top: 8px; }
-.document-setting-dialog summary { padding: 6px 0; cursor: pointer; font-weight: 700; }
-.document-setting-dialog details > div { margin-top: 8px; }
 .document-setting-dialog details label { display: flex; gap: 8px; overflow-wrap: anywhere; }
 .document-setting-dialog details :is(button, input) { flex-shrink: 0; }
 .document-chat { display: flex; flex-direction: column; gap: 10px; }
